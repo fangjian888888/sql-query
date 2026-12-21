@@ -145,6 +145,10 @@
     .icon-btn:hover { color: var(--text); background: var(--panel); }
     .icon-btn.del:hover { color: var(--red); }
     .dash-card .card-body { flex: 1 1 auto; min-height: 0; position: relative; overflow: hidden; }
+    .ctype-switch { display: inline-flex; gap: 2px; margin-left: 2px; }
+    .ctype-btn { padding: 0 4px; font-size: 12px; line-height: 1.4; opacity: 0.45; }
+    .ctype-btn:hover { opacity: 0.8; }
+    .ctype-btn.active { opacity: 1; background: var(--accent); color: #fff; }
     .dash-card .chart-div { width: 100%; height: 100%; }
     .dash-card .table-wrap { width: 100%; height: 100%; overflow: auto; }
     .dash-card table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -569,6 +573,12 @@
         '<div class="card-head">' +
           '<span class="card-title" contenteditable="true" spellcheck="false" title="点击编辑标题">' + escapeHtml(card.title) + '</span>' +
           '<span class="card-type">' + def.icon + ' ' + def.name + '</span>' +
+          (['line', 'bar', 'pie'].includes(card.type) ?
+            '<span class="ctype-switch" title="切换图表类型（保存到画布配置）">' +
+              ['line', 'bar', 'pie'].map(t =>
+                '<button class="icon-btn ctype-btn' + (t === card.type ? ' active' : '') + '" data-ctype="' + t + '" title="' + COMP_TYPES[t].name + '">' + COMP_TYPES[t].icon + '</button>'
+              ).join('') +
+            '</span>' : '') +
           '<button class="icon-btn refresh" title="刷新数据（调用 /ask，失败用 mock 兜底）">⟳</button>' +
           '<button class="icon-btn del" title="删除卡片">✕</button>' +
         '</div>' +
@@ -577,6 +587,19 @@
 
       // 选中
       el.addEventListener('mousedown', () => selectCard(card.id));
+
+      // 图表类型切换：改 card.type 并持久化（绑定数据的卡片只换形态不换数据）
+      el.querySelectorAll('.ctype-btn').forEach(btn => {
+        btn.addEventListener('mousedown', e => e.stopPropagation());
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const t = btn.dataset.ctype;
+          if (t === card.type) return;
+          card.type = t;
+          persist(); renderCanvas(); renderProps();
+          toast('已切换为「' + COMP_TYPES[t].name + '」', 'ok');
+        });
+      });
 
       // 标题编辑
       const titleEl = el.querySelector('.card-title');
@@ -706,7 +729,7 @@
           series: [{
             type: type,
             data: results.map(r => r[yk]),
-            colorBy: type === 'bar' ? 'data' : 'series',
+            colorBy: type === 'line' ? 'series' : 'data',
             itemStyle: { borderRadius: type === 'bar' ? [4, 4, 0, 0] : 0 },
             smooth: type === 'line',
             areaStyle: type === 'line' ? { opacity: 0.15 } : undefined,
