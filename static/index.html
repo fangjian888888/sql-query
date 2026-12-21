@@ -177,6 +177,7 @@
         <div id="chart-type-switch" style="margin-bottom:8px;display:flex;gap:8px">
           <button type="button" data-ctype="bar" class="chart-type-btn">📊 柱状图</button>
           <button type="button" data-ctype="pie" class="chart-type-btn">🥧 饼图</button>
+          <button type="button" id="save-to-canvas" class="chart-type-btn" title="把当前查询结果作为卡片存入 Canvas 仪表盘">📌 存入画布</button>
         </div>
         <div id="chart-container" style="height:360px"></div>
       </div>
@@ -346,6 +347,50 @@
       });
     }
 
+    // ===== 存入 Canvas 仪表盘：把当前查询（问题+图表+数据）写进画布 localStorage =====
+    const CANVAS_STORAGE_KEY = 'sqlquery_canvas_dashboards_v1'; // 与 canvas.html 保持一致
+    let lastAskData = null;
+
+    function saveToCanvas() {
+      if (!lastAskData || !lastAskData.results || !lastAskData.results.length) return;
+      const d = lastAskData;
+      let state;
+      try { state = JSON.parse(localStorage.getItem(CANVAS_STORAGE_KEY) || 'null'); } catch (e) { state = null; }
+      if (!state || typeof state !== 'object' || !state.dashboards) state = { current: null, dashboards: {} };
+      if (!state.current || !state.dashboards[state.current]) {
+        if (!Object.keys(state.dashboards).length) {
+          state.dashboards['我的仪表盘'] = { cards: [] };
+        }
+        state.current = Object.keys(state.dashboards)[0];
+      }
+      const dash = state.dashboards[state.current];
+      const ctype = (d.chart && ['line', 'bar', 'pie'].includes(d.chart.type)) ? d.chart.type : 'table';
+      // 同问题同形态去重，避免重复堆积
+      if (dash.cards.some(c => c.question === d.question && c.type === ctype)) {
+        const btn = document.getElementById('save-to-canvas');
+        btn.textContent = '✓ 画布已有该卡片';
+        setTimeout(() => { btn.textContent = '📌 存入画布'; }, 1600);
+        return;
+      }
+      dash.cards.push({
+        id: 'card-' + Date.now().toString(36),
+        type: ctype,
+        title: d.question.length > 20 ? d.question.slice(0, 20) + '…' : d.question,
+        question: d.question,
+        w: ctype === 'pie' ? 4 : 6, h: 4,
+        data: { results: d.results, x_field: d.chart ? d.chart.x_field : null, y_field: d.chart ? d.chart.y_field : null },
+        source: 'api',
+      });
+      try {
+        localStorage.setItem(CANVAS_STORAGE_KEY, JSON.stringify(state));
+        const btn = document.getElementById('save-to-canvas');
+        btn.textContent = '✓ 已存入「' + state.current + '」';
+        setTimeout(() => { btn.textContent = '📌 存入画布'; }, 1800);
+      } catch (e) {
+        alert('存入画布失败：' + e.message);
+      }
+    }
+
     function bindChartTypeSwitch() {
       document.querySelectorAll('.chart-type-btn').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -357,6 +402,7 @@
       });
     }
     bindChartTypeSwitch();
+    document.getElementById('save-to-canvas').addEventListener('click', saveToCanvas);
 
     function renderTable(results) {
       if (!results || results.length === 0) {
@@ -521,6 +567,7 @@
 
         // 意图理解层：answerable=false（sql=""）→ 显示友好提示（换说法），不显示 SQL/结果
         if (!data.sql) {
+          lastAskData = null;
           renderInsights(data);  // highlights 会显示"⚠️ 这个问题暂时无法回答... 💡 换说法建议"
           setStatus('就绪', 'ok');
           return;
@@ -535,6 +582,7 @@
         renderExplanation(data.explanation);
         // 显示图表（阶段 2.2）
         renderChart(data.chart, data.results);
+        lastAskData = data; // 供「📌 存入画布」使用
         // P0 商业级功能：渲染洞察（搜索令牌 + 引导式追问 + AI Highlights）
         renderInsights(data);
         // A4/A5：渲染 Agentic Actions（KPI 下钻 + 行动触发）
