@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -68,7 +69,7 @@ class ActionStore:
         return conn
 
     def _init_db(self) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS actions (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,7 +94,7 @@ class ActionStore:
         try:
             with open(self.legacy_json, encoding="utf-8") as f:
                 legacy = json.load(f)
-            with self._connect() as conn:
+            with closing(self._connect()) as conn:
                 existing = {r[0] for r in conn.execute("SELECT public_id FROM actions").fetchall()}
                 for item in legacy:
                     if item.get("id") in existing:
@@ -116,6 +117,7 @@ class ActionStore:
                             item.get("updated_at"),
                         ),
                     )
+                conn.commit()
             self.legacy_json.rename(self.legacy_json.with_suffix(".json.migrated"))
             logger.info("actions.json 已迁移至 %s（%d 条）", self.path, len(legacy))
         except Exception:  # noqa: BLE001 — 迁移失败不阻塞主流程，旧文件保留待重试
@@ -123,7 +125,7 @@ class ActionStore:
 
     def insert(self, action: dict[str, Any]) -> dict[str, Any]:
         """插入行动；public_id 由自增 seq 生成，删除后重建不会撞号。"""
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             cur = conn.execute(
                 "INSERT INTO actions (action_type, question, sql, result_summary, target, reason,"
                 " status, execution_note, created_at)"
@@ -147,10 +149,11 @@ class ActionStore:
             row = conn.execute(
                 "SELECT * FROM actions WHERE seq = ?", (cur.lastrowid,)
             ).fetchone()
+            conn.commit()
         return dict(row)
 
     def update_status(self, public_id: str, status: str, note: str = "") -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             cur = conn.execute(
                 "UPDATE actions SET status = ?, updated_at = ?,"
                 " execution_note = CASE WHEN ? = '' THEN execution_note ELSE ? END"
@@ -158,19 +161,21 @@ class ActionStore:
                 (status, datetime.now(timezone.utc).isoformat(), note, note, public_id),
             )
             if cur.rowcount == 0:
+                conn.commit()
                 return None
             row = conn.execute("SELECT * FROM actions WHERE public_id = ?", (public_id,)).fetchone()
+            conn.commit()
         return dict(row)
 
     def list(self, limit: int = 50) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT * FROM actions ORDER BY seq DESC LIMIT ?", (max(1, limit),)
             ).fetchall()
         return [dict(r) for r in rows]
 
     def count(self) -> int:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             return conn.execute("SELECT COUNT(*) FROM actions").fetchone()[0]
 
 

@@ -109,8 +109,11 @@ def validate_relationship_cardinality(
                 continue
             # Identifiers are accepted only after membership validation against the schema snapshot.
             q = lambda identifier: "`" + identifier.replace("`", "``") + "`"
-            cursor.execute(f"SELECT COUNT(*) AS n, COUNT(DISTINCT {q(lc)}) AS d, COALESCE(SUM({q(lc)} IS NULL), 0) AS nulls FROM {q(lt)}")
-            lrow = cursor.fetchone(); cursor.execute(f"SELECT COUNT(*) AS n, COUNT(DISTINCT {q(rc)}) AS d, COALESCE(SUM({q(rc)} IS NULL), 0) AS nulls FROM {q(rt)}")
+            # 采样探针：sample_limit 行子查询内聚合（大表不整表扫描；snapshot 语义本就只描述抽样窗口）
+            sub_l = f"(SELECT * FROM {q(lt)} LIMIT {int(sample_limit)})"
+            sub_r = f"(SELECT * FROM {q(rt)} LIMIT {int(sample_limit)})"
+            cursor.execute(f"SELECT COUNT(*) AS n, COUNT(DISTINCT {q(lc)}) AS d, COALESCE(SUM({q(lc)} IS NULL), 0) AS nulls FROM {sub_l}")
+            lrow = cursor.fetchone(); cursor.execute(f"SELECT COUNT(*) AS n, COUNT(DISTINCT {q(rc)}) AS d, COALESCE(SUM({q(rc)} IS NULL), 0) AS nulls FROM {sub_r}")
             rrow = cursor.fetchone()
             def value(row: Any, key: str, position: int) -> int:
                 return int(row.get(key, 0) or 0) if isinstance(row, dict) else int(row[position] or 0)

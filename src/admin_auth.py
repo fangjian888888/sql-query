@@ -13,6 +13,10 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 
+class AuthUnavailableError(ValueError):
+    """认证存储不可用（SQLite IO 故障等）——与"密码错误"区分，web 层应回 503 而非 401。"""
+
+
 def _secret() -> bytes:
     value = os.environ.get("SQL_QUERY_SESSION_SECRET", "")
     if len(value) < 32:
@@ -89,7 +93,7 @@ def _auth_db():
                        "iat INTEGER NOT NULL, exp INTEGER NOT NULL, must_change_password INTEGER NOT NULL)")
             yield db
     except (OSError, sqlite3.Error) as exc:
-        raise ValueError("管理员认证服务暂不可用，请稍后重试") from exc
+        raise AuthUnavailableError("管理员认证服务暂不可用，请稍后重试") from exc
 
 
 def _session_id(token: str) -> str:

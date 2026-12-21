@@ -329,16 +329,18 @@ def record_perf(endpoint: str, duration_ms: float):
 
 @app.get("/admin/errors")
 def get_errors(limit: int = 50):
-    """查看错误日志（生产验证）。"""
-    errors = _audit_store.list("error", limit=10000)
-    return {"total": len(errors), "errors": errors[-limit:]}
+    """查看错误日志（生产验证）。limit 直接下发到存储层（不再先拉 1 万条再切片）。"""
+    limit = max(1, min(int(limit), 10000))
+    errors = _audit_store.list("error", limit=limit)
+    return {"total": _audit_store.count("error"), "errors": errors}
 
 
 @app.get("/admin/perf")
 def get_perf(limit: int = 100):
-    """查看性能指标（生产验证）。"""
-    perf = _audit_store.list("perf", limit=10000)
-    return {"total": len(perf), "perf": perf[-limit:]}
+    """查看性能指标（生产验证）。limit 直接下发到存储层。"""
+    limit = max(1, min(int(limit), 10000))
+    perf = _audit_store.list("perf", limit=limit)
+    return {"total": _audit_store.count("perf"), "perf": perf}
 
 
 # ===== sql-query 3.0：L5 自主自迭代数据智能体 =====

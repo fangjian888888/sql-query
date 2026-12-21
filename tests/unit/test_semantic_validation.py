@@ -126,3 +126,23 @@ def test_relationship_cardinality_is_checked():
     }
     issues = validate_semantic_model(model)
     assert any(item["code"] == "relationship_cardinality_invalid" for item in issues)
+
+
+def test_sample_limit_bounds_probe_scan():
+    """sample_limit 真正下发到探针 SQL（子查询采样），大表不再整表扫描。"""
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE orders (store_id INTEGER)")
+    # 5000 行，store_id 全唯一 → 全表视角 many_to_one 不成立；采样 1000 行内同样唯一
+    conn.executemany("INSERT INTO orders VALUES (?)", [(i,) for i in range(5000)])
+    conn.execute("CREATE TABLE stores (store_id INTEGER)")
+    conn.executemany("INSERT INTO stores VALUES (?)", [(i,) for i in range(5000)])
+    conn.commit()
+    model = {"relationships": [{"name": "r", "from": "orders.store_id", "to": "stores.store_id", "type": "many_to_one"}]}
+    schema = {"orders": {"columns": {"store_id"}}, "stores": {"columns": {"store_id"}}}
+    findings = validate_relationship_cardinality(model, schema, conn, sample_limit=1000)
+    f = [x for x in findings if x["code"].startswith("cardinality")][0]
+    assert f["left_rows"] == 1000  # 采样生效：不是 5000
+    assert f["evidence"] == "snapshot_only"

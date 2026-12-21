@@ -12,7 +12,11 @@ L5 关键：从"被动回答"（L0-L3）到"主动分析"（L5）——系统主
 """
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timezone
+
+logger = logging.getLogger("sql-query.autonomous")
 
 from src.config import load_config
 from src.execution import execute_sql
@@ -118,16 +122,23 @@ def identify_gaps(config: dict) -> list[dict]:
         sql_latest = "SELECT MAX(order_date) AS latest_date FROM orders"
         rows = execute_sql(sql_latest, config)
         if rows and rows[0].get("latest_date"):
-            latest = str(rows[0]["latest_date"])
-            # 简化：如果最新数据是 2026 年，认为数据较新；否则提示数据可能过期
-            if not latest.startswith("2026"):
+            latest = str(rows[0]["latest_date"])[:10]
+            # 相对当前时间判定新鲜度（90 天内有更新视为新；硬编码年份跨年会失效）
+            fresh_days = 90
+            try:
+                latest_dt = datetime.fromisoformat(latest)
+                age_days = (datetime.now() - latest_dt).days
+            except ValueError:
+                age_days = None
+            if age_days is None or age_days > fresh_days:
+                detail = f"距今天 {age_days} 天" if age_days is not None else "日期格式无法解析"
                 gaps.append({
                     "type": "data",
-                    "gap": f"数据可能过期（最新订单日期: {latest}）",
+                    "gap": f"数据可能过期（最新订单日期: {latest}，{detail}）",
                     "suggestion": "检查数据同步管道，确保数据更新",
                 })
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001 — 自主分析尽力而为，失败降级不炸报告
+        logger.warning("数据新鲜度检测失败: %s", exc)
 
     # 3. 口径差距：检测是否有未覆盖的口径（简化：检查退款率是否异常但无对应口径）
     # （这里简化为占位，实际可扩展：检测高频问题但无口径覆盖）

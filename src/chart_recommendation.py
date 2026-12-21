@@ -57,6 +57,10 @@ def recommend_chart(results: list[dict]) -> dict | None:
     y_candidates = [c for c in y_pool if c != x_field]
     y_field = y_candidates[0] if y_candidates else y_pool[0]
 
+    if y_field == x_field:
+        # 唯一数值列被当成 x 又被当成 y（如单列 [amount]）——"amount vs amount" 无意义，不画图
+        return None
+
     # 占比 → 饼图（仅 2 列）
     if len(columns) == 2:
         return {"type": "pie", "x_field": x_field, "y_field": y_field,

@@ -9,6 +9,7 @@ store only makes such decisions durable and auditable.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -24,7 +25,7 @@ class ApprovalStore:
     def __init__(self, path: Path | str = _DEFAULT_PATH):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS metric_approvals (
@@ -70,15 +71,16 @@ class ApprovalStore:
             raise ValueError("decision must be 'approved' or 'revoked'")
         if not decided_by or not decided_by.strip():
             raise ValueError("decided_by is required; anonymous approvals are not auditable")
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 "INSERT INTO metric_approvals (datasource, metric, model_version, decided_by, decision, evidence, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (datasource, metric, model_version, decided_by.strip(), decision, evidence, _utc_now()),
             )
+            conn.commit()
 
     def approved_metrics(self, datasource: str, model_version: str | None = None) -> set[str]:
         """Metrics whose latest decision is 'approved'; optionally scoped to a model version."""
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             if model_version is None:
                 rows = conn.execute(
                     "SELECT metric, decision FROM metric_approvals WHERE datasource = ? ORDER BY id",
@@ -106,14 +108,15 @@ class ApprovalStore:
             raise ValueError("join_type must be 'left' or 'inner'")
         if not decided_by or not decided_by.strip():
             raise ValueError("decided_by is required; anonymous choices are not auditable")
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 "INSERT INTO join_choices (datasource, signature, join_type, decided_by, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (datasource, signature, join_type, decided_by.strip(), reason, _utc_now()),
             )
+            conn.commit()
 
     def latest_join_choice(self, datasource: str, signature: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT join_type, decided_by, reason, created_at FROM join_choices WHERE datasource = ? AND signature = ? ORDER BY id DESC LIMIT 1",
                 (datasource, signature),

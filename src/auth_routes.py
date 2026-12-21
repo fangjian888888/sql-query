@@ -38,6 +38,9 @@ def login(payload: dict, request: Request):
     username = str(payload.get('username', ''))
     try:
         token, csrf, must_change = admin_auth.login(config, username, str(payload.get('password', '')), local)
+    except admin_auth.AuthUnavailableError as exc:
+        # 存储故障 ≠ 凭证错误：401 会误导为密码错，503 才能触发运维告警
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(401, str(exc)) from exc
     result = JSONResponse(dict(username=username, csrf_token=csrf, must_change_password=must_change, status='ok'))
