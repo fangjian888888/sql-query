@@ -86,11 +86,7 @@ def test_concurrent_appends_never_duplicate_keys(store):
 
 
 def test_append_still_backfills_id_and_skill_learning_flow_works(store):
-    """append 回填 id 语义保留；skill_learning 全链路（save→retrieve→save_all）不丢数据。"""
-    import src.skill_learning as sl
+    """append 回填 id 语义保留。"""
     item = {"question": "q", "pattern": "q"}
     store.append("skill", item)
     assert item["id"] == "skill-0001"
-    # save_skill（内部生成序号的旧路径）与 append 交错也不再撞 id
-    monkey_target = sl
-    monkey_target._SKILL_STORE_FILE = None  # 已 SQLite 化，无需文件
