@@ -10,26 +10,10 @@ Sigma Agents："Agents watch the numbers on a schedule and send what changed to 
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 _DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-_MONITOR_FILE = _DATA_DIR / "monitors.json"
-_ALERT_FILE = _DATA_DIR / "alerts.json"
-
-
-def _load_json(path: Path) -> list:
-    """Load legacy JSON during transition."""
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return []
-
-
-def _save_json(path: Path, data: list):
-    """Legacy compatibility writer; operational records use SQLite below."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _store():
@@ -37,7 +21,7 @@ def _store():
     return AuditStore()
 
 
-def create_monitor(name: str, question: str, threshold_type: str, threshold_value: float, owner: str = "", role: str = "admin", user_context: dict | None = None) -> dict:
+def create_monitor(name: str, question: str, threshold_type: str, threshold_value: float, owner: str = "", role: str = "admin", user_context: dict | None = None, interval_minutes: float = 60) -> dict:
     """创建监控规则（A2）。
 
     Args:
@@ -46,7 +30,10 @@ def create_monitor(name: str, question: str, threshold_type: str, threshold_valu
         threshold_type: 阈值类型（gt: 大于告警 / lt: 小于告警 / pct_change: 环比变化%）
         threshold_value: 阈值（如 1000000 表示销售额 > 100万 告警）
         owner: 负责人（推送对象，如"销售团队"）
+        interval_minutes: 检查间隔（分钟，调度器按此判定到期；默认 60）
     """
+    if interval_minutes <= 0:
+        raise ValueError("interval_minutes must be positive")
     monitor = {
         "id": f"mon-{_store().count('monitor') + 1:08d}",
         "name": name,
@@ -56,6 +43,7 @@ def create_monitor(name: str, question: str, threshold_type: str, threshold_valu
         "owner": owner,
         "role": role,
         "user_context": user_context or {},
+        "interval_minutes": float(interval_minutes),
         "created_at": datetime.now(timezone.utc).isoformat(),
         "enabled": True,
     }
@@ -187,6 +175,7 @@ def check_all_monitors(config: dict) -> list[dict]:
     """
     monitors = list_monitors(enabled_only=True)
     results = []
+    alerts_fired = []
     for monitor in monitors:
         try:
             result = check_monitor(monitor, config)
@@ -194,6 +183,7 @@ def check_all_monitors(config: dict) -> list[dict]:
             # 告警记录（status=alert 时推送）
             if result["status"] == "alert":
                 record_alert(result)
+                alerts_fired.append(result)
         except Exception as e:  # noqa: BLE001
             results.append({
                 "monitor_id": monitor["id"],
@@ -201,6 +191,13 @@ def check_all_monitors(config: dict) -> list[dict]:
                 "status": "error",
                 "error": str(e),
             })
+    # 告警推送到真实渠道（webhook）；失败不阻断（fail-safe）
+    for alert in alerts_fired:
+        try:
+            from src.notify import notify_alert
+            notify_alert(alert, config)
+        except Exception as e:  # noqa: BLE001
+            results.append({"name": alert.get("name"), "status": "notify_error", "error": str(e)})
     return results
 
 

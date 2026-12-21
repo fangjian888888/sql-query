@@ -7,9 +7,25 @@ sql-query 3.0 测试体系：
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from src.config import load_config
+
+
+@pytest.fixture(autouse=True)
+def _isolate_stores(tmp_path, monkeypatch):
+    """所有测试默认隔离存储：AuditStore/RecordStore 指向 tmp，绝不读写真实 data/*.sqlite3。
+
+    背景：曾有测试只 patch 文件路径未 patch SQLite 路径，导致 tmp fixture 数据
+    迁移进真实库并覆盖 403 条真实技能数据。autouse 根治。
+    需要真实库的测试显式 monkeypatch._DEFAULT_PATH 还原。
+    """
+    tmp_db = tmp_path / "ops.sqlite3"
+    monkeypatch.setattr("src.audit_store._DEFAULT_PATH", tmp_db)
+    monkeypatch.setattr("src.records._DEFAULT_PATH", tmp_db)
+    yield
 
 
 @pytest.fixture

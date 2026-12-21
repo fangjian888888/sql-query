@@ -14,27 +14,21 @@ L5 关键：技能不是静态的，而是"积累可复用经验、跨任务复�
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 _DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-_SKILL_STORE_FILE = _DATA_DIR / "skill_store.json"
+_SKILL_STORE_FILE = _DATA_DIR / "skill_store.json"  # legacy；新数据入 SQLite，首次访问自动迁移
+_SKILL_KIND = "skill"
 
 
-def _load_json(path: Path) -> list:
-    """加载 JSON 文件（不存在返回空列表）。"""
-    if path.exists():
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    return []
+def _store():
+    """共享 RecordStore；首次调用自动迁移旧 JSON（重命名为 .migrated）。"""
+    from src.records import RecordStore
 
-
-def _save_json(path: Path, data: list):
-    """保存 JSON 文件。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    store = RecordStore()
+    store.migrate_legacy_json(_SKILL_KIND, _SKILL_STORE_FILE)
+    return store
 
 
 def save_skill(
@@ -55,9 +49,8 @@ def save_skill(
         success: 是否成功（点赞=True，点踩=False）
         tags: 标签（如 ["time_series", "aggregation"]）
     """
-    skills = _load_json(_SKILL_STORE_FILE)
     skill = {
-        "id": f"skill-{len(skills) + 1:04d}",
+        "id": f"skill-{_store().count(_SKILL_KIND) + 1:04d}",
         "skill_type": skill_type,
         "pattern": pattern,
         "question": question,
@@ -69,8 +62,7 @@ def save_skill(
         "use_count": 0,  # 使用次数（技能进化用）
         "success_rate": 1.0 if success else 0.0,  # 成功率
     }
-    skills.append(skill)
-    _save_json(_SKILL_STORE_FILE, skills)
+    _store().append(_SKILL_KIND, skill)
     return skill
 
 
@@ -125,7 +117,7 @@ def retrieve_skills(question: str, top_k: int = 3) -> list[dict]:
     实现：中文 2-gram + 英文词的覆盖率匹配；分数 = 命中片段数 / 问题片段数。
     L5 进化方向：向量检索（技能向量化）。
     """
-    skills = _load_json(_SKILL_STORE_FILE)
+    skills = _store().load(_SKILL_KIND)
     question_tokens = _tokenize(question)
     if not question_tokens:
         return []
@@ -145,17 +137,18 @@ def retrieve_skills(question: str, top_k: int = 3) -> list[dict]:
     result = [skill for _, skill in matched[:top_k]]
     # 更新使用次数（技能进化用）
     if result:
-        skills = _load_json(_SKILL_STORE_FILE)
+        used = {r["id"] for r in result}
+        skills = _store().load(_SKILL_KIND)
         for skill in skills:
-            if skill["id"] in [r["id"] for r in result]:
+            if skill["id"] in used:
                 skill["use_count"] = skill.get("use_count", 0) + 1
-        _save_json(_SKILL_STORE_FILE, skills)
+        _store().save_all(_SKILL_KIND, skills)  # 事务原子替换，不再写裸 JSON 文件
     return result
 
 
 def list_skills(skill_type: str | None = None, limit: int = 50) -> list[dict]:
     """列出技能。"""
-    skills = _load_json(_SKILL_STORE_FILE)
+    skills = _store().load(_SKILL_KIND)
     if skill_type:
         skills = [s for s in skills if s.get("skill_type") == skill_type]
     return skills[-limit:]
@@ -163,7 +156,7 @@ def list_skills(skill_type: str | None = None, limit: int = 50) -> list[dict]:
 
 def skill_stats() -> dict:
     """技能统计（技能进化用）。"""
-    skills = _load_json(_SKILL_STORE_FILE)
+    skills = _store().load(_SKILL_KIND)
     total = len(skills)
     success_count = sum(1 for s in skills if s.get("success", False))
     by_type = {}

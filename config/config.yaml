@@ -100,3 +100,18 @@ graphiti:
   # 阶段 3：只搜自己分区；将来要用 graphiti 现有知识（如数字化转型域），加 group_id 即可
   search_group_ids:
     - "sql_query_knowledge"
+
+# ===== A2 监控调度与通知（可插拔）=====
+monitoring:
+  scheduler:
+    # false 关闭后台调度（仍可手动 POST /admin/check-monitors 触发）
+    enabled: true
+    # 调度轮询间隔（秒）；单条监控的实际检查节奏由 monitor.interval_minutes 决定
+    tick_seconds: 60
+
+# actions.notify：通知投递渠道。webhook_url 留空 = 仅日志兜底。
+actions:
+  notify:
+    # webhook_url: "https://example.com/hook"
+    timeout_seconds: 5
+    # headers: {"Authorization": "Bearer xxx"}

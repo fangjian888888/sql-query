@@ -121,8 +121,11 @@ http://localhost:8032
 
 ### POST /whatif —— 情景分析
 
-请求：`{"baseline": 100000, "scenarios": [{"name": "增长", "pct": 15}]}`。
-> 已知限制：纯算术推演（`baseline*(1+pct/100)`），不与数据源联动。
+请求（二选一提供基线）：
+- 显式基线：`{"baseline_value": 100000, "scenarios": [{"name": "增长", "change_pct": 15}]}`
+- 真实基线：`{"question": "总销售额是多少", "scenarios": [...]}` —— 执行真实查询（带权限过滤）取首行首列作基线
+
+响应含 `report.baseline_source`（`manual` / `query`）。基线查询失败或无数据返回 400。
 
 ### POST /feedback —— 提交反馈
 
@@ -139,6 +142,10 @@ http://localhost:8032
 报表任务保存在**单进程内存**（上限 100 份），重启或多 worker 间不共享。
 
 ## 监控与行动 API（A2 / A5）
+
+> **调度与通知**：后台调度线程按 `monitor.interval_minutes`（创建时可选，默认 60）自动检查启用监控，
+> 告警推送到 `actions.notify.webhook_url`（未配置则仅日志兜底）。开关见 config.yaml `monitoring.scheduler`。
+> 存储：监控/告警/行动/技能/自进化记录均已 SQLite 化（operations.sqlite3）。
 
 ### POST /monitor/create —— 创建监控（A2）
 
@@ -173,7 +180,8 @@ http://localhost:8032
   "reason": "监控告警"
 }
 ```
-> 已知限制：当前仅记录行动状态，不执行真实通知/写回。
+> 投递语义：`notify` 调用已注册投递 handler（默认日志；config 配置 `actions.notify.webhook_url` 后自动接入 webhook）；
+> `approve` 待人工审批；`writeback` 仅存档写回 SQL，agent 不自动写库（fail-safe）。
 
 ### GET /monitor/list ・ GET /monitor/alerts ・ GET /actions/list
 

@@ -113,17 +113,21 @@ class MetricsMiddleware(BaseHTTPMiddleware):
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Process-Time-Ms"] = f"{duration * 1000:.2f}"
 
-        # 记录请求计数/延迟
+        # 记录请求计数/延迟（SQLite 事件流，/admin/perf 可查；探活/静态资源不记防噪音）
         endpoint = request.url.path
         method = request.method
         status = response.status_code
 
+        if endpoint not in {"/health", "/metrics"} and not endpoint.startswith("/static"):
+            record_perf(endpoint, duration * 1000)
+
         HTTP_REQUESTS_TOTAL.labels(method=method, endpoint=endpoint, status=status).inc()
         HTTP_REQUEST_DURATION.labels(method=method, endpoint=endpoint).observe(duration)
 
-        # 记录错误（5xx）
+        # 记录错误（5xx，/admin/errors 可查）
         if status >= 500:
             HTTP_ERRORS_TOTAL.labels(endpoint=endpoint).inc()
+            record_error(endpoint, f"HTTP {status}")
 
         return response
 
@@ -133,7 +137,7 @@ app.add_middleware(MetricsMiddleware)
 
 @app.on_event("startup")
 def startup_event():
-    """启动事件：预计算表结构向量（F3 向量预计算）。"""
+    """启动事件：预计算表结构向量（F3）+ 监控调度器（A2）+ webhook 通知注册。"""
     try:
         from src.vector_store import refresh_vector_index
 
@@ -142,6 +146,22 @@ def startup_event():
         print(f"✅ F3 向量索引已发布：{published}")
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ F3 向量预计算失败（不阻断）：{e}")
+
+    try:
+        config = load_config()
+        # 行动通知：配置了 webhook 则注册（否则保持默认 log handler）
+        from src import actions
+        from src.notify import make_webhook_handler
+
+        handler = make_webhook_handler(config)
+        if handler:
+            actions.register_notify_handler("default", handler)
+            print("✅ 行动通知已接入 webhook")
+        # 监控调度器（monitoring.scheduler.enabled=false 可关闭）
+        from src.scheduler import start_scheduler
+        start_scheduler(config)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ 调度器/通知启动失败（不阻断）：{e}")
 
 
 class AskRequest(BaseModel):
@@ -194,10 +214,6 @@ class FeedbackRequest(BaseModel):
 
 
 # ===== 阶段 4.2：反馈收集 + 使用统计 =====
-_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-_FEEDBACK_FILE = _DATA_DIR / "feedback.json"
-_USAGE_FILE = _DATA_DIR / "usage.json"
-_AUDIT_LOG_FILE = _DATA_DIR / "audit_log.json"  # legacy import path; retained for compatibility
 from src.audit_store import AuditStore
 
 _audit_store = AuditStore()
@@ -291,43 +307,37 @@ def record_audit(user: str, question: str, sql: str, row_count: int, role: str, 
 
 
 # ===== 生产验证：错误监控 + 性能指标 =====
-_ERROR_LOG_FILE = _DATA_DIR / "error_log.json"
-_PERF_LOG_FILE = _DATA_DIR / "perf_log.json"
 
 
 def record_error(endpoint: str, error: str):
-    """记录错误日志（生产验证）。"""
-    errors = _load_json(_ERROR_LOG_FILE)
-    errors.append({
+    """记录错误日志（SQLite 事件流，事务原子）。"""
+    _audit_store.append("error", {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "endpoint": endpoint,
         "error": error,
     })
-    _save_json(_ERROR_LOG_FILE, errors)
 
 
 def record_perf(endpoint: str, duration_ms: float):
-    """记录性能指标（生产验证）。"""
-    perf = _load_json(_PERF_LOG_FILE)
-    perf.append({
+    """记录性能指标（SQLite 事件流；原 JSON 读改写全量在每请求路径上不可接受）。"""
+    _audit_store.append("perf", {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "endpoint": endpoint,
         "duration_ms": round(duration_ms, 2),
     })
-    _save_json(_PERF_LOG_FILE, perf)
 
 
 @app.get("/admin/errors")
 def get_errors(limit: int = 50):
     """查看错误日志（生产验证）。"""
-    errors = _load_json(_ERROR_LOG_FILE)
+    errors = _audit_store.list("error", limit=10000)
     return {"total": len(errors), "errors": errors[-limit:]}
 
 
 @app.get("/admin/perf")
 def get_perf(limit: int = 100):
     """查看性能指标（生产验证）。"""
-    perf = _load_json(_PERF_LOG_FILE)
+    perf = _audit_store.list("perf", limit=10000)
     return {"total": len(perf), "perf": perf[-limit:]}
 
 
@@ -483,21 +493,6 @@ def metrics_endpoint():
 
     content, content_type = metrics_response()
     return Response(content=content, media_type=content_type)
-
-
-def _load_json(path: Path) -> list:
-    """加载 JSON 文件（不存在返回空列表）。"""
-    if path.exists():
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    return []
-
-
-def _save_json(path: Path, data: list):
-    """保存 JSON 文件。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
 
 
 def record_usage(question: str, sql: str, row_count: int, retry_count: int):

@@ -14,27 +14,7 @@ L5 关键：推理是可验证的（verifiable），每步可追溯、可审计�
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
-from pathlib import Path
-
-_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-_TRACE_FILE = _DATA_DIR / "reasoning_trace.json"
-
-
-def _load_json(path: Path) -> list:
-    """加载 JSON 文件（不存在返回空列表）。"""
-    if path.exists():
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    return []
-
-
-def _save_json(path: Path, data: list):
-    """保存 JSON 文件。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
 
 
 def record_trace(question: str, trace_steps: list[dict], metadata: dict | None = None) -> dict:

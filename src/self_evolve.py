@@ -21,22 +21,17 @@ from pathlib import Path
 from src.skill_learning import list_skills, skill_stats
 
 _DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-_EVOLVE_LOG_FILE = _DATA_DIR / "evolve_log.json"
+_EVOLVE_LOG_FILE = _DATA_DIR / "evolve_log.json"  # legacy；新数据入 SQLite，首次访问自动迁移
+_EVOLVE_KIND = "evolve_log"
 
 
-def _load_json(path: Path) -> list:
-    """加载 JSON 文件（不存在返回空列表）。"""
-    if path.exists():
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    return []
+def _store():
+    """共享 RecordStore；首次调用自动迁移旧 JSON（重命名为 .migrated）。"""
+    from src.records import RecordStore
 
-
-def _save_json(path: Path, data: list):
-    """保存 JSON 文件。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    store = RecordStore()
+    store.migrate_legacy_json(_EVOLVE_KIND, _EVOLVE_LOG_FILE)
+    return store
 
 
 def analyze_skill_usage() -> dict:
@@ -147,17 +142,15 @@ def self_evolve() -> dict:
         },
     }
 
-    # 记录自进化日志
-    log = _load_json(_EVOLVE_LOG_FILE)
-    log.append(report)
-    _save_json(_EVOLVE_LOG_FILE, log)
+    # 记录自进化日志（SQLite 追加，事务原子）
+    _store().append(_EVOLVE_KIND, report)
 
     return report
 
 
 def get_evolve_history(limit: int = 10) -> list[dict]:
     """获取自进化历史。"""
-    log = _load_json(_EVOLVE_LOG_FILE)
+    log = _store().load(_EVOLVE_KIND)
     return log[-limit:]
 
 
