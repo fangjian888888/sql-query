@@ -22,11 +22,19 @@ _SQL_NOISE = {"select", "with", "values", "set", "where", "lateral", "unnest"}
 
 
 def _load_sql_calibers() -> list[dict]:
-    """从 calibers.yaml 加载带 sql_patterns 的口径规则。"""
+    """从 calibers.yaml 加载带 sql_patterns 的口径规则。
+
+    YAML 损坏/缺失时返回空列表（口径展示是增强信息，绝不能炸 /ask 主链路）。
+    """
     import yaml
 
-    with open(_CALIBERS_FILE, encoding="utf-8") as f:
-        calibers = yaml.safe_load(f).get("calibers", [])
+    try:
+        if not _CALIBERS_FILE.exists():
+            return []
+        with open(_CALIBERS_FILE, encoding="utf-8") as f:
+            calibers = (yaml.safe_load(f) or {}).get("calibers", []) or []
+    except Exception:  # noqa: BLE001（yaml.YAMLError、PermissionError 等）
+        return []
     rules = []
     for c in calibers:
         patterns = c.get("sql_patterns")

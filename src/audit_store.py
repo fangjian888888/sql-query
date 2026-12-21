@@ -36,6 +36,25 @@ class AuditStore:
             rows = conn.execute("SELECT payload FROM records WHERE kind=? ORDER BY id DESC LIMIT ?", (kind, limit)).fetchall()
         return [json.loads(row[0]) for row in reversed(rows)]
 
+    def list_where(self, kind: str, payload_match: dict[str, Any], limit: int = 100) -> list[dict[str, Any]]:
+        """按 payload 字段精确匹配过滤（SQLite JSON1 提取），最近优先、按 id 升序返回。
+
+        供 per-monitor 基线查询等场景：全局窗口会被其它实体的事件挤出，
+        必须按实体键过滤才能保证语义正确。
+        """
+        if not payload_match:
+            return self.list(kind, limit=limit)
+        limit = max(0, min(int(limit), 10000))
+        clauses, params = [], []
+        for key, value in payload_match.items():
+            clauses.append("json_extract(payload, ?) = ?")
+            params.extend([f"$.{key}", value])
+        sql = ("SELECT payload FROM records WHERE kind=? AND " + " AND ".join(clauses)
+               + " ORDER BY id DESC LIMIT ?")
+        with self._connect() as conn:
+            rows = conn.execute(sql, [kind, *params, limit]).fetchall()
+        return [json.loads(row[0]) for row in reversed(rows)]
+
     def count(self, kind: str) -> int:
         with self._connect() as conn:
             return int(conn.execute("SELECT COUNT(*) FROM records WHERE kind=?", (kind,)).fetchone()[0])

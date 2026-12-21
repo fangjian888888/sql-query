@@ -118,11 +118,10 @@ def test_disabled_monitor_skipped(scheduler_env):
 def test_scheduler_start_idempotent_and_stop():
     s = MonitorScheduler(config_provider=lambda: {"monitoring": {"scheduler": {"enabled": True}}}, tick_seconds=0.05)
     s.start()
-    t1 = s._thread
-    s.start()
-    assert s._thread is t1  # 幂等
+    s.start()  # 幂等：不会重复起线程（内部判断 running）
+    assert s.running
     s.stop(timeout=2)
-    assert not s._thread.is_alive()
+    assert not s.running
 
 
 def test_scheduler_loop_survives_exceptions(monkeypatch):
@@ -204,3 +203,23 @@ def test_make_webhook_handler_none_without_config():
     assert make_webhook_handler({"actions": {"notify": {}}}) is None
     handler = make_webhook_handler({"actions": {"notify": {"webhook_url": "http://h"}}})
     assert callable(handler)
+
+
+def test_scheduler_stop_then_start_recovers():
+    """stop 后线程引用清空，start 能重启新线程；running 属性不摸私有字段。"""
+    from src.scheduler import MonitorScheduler
+    s = MonitorScheduler(tick_seconds=0.05)
+    s.start()
+    assert s.running
+    s.stop(timeout=2)
+    assert not s.running
+    s.stop()  # 幂等：再 stop 不炸
+    s.start()
+    assert s.running
+    s.stop(timeout=2)
+
+
+def test_scheduler_stop_is_idempotent_before_start():
+    s = MonitorScheduler()
+    s.stop()  # 从未启动时 stop 不炸
+    assert not s.running

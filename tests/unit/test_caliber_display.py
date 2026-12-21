@@ -1,6 +1,7 @@
 """caliber_display：单一事实来源（calibers.yaml）+ SQL 解析表名（任意数据源通用）。"""
 from __future__ import annotations
 
+import src.caliber_display as src_cd
 from src.caliber_display import extract_caliber_info
 
 
@@ -55,3 +56,14 @@ def test_yaml_is_single_source():
     assert "_KNOWN_TABLES" not in src
     rules = cd._load_sql_calibers()
     assert len(rules) >= 5
+
+
+def test_corrupted_calibers_yaml_does_not_crash(tmp_path, monkeypatch):
+    """calibers.yaml 损坏 → 返回空规则，绝不炸 /ask 主链路（ParserError 曾直接冒泡）。"""
+    bad = tmp_path / "calibers.yaml"
+    bad.write_text("calibers: [ { broken", encoding="utf-8")
+    monkeypatch.setattr("src.caliber_display._CALIBERS_FILE", bad)
+    assert src_cd._load_sql_calibers() == []
+    # extract_caliber_info 全链路仍可用
+    info = src_cd.extract_caliber_info("SELECT 1 FROM orders")
+    assert isinstance(info, dict)

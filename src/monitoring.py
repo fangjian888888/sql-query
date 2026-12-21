@@ -21,21 +21,38 @@ def _store():
     return AuditStore()
 
 
+_VALID_THRESHOLD_TYPES = {"gt", "lt", "pct_change"}
+
+
+def _next_id(kind: str, prefix: str) -> str:
+    """扫现有最大 mon-N 生成下一个 id（count()+1 在事件流语义下会撞 id）。"""
+    import re as _re
+    max_n = 0
+    for event in _store().list(kind, limit=10000):
+        m = _re.fullmatch(rf"{prefix}-(\d+)", str(event.get("id", "")))
+        if m:
+            max_n = max(max_n, int(m.group(1)))
+    return f"{prefix}-{max_n + 1:08d}"
+
+
 def create_monitor(name: str, question: str, threshold_type: str, threshold_value: float, owner: str = "", role: str = "admin", user_context: dict | None = None, interval_minutes: float = 60) -> dict:
     """创建监控规则（A2）。
 
     Args:
         name: 监控名称（如"日销售额监控"）
         question: 查询问题（如"总销售额是多少"）
-        threshold_type: 阈值类型（gt: 大于告警 / lt: 小于告警 / pct_change: 环比变化%）
+        threshold_type: 阈值类型（gt: 大于告警 / lt: 小于告警 / pct_change: 环比变化%），白名单校验——
+            未知类型会被 check_monitor 静默判 normal，告警永不触发，必须在入口拒绝
         threshold_value: 阈值（如 1000000 表示销售额 > 100万 告警）
         owner: 负责人（推送对象，如"销售团队"）
         interval_minutes: 检查间隔（分钟，调度器按此判定到期；默认 60）
     """
+    if threshold_type not in _VALID_THRESHOLD_TYPES:
+        raise ValueError(f"threshold_type must be one of {sorted(_VALID_THRESHOLD_TYPES)}, got: {threshold_type!r}")
     if interval_minutes <= 0:
         raise ValueError("interval_minutes must be positive")
     monitor = {
-        "id": f"mon-{_store().count('monitor') + 1:08d}",
+        "id": _next_id("monitor", "mon"),
         "name": name,
         "question": question,
         "threshold_type": threshold_type,
@@ -73,9 +90,13 @@ def set_monitor_enabled(monitor_id: str, enabled: bool) -> dict | None:
 
 
 def _latest_check_value(monitor_id: str) -> float | None:
-    """取同监控最近一次有效检查值（环比基线）；无历史返回 None。"""
-    for event in reversed(_store().list("monitor_check", limit=1000)):
-        if event.get("monitor_id") == monitor_id and event.get("value") is not None:
+    """取同监控最近一次有效检查值（环比基线）；无历史返回 None。
+
+    按 monitor_id 过滤（JSON1），避免全局 1000 窗口被其它监控挤出目标历史。
+    """
+    events = _store().list_where("monitor_check", {"monitor_id": monitor_id}, limit=100)
+    for event in reversed(events):
+        if event.get("value") is not None:
             return float(event["value"])
     return None
 
@@ -167,8 +188,27 @@ def list_alerts(limit: int = 50) -> list[dict]:
     return _store().list("alert", limit=limit)
 
 
-def check_all_monitors(config: dict) -> list[dict]:
+def _in_cooldown(monitor: dict) -> bool:
+    """interval_minutes 内已有检查记录 → 冷却中（防调度器 + 手动 API 双触发重复告警/webhook）。"""
+    from datetime import datetime, timedelta, timezone
+    events = _store().list_where("monitor_check", {"monitor_id": monitor["id"]}, limit=1)
+    if not events:
+        return False
+    try:
+        last = datetime.fromisoformat(events[-1].get("checked_at", ""))
+    except ValueError:
+        return False
+    interval = timedelta(minutes=float(monitor.get("interval_minutes", 60)))
+    return datetime.now(timezone.utc) - last < interval
+
+
+def check_all_monitors(config: dict, force: bool = False) -> list[dict]:
     """检查所有启用的监控规则（定时任务调用）。
+
+    Args:
+        config: 配置
+        force: True 跳过冷却（手动立即检查）；调度器默认 False，interval_minutes 内的
+            监控跳过，避免同一周期内双触发导致重复告警与重复 webhook 推送。
 
     Returns:
         检查结果列表（含告警）
@@ -177,6 +217,9 @@ def check_all_monitors(config: dict) -> list[dict]:
     results = []
     alerts_fired = []
     for monitor in monitors:
+        if not force and _in_cooldown(monitor):
+            results.append({"monitor_id": monitor["id"], "name": monitor["name"], "status": "skipped_cooldown"})
+            continue
         try:
             result = check_monitor(monitor, config)
             results.append(result)

@@ -82,7 +82,7 @@ class MonitorScheduler:
         self._thread: threading.Thread | None = None
 
     def start(self):
-        """启动调度（幂等：已在运行则忽略）。"""
+        """启动调度（幂等：已在运行则忽略；stop 后可重启）。"""
         if self._thread and self._thread.is_alive():
             return
         self._stop_event.clear()
@@ -91,9 +91,16 @@ class MonitorScheduler:
         logger.info("监控调度器已启动 tick=%ss", self._tick_seconds)
 
     def stop(self, timeout: float = 5.0):
+        """停止调度（幂等：未运行直接返回）；清空线程引用以便后续 start 重启。"""
         self._stop_event.set()
-        if self._thread:
+        if self._thread and self._thread.is_alive():
             self._thread.join(timeout=timeout)
+        self._thread = None
+
+    @property
+    def running(self) -> bool:
+        """供外部判断状态（不直接摸私有 _thread）。"""
+        return bool(self._thread and self._thread.is_alive())
 
     def _loop(self):
         while not self._stop_event.is_set():
@@ -116,7 +123,7 @@ def start_scheduler(config: dict) -> "MonitorScheduler | None":
     if not cfg.get("enabled", True):
         logger.info("监控调度器未启用（monitoring.scheduler.enabled=false）")
         return None
-    if _SCHEDULER and _SCHEDULER._thread and _SCHEDULER._thread.is_alive():
+    if _SCHEDULER and _SCHEDULER.running:
         return _SCHEDULER
     _SCHEDULER = MonitorScheduler(tick_seconds=float(cfg.get("tick_seconds", 60)))
     _SCHEDULER.start()

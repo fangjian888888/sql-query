@@ -31,7 +31,6 @@ def record_trace(question: str, trace_steps: list[dict], metadata: dict | None =
     """
     from src.audit_store import AuditStore
     store = AuditStore()
-    traces = store.list("trace", limit=10000)
     trace = {
         "trace_id": f"trace-{store.count('trace') + 1:08d}",
         "question": question,

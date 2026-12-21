@@ -154,6 +154,41 @@ def list_skills(skill_type: str | None = None, limit: int = 50) -> list[dict]:
     return skills[-limit:]
 
 
+def approve_skill(skill_id: str) -> dict:
+    """审批转正：candidate → approved + success=True，进入线上技能复用池。
+
+    修复学习闭环断点：反馈只能产生 candidate（设计如此，防污染），但此前
+    无审批入口，candidate 永远不可复用——生产库 88 个点赞技能全部死在候选区。
+    """
+    skills = _store().load(_SKILL_KIND)
+    for skill in skills:
+        if skill.get("id") == skill_id:
+            skill["status"] = "approved"
+            skill["success"] = True
+            skill["approved_at"] = datetime.now(timezone.utc).isoformat()
+            _store().save_all(_SKILL_KIND, skills)
+            return skill
+    raise ValueError(f"skill not found: {skill_id}")
+
+
+def reject_skill(skill_id: str) -> dict:
+    """拒绝：candidate → archived，退出候选区且不可复用（用户否决信号）。"""
+    skills = _store().load(_SKILL_KIND)
+    for skill in skills:
+        if skill.get("id") == skill_id:
+            skill["status"] = "archived"
+            skill["archived_at"] = datetime.now(timezone.utc).isoformat()
+            _store().save_all(_SKILL_KIND, skills)
+            return skill
+    raise ValueError(f"skill not found: {skill_id}")
+
+
+def list_candidates(limit: int = 50) -> list[dict]:
+    """列出待审批候选（审批工作队列）。"""
+    skills = [s for s in _store().load(_SKILL_KIND) if s.get("status") == "candidate"]
+    return skills[-limit:]
+
+
 def skill_stats() -> dict:
     """技能统计（技能进化用）。"""
     skills = _store().load(_SKILL_KIND)

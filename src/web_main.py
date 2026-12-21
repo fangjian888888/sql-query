@@ -363,6 +363,41 @@ def admin_skills(limit: int = 50, claims: dict = Depends(_admin_claims)):
     return {"total": stats["total"], "success_rate": success_rate, "skills": skills}
 
 
+@app.get("/admin/skills/candidates")
+def admin_skill_candidates(limit: int = 50, claims: dict = Depends(_admin_claims)):
+    """待审批候选队列（学习闭环：反馈 → candidate → 审批 → 可复用）。"""
+    from src.skill_learning import list_candidates
+
+    candidates = list_candidates(limit=limit)
+    return {"total": len(candidates), "candidates": candidates}
+
+
+@app.post("/admin/skills/{skill_id}/approve")
+def admin_skill_approve(skill_id: str, claims: dict = Depends(_admin_claims)):
+    """审批转正候选技能（candidate → approved，进入线上复用池）。"""
+    from fastapi import HTTPException
+    from src.skill_learning import approve_skill
+
+    try:
+        skill = approve_skill(skill_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"status": "ok", "skill": skill}
+
+
+@app.post("/admin/skills/{skill_id}/reject")
+def admin_skill_reject(skill_id: str, claims: dict = Depends(_admin_claims)):
+    """拒绝候选技能（candidate → archived，退出候选区）。"""
+    from fastapi import HTTPException
+    from src.skill_learning import reject_skill
+
+    try:
+        skill = reject_skill(skill_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"status": "ok", "skill": skill}
+
+
 @app.get("/admin/evolve-history")
 def admin_evolve_history(limit: int = 10, claims: dict = Depends(_admin_claims)):
     """查看自进化历史（P1）。"""
@@ -438,6 +473,8 @@ class WhatIfRequest(BaseModel):
     question: str | None = None  # 可选：从真实查询取基线（如“总销售额是多少”），优先于 baseline_value
     scenarios: list[dict]  # 情景列表 [{"name": "乐观", "change_pct": 20}, ...]
     metric_name: str = "指标"  # 指标名
+    role: str = ROLE_ADMIN  # 基线查询的角色视角（business 需 user_context，与 /ask、/forecast 同语义）
+    user_context: dict | None = None
 
 
 @app.post("/whatif")
@@ -452,6 +489,8 @@ def whatif_endpoint(req: WhatIfRequest):
 
     baseline_value = req.baseline_value
     baseline_source = "manual"
+    if req.role not in (ROLE_ADMIN, "business", "management") or (req.role == "business" and not (req.user_context or {}).get("store_id") and not (req.user_context or {}).get("region")):
+        raise HTTPException(status_code=403, detail="invalid role or missing business scope")
     if req.question:
         from src.execution import execute_sql
         from src.permissions import apply_permission
@@ -459,7 +498,7 @@ def whatif_endpoint(req: WhatIfRequest):
         config = load_config()
         try:
             sql = generate_sql_with_knowledge(req.question, config)
-            sql = apply_permission(sql, role="admin", user_context=None, dialect=config["database"].get("db_type", "mysql"))
+            sql = apply_permission(sql, role=req.role, user_context=req.user_context, dialect=config["database"].get("db_type", "mysql"))
             results = execute_sql(sql, config)
         except Exception as exc:  # noqa: BLE001 — 查询失败返回明确错误而非静默用假基线
             raise HTTPException(400, f"基线查询失败：{exc}")
@@ -1011,11 +1050,12 @@ def ask_multi(req: AskRequest, request: Request):
 class MonitorCreateRequest(BaseModel):
     name: str
     question: str
-    threshold_type: str  # gt / lt / pct_change
+    threshold_type: str  # gt / lt / pct_change（白名单校验在 create_monitor，未知类型告警永不触发）
     threshold_value: float
     owner: str = ""
     role: str = ROLE_ADMIN
     user_context: dict | None = None
+    interval_minutes: float = 60
 
 
 @app.post("/monitor/create")
@@ -1026,15 +1066,20 @@ def monitor_create(req: MonitorCreateRequest):
     if req.role not in (ROLE_ADMIN, "business", "management") or (req.role == "business" and not (req.user_context or {}).get("store_id") and not (req.user_context or {}).get("region")):
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="invalid role or missing business scope")
-    monitor = create_monitor(
-        name=req.name,
-        question=req.question,
-        threshold_type=req.threshold_type,
-        threshold_value=req.threshold_value,
-        owner=req.owner,
-        role=req.role,
-        user_context=req.user_context,
-    )
+    try:
+        monitor = create_monitor(
+            name=req.name,
+            question=req.question,
+            threshold_type=req.threshold_type,
+            threshold_value=req.threshold_value,
+            owner=req.owner,
+            role=req.role,
+            user_context=req.user_context,
+            interval_minutes=req.interval_minutes,
+        )
+    except ValueError as exc:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"status": "ok", "monitor": monitor}
 
 
@@ -1048,12 +1093,15 @@ def monitor_list():
 
 
 @app.post("/monitor/check")
-def monitor_check():
-    """检查所有监控规则（A2，定时任务或手动触发）。"""
+def monitor_check(force: bool = False):
+    """检查所有监控规则（A2，定时任务或手动触发）。
+
+    force=True 跳过冷却立即检查（手动触发）；调度器走默认冷却，避免双触发重复告警。
+    """
     from src.monitoring import check_all_monitors
 
     config = load_config()
-    results = check_all_monitors(config)
+    results = check_all_monitors(config, force=force)
     alert_count = sum(1 for r in results if r.get("status") == "alert")
     return {"total": len(results), "alert_count": alert_count, "results": results}
 
