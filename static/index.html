@@ -173,7 +173,13 @@
 
     <div class="box" id="chart-box" style="display:none">
       <div class="box-title">📈 图表</div>
-      <div class="box-body"><div id="chart-container" style="height:360px"></div></div>
+      <div class="box-body">
+        <div id="chart-type-switch" style="margin-bottom:8px;display:flex;gap:8px">
+          <button type="button" data-ctype="bar" class="chart-type-btn">📊 柱状图</button>
+          <button type="button" data-ctype="pie" class="chart-type-btn">🥧 饼图</button>
+        </div>
+        <div id="chart-container" style="height:360px"></div>
+      </div>
     </div>
 
     <div class="box" id="insights-box" style="display:none">
@@ -288,33 +294,69 @@
       caliberBox.style.display = 'block';
     }
 
+    // 图表类型切换：后端推荐类型为默认；用户点击开关覆盖当前视图，新查询后重置回推荐
+    let currentChartSpec = null; // { chart, results }
+    let chartTypeOverride = null; // 'bar' | 'pie' | null（null = 跟随后端推荐）
+    const CHART_PALETTE = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6'];
+
     function renderChart(chart, results) {
       if (!chart || !results || results.length < 2) { chartBox.style.display = 'none'; return; }
       chartBox.style.display = 'block';
+      currentChartSpec = { chart, results };
+      chartTypeOverride = null; // 新查询回到推荐类型
+      renderChartAs(chart.type);
+    }
+
+    function renderChartAs(type) {
+      if (!currentChartSpec) return;
+      const { chart, results } = currentChartSpec;
       if (chartInstance) { chartInstance.dispose(); }
       chartInstance = echarts.init(chartContainer, 'dark');
       const xData = results.map(r => r[chart.x_field]);
       const yData = results.map(r => r[chart.y_field]);
       window.drawReportChart = (data) => renderChart(data.chart, data.results);
-      // 维度区分调色盘：bar 按维度逐柱着色、pie 按块着色；line 保持单色（时序惯例）
-      const CHART_PALETTE = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6'];
-      const isBar = chart.type === 'bar';
+      // 维度区分调色盘：bar/pie 按数据项着色（pie 默认 data 级着色，传 'series' 会整饼一色）；line 保持单色（时序惯例）
+      const colorBy = type === 'line' ? 'series' : 'data';
       const option = {
         color: CHART_PALETTE,
         title: { text: chart.title, textStyle: { color: '#e6edf3', fontSize: 14 } },
-        tooltip: { trigger: chart.type === 'pie' ? 'item' : 'axis' },
-        xAxis: chart.type === 'pie' ? undefined : { type: 'category', data: xData, axisLabel: { color: '#8b98a5', rotate: 30 } },
-        yAxis: chart.type === 'pie' ? undefined : { type: 'value', axisLabel: { color: '#8b98a5' } },
+        tooltip: { trigger: type === 'pie' ? 'item' : 'axis' },
+        xAxis: type === 'pie' ? undefined : { type: 'category', data: xData, axisLabel: { color: '#8b98a5', rotate: 30 } },
+        yAxis: type === 'pie' ? undefined : { type: 'value', axisLabel: { color: '#8b98a5' } },
         series: [{
-          type: chart.type,
-          data: chart.type === 'pie' ? xData.map((name, i) => ({ name: name, value: yData[i] })) : yData,
-          colorBy: isBar ? 'data' : 'series',
-          smooth: chart.type === 'line',
+          type: type,
+          data: type === 'pie' ? xData.map((name, i) => ({ name: name, value: yData[i] })) : yData,
+          colorBy: colorBy,
+          smooth: type === 'line',
         }],
         backgroundColor: 'transparent',
       };
       chartInstance.setOption(option);
+      updateChartTypeSwitch(type);
     }
+
+    // 类型开关：点击即用当前数据切换渲染；高亮当前选中项
+    function updateChartTypeSwitch(activeType) {
+      document.querySelectorAll('.chart-type-btn').forEach(btn => {
+        const on = btn.dataset.ctype === activeType;
+        btn.style.background = on ? 'var(--accent)' : 'transparent';
+        btn.style.color = on ? '#fff' : 'var(--muted)';
+        btn.style.borderColor = on ? 'var(--accent)' : 'var(--border, #2a3542)';
+        btn.style.fontWeight = on ? '600' : '400';
+      });
+    }
+
+    function bindChartTypeSwitch() {
+      document.querySelectorAll('.chart-type-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const type = btn.dataset.ctype;
+          if (!currentChartSpec || type === chartTypeOverride) return;
+          chartTypeOverride = type;
+          renderChartAs(type);
+        });
+      });
+    }
+    bindChartTypeSwitch();
 
     function renderTable(results) {
       if (!results || results.length === 0) {
