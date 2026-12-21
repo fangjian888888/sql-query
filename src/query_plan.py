@@ -178,6 +178,12 @@ def build_query_plan(question: str, datasource: str | None = None, model: dict |
 
     if "排名" in question and sort_direction is None:
         ambiguities.append({"type": "ranking_direction_unspecified", "message": "请明确按高到低还是低到高；若业务默认降序，需在语义契约中显式配置。"})
+    if sort_direction is not None:
+        # The governed compiler does not emit ORDER BY (query_compiler.py has no
+        # sort support). A sorted request cannot be answered by the governed
+        # path; bypass to the LLM rather than returning unsorted data that
+        # silently ignores 最高/最低/升序/降序.
+        ambiguities.append({"type": "ranking_order_not_supported", "message": "治理链路不支持排序，改由 LLM 生成带 ORDER BY 的 SQL。"})
     ambiguities.extend(grain_findings)
 
     return {

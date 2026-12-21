@@ -14,9 +14,11 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timezone
 
 from fastmcp import FastMCP
 
+from src.audit_store import AuditStore
 from src.config import list_datasources as _list_datasources
 from src.config import load_config
 from src.execution import execute_with_retry
@@ -25,10 +27,32 @@ from src.sql_generation import generate_sql_with_knowledge
 
 mcp = FastMCP("sql-query")
 
+# MCP 无登录会话，所有调用统一以 "mcp" 身份落审计库（operations.sqlite3 records kind=audit），
+# 确保与 web 版同等的可溯源能力；审计失败不阻断主流程（与 web 版 fail-safe 语义一致）。
+_audit_store = AuditStore()
+
+
+def _record_mcp_audit(question: str, sql: str, row_count: int, role: str, datasource: str | None):
+    try:
+        _audit_store.append("audit", {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "user": "mcp",
+            "question": question,
+            "sql": sql,
+            "row_count": row_count,
+            "role": role,
+            "datasource": datasource,
+        })
+    except Exception:  # noqa: BLE001
+        pass
+
 
 @mcp.tool()
-def ask(question: str, role: str = "admin", datasource: str | None = None, user_context: dict | None = None) -> dict:
+def ask(question: str, role: str, datasource: str | None = None, user_context: dict | None = None) -> dict:
     """自然语言提问 → SQL → 执行 → 结果（智能问数核心能力）。
+
+    role 必填且不可默认：MCP 无登录会话，若允许客户端省略 role，等于任何
+    调用方静默拿到 admin 全权（绕过行级过滤与列级脱敏）。显式声明才能用。
 
     Args:
         question: 自然语言问题（如"总销售额是多少"）
@@ -47,11 +71,16 @@ def ask(question: str, role: str = "admin", datasource: str | None = None, user_
         from src.config import get_datasource
         config = {**config, "database": get_datasource(config, datasource)}
     sql = generate_sql_with_knowledge(question, config)
-    results, final_sql, retry_count = execute_with_retry(
-        sql, config, question,
-        sql_transform=lambda candidate: apply_permission(candidate, role=role, user_context=user_context, dialect=config["database"].get("db_type", "mysql")),
-    )
-    results = apply_column_permission(results, role=role)
+    try:
+        results, final_sql, retry_count = execute_with_retry(
+            sql, config, question,
+            sql_transform=lambda candidate: apply_permission(candidate, role=role, user_context=user_context, dialect=config["database"].get("db_type", "mysql")),
+        )
+    except Exception:
+        _record_mcp_audit(question, sql, 0, role, datasource)
+        raise
+    results = apply_column_permission(results, role=role, sql=final_sql, dialect=config["database"].get("db_type", "mysql"))
+    _record_mcp_audit(question, final_sql, len(results), role, datasource)
     return {
         "question": question,
         "sql": final_sql,

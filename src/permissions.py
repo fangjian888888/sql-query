@@ -84,9 +84,59 @@ SENSITIVE_FIELD_RULES = {
 }
 
 
-def apply_column_permission(results: list[dict], role: str) -> list[dict]:
+def _output_source_map(sql: str, dialect: str = "mysql") -> dict[str, set[str]] | None:
+    """解析 SQL，返回最外层 SELECT 的 {输出列名 → 源物理列名集合} 映射。
+
+    用于列级脱敏的别名溯源：SELECT phone AS contact 时，输出列 contact 的
+    源列是 phone，必须按 phone 脱敏。解析失败返回 None（调用方退回按
+    输出列名精确匹配的保守行为）。SELECT * 无法静态展开，对应输出列
+    查不到映射时同样退回按列名匹配（展开后列名即物理名，安全）。
+    """
+    try:
+        tree = parse_one(sql, read=dialect)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(tree, exp.Select):
+        return None
+    mapping: dict[str, set[str]] = {}
+    for e in tree.selects:
+        alias = e.alias_or_name
+        if not alias or alias == "*":
+            continue
+        mapping[alias] = {c.name for c in e.find_all(exp.Column)}
+    return mapping
+
+
+def apply_column_permission(results: list[dict], role: str, sql: str | None = None, dialect: str = "mysql") -> list[dict]:
+    """business 角色列级脱敏。
+
+    脱敏判定按“物理源列”而非输出列名：
+    - 提供 sql 时做别名溯源（SELECT phone AS contact 也会脱敏）
+    - 未提供 sql 或解析失败时退回按输出列名匹配（保守行为，大小写不敏感）
+    """
     if role not in VALID_ROLES:
         raise PermissionError(f"Unknown role: {role}")
     if role != ROLE_BUSINESS:
         return results
-    return [{k: SENSITIVE_FIELD_RULES[k](v) if k in SENSITIVE_FIELD_RULES else v for k, v in row.items()} for row in results]
+    rules_lower = {k.lower(): rule for k, rule in SENSITIVE_FIELD_RULES.items()}
+    source_map = _output_source_map(sql, dialect) if sql else None
+
+    def mask(column: str, value):
+        sources = None
+        if source_map is not None:
+            sources = source_map.get(column)
+            if sources is None:
+                # 大小写不敏感地找别名（MySQL 列名不区分大小写）
+                for alias, srcs in source_map.items():
+                    if alias.lower() == column.lower():
+                        sources = srcs
+                        break
+        if sources is None:
+            sources = {column}  # SELECT * / 解析失败：退回按输出列名判定
+        for src in sources:
+            rule = rules_lower.get(str(src).lower())
+            if rule is not None:
+                return rule(value)
+        return value
+
+    return [{k: mask(k, v) for k, v in row.items()} for row in results]

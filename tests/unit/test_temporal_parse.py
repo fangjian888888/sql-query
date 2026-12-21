@@ -77,6 +77,10 @@ def test_relative_days_weeks_quarters_and_years():
     assert (r["start"], r["end_exclusive"]) == ("2025-06-23", "2025-06-30")
     r2 = parse_temporal_range("上季度", today=t)
     assert (r2["start"], r2["end_exclusive"]) == ("2025-04-01", "2025-07-01")
+    # “上上季度”变体（无“个”字）必须解析为上上个季度，不得子串误匹配成“上季度”。
+    r4 = parse_temporal_range("上上季度销售额", today=t)
+    assert (r4["start"], r4["end_exclusive"]) == ("2025-01-01", "2025-04-01")
+    assert r4["expression"] == "上上季度"
     r3 = parse_temporal_range("2025年第一季度", today=t)
     assert (r3["start"], r3["end_exclusive"]) == ("2025-01-01", "2025-04-01")
     assert parse_temporal_range("今年", today=t)["end_exclusive"] == "2025-07-01"
@@ -93,3 +97,7 @@ def test_unsupported_time_words_are_detected_by_net():
     assert has_temporal_expression("2025 Q2 采购额") is True
     # No time words at all -> net must not fire.
     assert has_temporal_expression("各门店销售额") is False
+    # Slash/dot date forms: parseable ones resolve; unparseable ones still trip the net (fail-closed).
+    r = parse_temporal_range("2025/6/30的销售额", today=date(2026, 12, 21))
+    assert r is not None and (r["start"], r["end_exclusive"]) == ("2025-06-30", "2025-07-01")
+    assert has_temporal_expression("2025.6.30的销售额") is True

@@ -27,7 +27,9 @@ def test_parses_metric_dimension_top_n_and_explicit_source():
     assert [item["name"] for item in plan["dimensions"]] == ["store"]
     assert plan["top_n"] == 5
     assert plan["sort_direction"] == "desc"
-    assert plan["status"] == "parsed"
+    # 含排序请求：治理编译器无 ORDER BY/LIMIT，计划层必须标记歧义以强制旁路到 LLM。
+    assert plan["status"] == "needs_clarification"
+    assert any(item["type"] == "ranking_order_not_supported" for item in plan["ambiguities"])
     assert plan["trusted_for_execution"] is False
     assert plan["join_paths"][0]["relationships"] == ["orders_to_stores"]
 
@@ -76,6 +78,15 @@ def test_ranking_without_explicit_direction_is_not_guessed():
     plan = build_query_plan("各门店销售额排名", model=MODEL)
     assert plan["sort_direction"] is None
     assert any(item["type"] == "ranking_direction_unspecified" for item in plan["ambiguities"])
+
+
+def test_sort_request_bypasses_governed_path():
+    """治理编译器不产出 ORDER BY：任何排序请求（最高/最低/升序/降序）必须旁路到 LLM，
+    否则会返回无序全表冒充排序答案（实测复现过的 P0）。"""
+    for question in ("销售额最高的门店是哪家", "销售额最低的商品", "按销售额升序列出各门店"):
+        plan = build_query_plan(question, model=MODEL)
+        assert plan["sort_direction"] is not None, question
+        assert any(item["type"] == "ranking_order_not_supported" for item in plan["ambiguities"]), question
 
 
 def test_parses_explicit_month_and_grain():

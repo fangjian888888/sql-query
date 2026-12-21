@@ -96,7 +96,7 @@ class MetricsMiddleware(BaseHTTPMiddleware):
         token = _request_id.set(request_id)
         try:
             path = request.url.path.rstrip("/") or "/"
-            if path in {"/", "/admin", "/health", "/auth/login", "/auth/me", "/canvas"} or path.startswith("/static/"):
+            if path in {"/", "/admin", "/health", "/auth/login", "/auth/me", "/canvas", "/metrics"} or path.startswith("/static/"):
                 response = await call_next(request)
             else:
                 try:
@@ -898,8 +898,8 @@ def ask(req: AskRequest, request: Request):
             },
         )
     execution_ms = (time.perf_counter() - execution_started) * 1000
-    # F6：列级权限（按角色脱敏敏感字段）
-    results = apply_column_permission(results, role=req.role)
+    # F6：列级权限（按角色脱敏敏感字段；传 SQL 做别名溯源，SELECT phone AS contact 也会脱敏）
+    results = apply_column_permission(results, role=req.role, sql=final_sql, dialect=config["database"].get("db_type", "mysql"))
     # 结构化查询轨迹：记录生成、执行与语义/策略版本元数据。
     try:
         from src.reasoning_trace import record_trace
@@ -981,7 +981,7 @@ def ask_multi(req: AskRequest, request: Request):
             step["sql"], config, step["question"],
             sql_transform=lambda candidate: apply_permission(candidate, role=req.role, user_context=req.user_context, dialect=config["database"].get("db_type", "mysql")),
         )
-        results = apply_column_permission(results, role=req.role)
+        results = apply_column_permission(results, role=req.role, sql=final_sql, dialect=config["database"].get("db_type", "mysql"))
         steps_results.append(AskMultiStep(
             step=step["step"],
             question=step["question"],
@@ -1092,7 +1092,7 @@ def drill(req: DrillRequest):
         sql, config, drill_question,
         sql_transform=lambda candidate: apply_permission(candidate, role=req.role, user_context=req.user_context, dialect=config["database"].get("db_type", "mysql")),
     )
-    results = apply_column_permission(results, role=req.role)
+    results = apply_column_permission(results, role=req.role, sql=final_sql, dialect=config["database"].get("db_type", "mysql"))
     return {
         "kpi_question": req.kpi_question,
         "drill_question": drill_question,

@@ -40,6 +40,9 @@ _BYPASS_AMBIGUITIES = {
     # governed compiler does not emit ORDER BY, so a full unsorted result
     # would not answer the question.
     "ranking_direction_unspecified",
+    # Any sort request (最高/最低/升序/降序): the compiler has no ORDER BY
+    # support, so the governed path must not answer these at all.
+    "ranking_order_not_supported",
 }
 
 # Top-N / ranking-limit requests: the governed compiler has no LIMIT support.

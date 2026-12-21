@@ -35,7 +35,7 @@ def _shift_months(base: date, months: int) -> date:
 _PATTERNS = [
     # Explicit date / month with year
     ("full_date", re.compile(r"(?P<y>\d{4})年(?P<m>\d{1,2})月(?P<d>\d{1,2})日")),
-    ("full_date_num", re.compile(r"(?P<y>\d{4})-(?P<m>\d{1,2})-(?P<d>\d{1,2})")),
+    ("full_date_num", re.compile(r"(?P<y>\d{4})[-/](?P<m>\d{1,2})[-/](?P<d>\d{1,2})")),
     ("year_month", re.compile(r"(?P<y>\d{4})[年](?P<m>\d{1,2})月(?!末|底|初|度)")),
     ("year_month_num", re.compile(r"(?P<y>\d{4})[-/](?P<m>\d{1,2})(?![\d/-])")),
     # Prefixed relative month: 今年6月 / 去年12月
@@ -49,7 +49,7 @@ _PATTERNS = [
     ("last_days", re.compile(r"(?:近|最近)(?P<n>\d+|[一二两三四五六七八九十]+)天")),
     ("last_weeks", re.compile(r"(?:近|最近)(?P<n>\d+|[一二两三四五六七八九十]+)周")),
     ("relative_week", re.compile(r"(?P<rel>上上周|上周|本周|这个周|这周)")),
-    ("relative_quarter", re.compile(r"(?P<rel>上上个季度|上个季度|上季度|本季度|这个季度)")),
+    ("relative_quarter", re.compile(r"(?P<rel>上上个季度|上上季度|上个季度|上季度|本季度|这个季度)")),
     ("explicit_quarter", re.compile(r"(?:(?P<y>\d{4})年)?\s*(?:第(?P<q>[一二三四1-4])季度|(?P<q2>[Qq][1-4]))")),
     ("relative_day", re.compile(r"(?P<rel>大前天|前天|昨天|今天|明日|明天)")),
     ("relative_month", re.compile(r"(?P<rel>上上个月|上个月|本月|这个月)")),
@@ -63,6 +63,9 @@ _UNSUPPORTED_TIME_PATTERNS = [
     re.compile(r"[上下本这近去今明后大]个?(个|多)?(天|日|周|星期|季度|小时|年)(?!度|份|末|底|初|中|内|龄|历)"),
     re.compile(r"第\s*[一二三四1-4]\s*季度|[Qq][1-4]"),
     re.compile(r"[上下本这]个?月|[上下本这]个?周|周末|工作日|节假日|上半月|下半月|月初|月末|月底|年底|年初|年内"),
+    # 数字形态完整日期的兜底网（如 2025.6.30、2025_6_30）：确保任何解析不了的
+    # 数字日期都被判为"有时间约束"而旁路，绝不静默丢弃时间条件。
+    re.compile(r"\d{4}\s*[.／/_]\s*\d{1,2}\s*[.／/_]\s*\d{1,2}"),
 ]
 
 
