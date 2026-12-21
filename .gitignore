@@ -28,3 +28,4 @@ nohup.out
 
 # 服务起停运行时文件
 web.pid
+data/*.json.migrated

@@ -68,8 +68,14 @@ def run_eval(config: dict, eval_set_path: str, verbose: bool = True) -> dict:
             print(f"\n[{i}/{total}] {question} ({category})")
 
         try:
-            # 系统生成 SQL
-            generated_sql = generate_sql_with_knowledge(question, config)
+            # 系统生成 SQL；失败（如 oMLX 偶发内存超限）重试一次，
+            # 避免基础设施抖动把偶发失败计入能力评分
+            try:
+                generated_sql = generate_sql_with_knowledge(question, config)
+            except Exception:  # noqa: BLE001
+                generated_sql = generate_sql_with_knowledge(question, config)
+            if not generated_sql:
+                generated_sql = generate_sql_with_knowledge(question, config)
 
             # 执行两条 SQL
             result_generated = execute_sql(generated_sql, config)

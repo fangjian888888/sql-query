@@ -67,9 +67,15 @@ def test_rejects_unknown_functions(sql):
     "SELECT DATEDIFF(NOW(), order_date) FROM orders",
     "SELECT UUID() FROM orders",
     "SELECT RAND() FROM orders",
+    "SELECT MAKEDATE(YEAR(CURDATE()), 1) FROM orders",
+    "SELECT CONCAT(YEAR(order_date), '-Q', QUARTER(order_date)) FROM orders",
+    "SELECT DATE_FORMAT(order_date, '%x-W%v') FROM orders",
+    "SELECT COALESCE(SUM(refund_amount), 0) FROM refunds",
+    "SELECT EXTRACT(YEAR FROM order_date) FROM orders",
+    "SELECT SUBSTRING_INDEX(name, ' ', 1) FROM customers",
 ])
 def test_allows_known_builtin_functions(sql):
-    """合法内置函数不得被白名单误伤（NOW/DATEDIFF 在 sqlglot 里也是 Anonymous）。"""
+    """合法内置函数不得被白名单误伤（NOW/MAKEDATE/CONCAT 在 sqlglot 里也是 Anonymous）。"""
     assert validate_readonly_sql(sql, MYSQL)
 
 

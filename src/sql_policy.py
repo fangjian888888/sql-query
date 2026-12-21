@@ -20,11 +20,35 @@ class SQLPolicyError(ValueError):
 # 但合法内置函数 NOW()/DATEDIFF() 同样落在 Anonymous 里（实测 16 条常见 SQL
 # 误伤 2 条），所以不能全局拒绝 Anonymous；而 Anonymous.this 又丢失了库名前缀，
 # 无法靠“是否带 schema”区分 UDF。因此采用 fail-closed 白名单：名单外一律拒。
+# sqlglot 不识别、需白名单放行的 MySQL 内置函数（均为纯函数：无副作用、不访问元数据、
+# 不写库）。未知函数（含 MySQL UDF 如 sys_eval）仍被拒绝 —— fail-closed。
+# 注：SUM/COUNT/AVG/DATE_ADD 等 sqlglot 已识别的函数不走 Anonymous 分支，无需在此列出。
 KNOWN_BUILTIN_FUNCTIONS = frozenset({
+    # 当前时间/日期
     "NOW", "CURDATE", "CURTIME", "UTC_DATE", "UTC_TIME", "UTC_TIMESTAMP",
     "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER",
-    "SESSION_USER", "SYSTEM_USER", "LOCALTIME", "LOCALTIMESTAMP",
+    "SESSION_USER", "SYSTEM_USER", "LOCALTIME", "LOCALTIMESTAMP", "SYSDATE",
+    # 日期计算/格式化
     "DATEDIFF", "TIMEDIFF", "TIME_TO_SEC", "TIME_TO_USEC",
+    "MAKEDATE", "MAKETIME", "DATE_FORMAT", "STR_TO_DATE", "EXTRACT",
+    "QUARTER", "YEARWEEK", "WEEK", "WEEKDAY", "WEEKOFYEAR",
+    "DAYNAME", "MONTHNAME", "LAST_DAY", "ADDDATE", "SUBDATE",
+    "ADDTIME", "SUBTIME", "FROM_DAYS", "TO_DAYS", "TO_SECONDS",
+    "UNIX_TIMESTAMP", "FROM_UNIXTIME", "TIMESTAMPDIFF", "TIMESTAMPADD",
+    "PERIOD_ADD", "PERIOD_DIFF", "SEC_TO_TIME", "CONVERT_TZ",
+    # 字符串
+    "CONCAT", "CONCAT_WS", "SUBSTRING", "SUBSTR", "MID", "LEFT", "RIGHT",
+    "LPAD", "RPAD", "LTRIM", "RTRIM", "TRIM", "UPPER", "LOWER", "UCASE",
+    "LCASE", "LENGTH", "CHAR_LENGTH", "CHARACTER_LENGTH", "REPLACE",
+    "REVERSE", "REPEAT", "SPACE", "LOCATE", "INSTR", "POSITION", "ELT",
+    "FIELD", "FIND_IN_SET", "FORMAT", "SUBSTRING_INDEX", "STRCMP",
+    "ORD", "ASCII", "BIN", "OCT", "HEX", "UNHEX", "CONV",
+    # 数学
+    "ABS", "CEIL", "CEILING", "FLOOR", "ROUND", "TRUNCATE", "MOD", "POW",
+    "POWER", "SQRT", "EXP", "LN", "LOG", "LOG2", "LOG10", "SIGN", "PI",
+    "GREATEST", "LEAST", "CRC32",
+    # 条件/类型/其他
+    "IFNULL", "NULLIF", "COALESCE", "IF",
     "UUID", "UUID_SHORT", "RAND", "RANDOM", "VERSION", "DATABASE", "SCHEMA",
     "USER", "LAST_INSERT_ID", "ROW_COUNT", "CONNECTION_ID",
 })

@@ -84,6 +84,14 @@ def set_monitor_enabled(monitor_id: str, enabled: bool) -> dict | None:
     return None
 
 
+def _latest_check_value(monitor_id: str) -> float | None:
+    """取同监控最近一次有效检查值（环比基线）；无历史返回 None。"""
+    for event in reversed(_store().list("monitor_check", limit=1000)):
+        if event.get("monitor_id") == monitor_id and event.get("value") is not None:
+            return float(event["value"])
+    return None
+
+
 def check_monitor(monitor: dict, config: dict) -> dict:
     """检查监控规则（执行查询 + 异常检测）。
 
@@ -121,15 +129,24 @@ def check_monitor(monitor: dict, config: dict) -> dict:
     threshold_type = monitor["threshold_type"]
     threshold_value = monitor["threshold_value"]
     status = "normal"
+    pct_change = None
+    baseline = None
 
     if value_num is not None:
         if threshold_type == "gt" and value_num > threshold_value:
             status = "alert"  # 超阈值（大于）
         elif threshold_type == "lt" and value_num < threshold_value:
             status = "alert"  # 低于阈值（小于）
-        # pct_change 需要历史数据，这里简化为阈值比较（预留）
+        elif threshold_type == "pct_change":
+            # 环比：与上次有效基线（同监控最近一次非空 value）比较；
+            # 无基线（首次检查）只建立基线不告警；基线为 0 无法算变化率，避免除零。
+            baseline = _latest_check_value(monitor["id"])
+            if baseline is not None and baseline != 0:
+                pct_change = round((value_num - baseline) / abs(baseline) * 100, 2)
+                if abs(pct_change) > threshold_value:
+                    status = "alert"
 
-    return {
+    result = {
         "monitor_id": monitor["id"],
         "name": monitor["name"],
         "status": status,
@@ -138,6 +155,18 @@ def check_monitor(monitor: dict, config: dict) -> dict:
         "owner": monitor.get("owner", ""),
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
+    if threshold_type == "pct_change":
+        result["pct_change"] = pct_change
+        result["baseline"] = baseline
+
+    # 记录检查历史（作为后续环比基线，也可供排查）
+    _store().append("monitor_check", {
+        "monitor_id": monitor["id"],
+        "value": value_num,
+        "status": status,
+        "checked_at": result["checked_at"],
+    })
+    return result
 
 
 def record_alert(alert: dict):

@@ -12,6 +12,8 @@ calibers:
     name: 销售额口径
     rule: "统计销售额只算 status=2（已支付）的订单。订单状态枚举：1=待支付 2=已支付 3=已退款 4=已取消"
     keywords: [销售额, 总销售额, 销售金额, 营收, GMV, 销售收入]
+    display: "销售额只算 status=2（已支付）"
+    sql_patterns: ["\\bstatus\\s*=\\s*2\\b"]
     effective_from: "2026-01-01"
     effective_to: null
     priority: 1
@@ -20,6 +22,8 @@ calibers:
     name: pay_amount 口径
     rule: "pay_amount 是实付金额（元），含运费不含优惠，仅 status=2 时有意义；非 status=2 的订单 pay_amount 为 0"
     keywords: [pay_amount, 实付, 金额, 付款金额, 支付金额]
+    display: "pay_amount 含运费不含优惠"
+    sql_patterns: ["\\bpay_amount\\b"]
     effective_from: "2026-01-01"
     effective_to: null
     priority: 2
@@ -28,6 +32,8 @@ calibers:
     name: 净销售额口径
     rule: "退款单独存在 refunds 表：净销售额 = 销售额(status=2) - 退款金额"
     keywords: [净销售额, 扣除退款, 净营收, 退款后]
+    display: "净销售额 = 销售额 - 退款"
+    sql_patterns: ["\\brefunds\\b"]
     effective_from: "2026-01-01"
     effective_to: null
     priority: 3
@@ -36,6 +42,8 @@ calibers:
     name: 优惠口径
     rule: "discount_amount 是优惠金额（元）；pay_amount 已扣除优惠（实付 = 商品总额 - 优惠 + 运费）"
     keywords: [优惠, 折扣, discount]
+    display: "pay_amount 已扣除优惠"
+    sql_patterns: ["\\bdiscount_amount\\b"]
     effective_from: "2026-01-01"
     effective_to: null
     priority: 4
@@ -44,6 +52,8 @@ calibers:
     name: 订单数口径
     rule: "订单数统计（总订单数/各状态订单数/按维度订单数）不过滤 status，统计全部订单；只有『销售额』类统计（销售额/GMV/营收）才过滤 status=2。退款率 = 退款订单数 / 总订单数（分母是全部订单，不过滤 status）"
     keywords: [订单数, 总订单数, 订单量, 订单笔数, 退款率, 退款占比, 订单统计]
+    display: "订单数不过滤 status；退款率分母为全部订单"
+    sql_patterns: ["\\bCOUNT\\s*\\("]
     effective_from: "2026-01-01"
     effective_to: null
     priority: 0

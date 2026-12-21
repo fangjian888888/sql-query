@@ -106,24 +106,38 @@ def learn_from_feedback(question: str, sql: str, feedback: str, comment: str = "
     }
 
 
+def _tokenize(text: str) -> set[str]:
+    """检索分词：中文 2-gram + 英文/数字词（无分词依赖，单字符不参与匹配）。
+
+    单字符匹配无区分度（“的”“是”几乎命中一切），2-gram 保留语义片段。"""
+    import re
+
+    text = text.lower()
+    tokens = set(re.findall(r"[a-z0-9_]+", text))
+    han = re.sub(r"[^\u4e00-\u9fff]", "", text)
+    tokens |= {han[i : i + 2] for i in range(len(han) - 1)}
+    return tokens
+
+
 def retrieve_skills(question: str, top_k: int = 3) -> list[dict]:
     """技能检索（相似问题→复用技能）。
 
-    简单实现：关键词匹配（问题分词→匹配技能 tags/pattern）。
+    实现：中文 2-gram + 英文词的覆盖率匹配；分数 = 命中片段数 / 问题片段数。
     L5 进化方向：向量检索（技能向量化）。
     """
     skills = _load_json(_SKILL_STORE_FILE)
-    # 关键词匹配（简化：问题中的词匹配技能 tags/pattern）
-    question_words = set(question.lower())
+    question_tokens = _tokenize(question)
+    if not question_tokens:
+        return []
     matched = []
     for skill in skills:
         # 只复用显式审核通过的技能；历史记录无 status 时沿用原 success 行为。
         if not skill.get("success", False) or skill.get("status", "approved") != "approved":
             continue
-        # 关键词匹配（tags/pattern/question）
         skill_text = f"{skill.get('pattern', '')} {skill.get('question', '')} {' '.join(skill.get('tags', []))}".lower()
-        # 简单匹配：问题中的字符出现在技能文本中
-        score = sum(1 for w in question_words if w in skill_text)
+        skill_tokens = _tokenize(skill_text)
+        # 覆盖率：问题片段在技能文本中的命中比例（有区分度，过滤噪音命中）
+        score = len(question_tokens & skill_tokens) / len(question_tokens)
         if score > 0:
             matched.append((score, skill))
     # 按 score 排序，取 top_k

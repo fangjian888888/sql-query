@@ -10,8 +10,9 @@ _DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data" / "operations.sq
 
 
 class AuditStore:
-    def __init__(self, path: Path | str = _DEFAULT_PATH):
-        self.path = Path(path)
+    def __init__(self, path: Path | str | None = None):
+        # 默认值运行时读取模块属性（避免默认参数在定义时绑定，便于测试注入）
+        self.path = Path(path) if path else Path(_DEFAULT_PATH)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")

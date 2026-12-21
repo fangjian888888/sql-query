@@ -2,24 +2,42 @@
 
 从 SQL 提取口径信息：用了哪些表 + 命中哪些口径规则。
 让用户看到"这个数怎么算的"，建立信任。
+
+口径规则单一事实来源：knowledge/calibers.yaml（sql_patterns 字段），
+本模块不再维护硬编码副本；新增口径只改 yaml。
+表名从 SQL 的 FROM/JOIN 子句解析，不依赖白名单，任意数据源通用。
 """
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
-# 口径规则（与 sql_generation.BUSINESS_RULES 对应，用于匹配命中）
-_CALIBER_RULES = [
-    {"keyword": "status", "pattern": r"status\s*=\s*2",
-     "desc": "销售额只算 status=2（已支付）"},
-    {"keyword": "pay_amount", "pattern": r"pay_amount",
-     "desc": "pay_amount 含运费不含优惠"},
-    {"keyword": "refunds", "pattern": r"refunds",
-     "desc": "净销售额 = 销售额 - 退款"},
-]
+_KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent / "knowledge"
+_CALIBERS_FILE = _KNOWLEDGE_DIR / "calibers.yaml"
 
-# 表名（练习库的 6 张表）
-_KNOWN_TABLES = ("orders", "customers", "products", "stores",
-                 "order_items", "refunds")
+# FROM/JOIN 后的表名（排除子查询括号）；FROM (SELECT ...) 不会匹配到标识符
+_TABLE_REF = re.compile(r"\b(?:FROM|JOIN)\s+`?([A-Za-z_][\w]*)`?", re.IGNORECASE)
+# 假阳性过滤：FROM/JOIN 后跟的是 CTE 名或关键字而非物理表
+_SQL_NOISE = {"select", "with", "values", "set", "where", "lateral", "unnest"}
+
+
+def _load_sql_calibers() -> list[dict]:
+    """从 calibers.yaml 加载带 sql_patterns 的口径规则。"""
+    import yaml
+
+    with open(_CALIBERS_FILE, encoding="utf-8") as f:
+        calibers = yaml.safe_load(f).get("calibers", [])
+    rules = []
+    for c in calibers:
+        patterns = c.get("sql_patterns")
+        if not patterns:
+            continue
+        rules.append({
+            "id": c.get("id"),
+            "desc": c.get("display") or c.get("rule", ""),
+            "patterns": [re.compile(p, re.IGNORECASE) for p in patterns],
+        })
+    return rules
 
 
 def extract_caliber_info(sql: str) -> dict:
@@ -28,14 +46,17 @@ def extract_caliber_info(sql: str) -> dict:
     Returns:
         {"tables": list[str], "calibers": list[str], "sql": str}
     """
-    sql_lower = sql.lower()
+    # 表名：从 FROM/JOIN 解析，按出现顺序去重；CTE 名/子查询不算物理表
+    tables: list[str] = []
+    for m in _TABLE_REF.finditer(sql):
+        name = m.group(1).lower()
+        if name not in _SQL_NOISE and name not in tables:
+            tables.append(name)
 
-    # 提取用到的表
-    tables = [t for t in _KNOWN_TABLES
-              if re.search(rf"\b{t}\b", sql_lower)]
-
-    # 匹配命中的口径规则
-    calibers = [rule["desc"] for rule in _CALIBER_RULES
-                if re.search(rule["pattern"], sql_lower)]
-
+    # 口径命中：任一 sql_pattern 命中即视为该口径参与本次查询
+    calibers = [
+        rule["desc"]
+        for rule in _load_sql_calibers()
+        if any(p.search(sql) for p in rule["patterns"])
+    ]
     return {"tables": tables, "calibers": calibers, "sql": sql}

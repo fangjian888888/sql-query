@@ -136,13 +136,30 @@ def forecast(data: list[float], periods: int = 3, model: str = "auto") -> dict:
     }
 
 
+def _detect_metric(question: str) -> dict:
+    """从问题识别时序指标（关键词映射，零 LLM 依赖，确定性可测）。
+
+    未命中关键词时默认销售额（与历史行为兼容）。"""
+    q = question.lower()
+    templates = [
+        ("订单数", {"agg": "COUNT(*)", "filter": "", "source": "orders", "date_col": "order_date"}),
+        ("退款", {"agg": "SUM(r.refund_amount)", "filter": "", "source": "refunds r", "date_col": "r.refund_date"}),
+        ("退款额", {"agg": "SUM(r.refund_amount)", "filter": "", "source": "refunds r", "date_col": "r.refund_date"}),
+    ]
+    for keyword, tpl in templates:
+        if keyword in q:
+            return tpl
+    # 销售额类（默认）：销售额/营收/GMV/客单价…遵循业务口径 status=2
+    return {"agg": "SUM(o.pay_amount)", "filter": "o.status = 2", "source": "orders o", "date_col": "o.order_date"}
+
+
 def forecast_from_question(question: str, config: dict, role: str = "admin", user_context: dict | None = None) -> dict:
     """从问题预测（P4 集成：如"预测下个月销售额"）。
 
-    流程：生成 SQL 查历史数据 → 提取时序数据 → 多模型预测。
+    流程：指标识别 → 生成时序 SQL 查历史数据 → 提取时序数据 → 多模型预测。
 
     Args:
-        question: 问题（如"预测下个月销售额"）
+        question: 问题（如"预测下个月销售额""预测订单数"）
         config: 配置
 
     Returns:
@@ -150,11 +167,13 @@ def forecast_from_question(question: str, config: dict, role: str = "admin", use
     """
     from src.execution import execute_sql
 
-    # 固定时序 SQL：月度销售额（最近 12 个月，按时间正序）
+    # 时序 SQL：按指标模板生成（最近 12 个月，按时间正序）
     # 注：预测需要时序数据（多期），不是单聚合
-    sql = """
-        SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales
-        FROM orders WHERE status = 2
+    tpl = _detect_metric(question)
+    where = f" WHERE {tpl['filter']}" if tpl["filter"] else ""
+    sql = f"""
+        SELECT DATE_FORMAT({tpl['date_col']}, '%Y-%m') AS month, {tpl['agg']} AS metric
+        FROM {tpl['source']}{where}
         GROUP BY month ORDER BY month DESC LIMIT 12
     """
     try:

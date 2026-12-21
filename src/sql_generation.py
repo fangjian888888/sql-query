@@ -79,8 +79,40 @@ def get_semantic_rules(config: dict) -> str:
         lines.append(f"- JOIN {rel.get('name')}: {rel.get('join_sql', '')}")
     lines.append("- 时间字段：orders.order_date；禁止凭空猜测 schema 中不存在的列或连接键。")
     lines.append("- 商品维度销售额：SUM(order_items.quantity * order_items.unit_price)，必须 JOIN order_items→orders 与 order_items→products；订单数按商品/客户等关联维度统计时使用 COUNT(DISTINCT orders.order_id)。")
-    lines.append("- 客户城市 customers.city 与门店城市 stores.city 不可混用；‘订单数’默认不过滤状态，销售额默认 status=2。")
-    lines.append("- 周和季度时间序列默认返回单个稳定标签（如 YYYY-Www、YYYY-Qn），不得混用不同格式。")
+    lines.append("- 客户城市 customers.city 与门店城市 stores.city 不可混用；销售额/客单价（平均订单金额）等金额类指标默认 status=2，订单数不过滤状态。")
+    # 时间标签必须给出确定表达式：只说“要稳定标签”模型会自创格式，
+    # 曾因此生成 MySQL 不存在的 %q 季度说明符（退化成按年分组）。
+    dims = {d.get("name"): d for d in model.get("dimensions", [])}
+
+    def _dim_expr(name: str, fallback: str) -> str:
+        return (dims.get(name) or {}).get("column") or fallback
+
+    # 先提取到局部变量：f-string 表达式内不能写反斜杠转义
+    month_expr = _dim_expr("month", "DATE_FORMAT(order_date, '%Y-%m')")
+    week_expr = _dim_expr("week", "DATE_FORMAT(order_date, '%x-W%v')")
+    quarter_expr = _dim_expr("quarter", "CONCAT(YEAR(order_date), '-Q', QUARTER(order_date))")
+    day_expr = _dim_expr("day", "DATE(order_date)")
+    lines.append(
+        "- 时间序列标签必须使用以下表达式，禁止自创格式（注意 MySQL DATE_FORMAT 没有 %q/%Q 季度说明符）："
+        f"月={month_expr}；周={week_expr}；季度={quarter_expr}；日={day_expr}"
+    )
+    lines.append(
+        "- 城市维度有两个来源：门店城市 stores.city（维度 city）与客户城市 customers.city（维度 customer_city）。"
+        "与客群属性（性别/年龄等）搭配时用客户城市；否则（如“各城市的销售额”）默认门店城市。"
+    )
+    lines.append("- 按客户分组统计必须用 customers.customer_id 作分组键：同名客户不可合并；展示名可另取 customers.name。")
+    lines.append(
+        "- “最高/最低/前 N”查询：按该实体分组，同名实体（如客户）在 GROUP BY 中包含其 id 以防合并；"
+        "SELECT 保持报表口径简洁：实体名称与度量值，不需要额外输出 id 列。"
+    )
+    lines.append(
+        "- 归属类 Top1 问题（如“X 是哪个大区的/属于哪个分类”）：输出“实体名称 + 被问的属性 + 度量值”，"
+        "仍按该实体分组排序取前 1。"
+    )
+    lines.append(
+        "- “本/上/下个周期（季度、月、年）”过滤：使用半开区间 [周期首日, 下个周期首日)，"
+        "跨年周期（如上季度跨年）必须同时约束年份；季度起点可用 MAKEDATE(YEAR(d),1) + INTERVAL (QUARTER(d)-1)*3 MONTH。"
+    )
     lines.append("- 查询只能使用本次 schema 中展示的表列；字段或关系不确定时不要生成 SQL，应明确说明无法确认。")
     return "\n".join(lines)
 

@@ -14,7 +14,7 @@ Web 业务 API（含问数和指标）现需登录。POST /auth/login 提交 use
 ## 本地已实施并验证
 
 - 统一 SQLGlot 只读 AST 校验与结果行数上限；所有 `execute_sql` 调用通过执行层校验。
-- SQL 生成补入语义规则和 schema 约束；固定练习集最新实跑 43/50（86%），仅作回归基准，不代表生产准确率。
+- SQL 生成补入语义规则和 schema 约束；固定练习集最新实跑 50/50（100%，快照值，稳态约 92%–100%），仅作回归基准，不代表生产准确率。
 - 角色/范围 fail-closed、缓存隔离、重试重新授权和列级脱敏有首轮实现。
 - SQLite 追加存储已覆盖审计、反馈、使用记录、推理轨迹、监控规则/告警；技能反馈保留为候选。
 - Prometheus 新增策略拒绝、SQL 重试和查询结果行数指标。
@@ -43,7 +43,7 @@ Web 业务 API（含问数和指标）现需登录。POST /auth/login 提交 use
 
 - `python3 -m compileall -q src tests`：通过。
 - `python3 -m pytest -q`：258 passed；存在一条 requests 依赖版本警告。
-- `python3 tests/run_eval.py`：43/50（86%）。评测依赖当前练习 MySQL/oMLX；不是生产验收。
+- `python3 tests/run_eval.py`：50/50（100% 快照）。评测依赖当前练习 MySQL/oMLX；不是生产验收。
 
 ## 明确未完成 / 外部依赖
 

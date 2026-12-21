@@ -236,6 +236,18 @@ def _datasource_config(name: str) -> dict:
 
 # P0-2：语义缓存（question+role+datasource → response，减少 oMLX 调用）
 _semantic_cache: dict[str, dict] = {}
+# 有界化上限：dict 保序，超限逐出最旧条目，防长跑内存泄漏
+_CACHE_MAX_SIZE = 256
+_CONVERSATION_CONTEXT_MAX = 128
+
+
+def _bounded_put(cache: dict, key: str, value, max_size: int) -> None:
+    """有界写入：超限时逐出最旧条目（FIFO）；覆盖已有键不触发逐出。"""
+    if key not in cache:
+        while len(cache) >= max_size:
+            oldest = next(iter(cache))
+            cache.pop(oldest, None)
+    cache[key] = value
 
 
 def _cache_key(question: str, role: str, datasource: str | None, user_context: dict | None = None, workspace: str | None = None) -> str:
@@ -412,7 +424,8 @@ def forecast_endpoint(req: ForecastRequest):
 # ===== P5：What-if scenario analysis（对标 Zoho Zia） =====
 
 class WhatIfRequest(BaseModel):
-    baseline_value: float  # 基线值（如当前销售额 100000）
+    baseline_value: float | None = None  # 基线值（如当前销售额 100000）；question 与本字段二选一
+    question: str | None = None  # 可选：从真实查询取基线（如“总销售额是多少”），优先于 baseline_value
     scenarios: list[dict]  # 情景列表 [{"name": "乐观", "change_pct": 20}, ...]
     metric_name: str = "指标"  # 指标名
 
@@ -421,11 +434,39 @@ class WhatIfRequest(BaseModel):
 def whatif_endpoint(req: WhatIfRequest):
     """What-if 情景分析（P5，对标 Zoho Zia）。
 
-    改变参数，探索不同未来的结果。
+    改变参数，探索不同未来的结果。基线来源：
+    - 传 question：执行真实查询取首行首列（带权限过滤，与 /ask 同链路）
+    - 否则用显式 baseline_value（用户自带假设值）
     """
     from src.whatif_analysis import scenario_report
 
-    report = scenario_report(req.baseline_value, req.scenarios, req.metric_name)
+    baseline_value = req.baseline_value
+    baseline_source = "manual"
+    if req.question:
+        from src.execution import execute_sql
+        from src.permissions import apply_permission
+
+        config = load_config()
+        try:
+            sql = generate_sql_with_knowledge(req.question, config)
+            sql = apply_permission(sql, role="admin", user_context=None, dialect=config["database"].get("db_type", "mysql"))
+            results = execute_sql(sql, config)
+        except Exception as exc:  # noqa: BLE001 — 查询失败返回明确错误而非静默用假基线
+            raise HTTPException(400, f"基线查询失败：{exc}")
+        if not results or list(results[0].values())[0] is None:
+            raise HTTPException(400, "基线查询无数据，无法进行情景分析")
+        try:
+            baseline_value = float(list(results[0].values())[0])
+        except (TypeError, ValueError):
+            raise HTTPException(400, "基线查询结果不是数值，无法进行情景分析")
+        baseline_source = "query"
+        if req.metric_name == "指标":
+            req.metric_name = req.question
+    if baseline_value is None:
+        raise HTTPException(400, "必须提供 question 或 baseline_value 之一")
+
+    report = scenario_report(baseline_value, req.scenarios, req.metric_name)
+    report["baseline_source"] = baseline_source
     return {"status": "ok", "report": report}
 
 
@@ -876,9 +917,9 @@ def ask(req: AskRequest, request: Request):
         ], metadata={"semantic_version": semantic_version(model), "sql_policy": "readonly-v1", "sql_source": sql_source, "role": req.role, "datasource": datasource, "request_id": req.request_id, "generation_ms": round(generation_ms, 3), "execution_ms": round(execution_ms, 3), "total_elapsed_ms": round((time.perf_counter() - request_started) * 1000, 3)})
     except Exception as exc:  # noqa: BLE001
         logger.warning("query trace recording failed", extra={"extra_fields": {"error": str(exc)}})
-    # F9：更新上下文（记录本轮问题 + SQL）
+    # F9：更新上下文（记录本轮问题 + SQL，有界防泄漏）
     if req.conversation_id:
-        _conversation_context[req.conversation_id] = {"question": req.question, "sql": final_sql}
+        _bounded_put(_conversation_context, req.conversation_id, {"question": req.question, "sql": final_sql}, _CONVERSATION_CONTEXT_MAX)
     # 阶段 4.2：记录使用统计
     record_usage(req.question, final_sql, len(results), retry_count)
     # P0-1：记录审计日志（企业合规）
@@ -915,7 +956,7 @@ def ask(req: AskRequest, request: Request):
     # P0-2：缓存结果（语义缓存，相同问题减少 oMLX 调用）
     cache_payload = response.model_dump()
     if not external:
-        _semantic_cache[cache_key] = cache_payload
+        _bounded_put(_semantic_cache, cache_key, cache_payload, _CACHE_MAX_SIZE)
     _audit_store.append("request_trace", {"request_id": req.request_id, "question": req.question, "cache_hit": False, "answerable": True, "generation_ms": round(generation_ms, 3), "execution_ms": round(execution_ms, 3), "total_ms": round((time.perf_counter() - request_started) * 1000, 3)})
     return response
 
