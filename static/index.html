@@ -296,7 +296,11 @@
       const xData = results.map(r => r[chart.x_field]);
       const yData = results.map(r => r[chart.y_field]);
       window.drawReportChart = (data) => renderChart(data.chart, data.results);
+      // 维度区分调色盘：bar 按维度逐柱着色、pie 按块着色；line 保持单色（时序惯例）
+      const CHART_PALETTE = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6'];
+      const isBar = chart.type === 'bar';
       const option = {
+        color: CHART_PALETTE,
         title: { text: chart.title, textStyle: { color: '#e6edf3', fontSize: 14 } },
         tooltip: { trigger: chart.type === 'pie' ? 'item' : 'axis' },
         xAxis: chart.type === 'pie' ? undefined : { type: 'category', data: xData, axisLabel: { color: '#8b98a5', rotate: 30 } },
@@ -304,7 +308,7 @@
         series: [{
           type: chart.type,
           data: chart.type === 'pie' ? xData.map((name, i) => ({ name: name, value: yData[i] })) : yData,
-          itemStyle: { color: '#3b82f6' },
+          colorBy: isBar ? 'data' : 'series',
           smooth: chart.type === 'line',
         }],
         backgroundColor: 'transparent',

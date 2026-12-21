@@ -357,6 +357,8 @@
     let state = { dashboards: {}, current: null };
     let selectedId = null;
     const chartInstances = {}; // cardId -> echarts instance
+    // 维度区分调色盘：bar 按维度逐柱着色、pie 按块着色；line 保持单色（时序惯例）
+    const CHART_PALETTE = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6'];
 
     /* ================= 工具函数 ================= */
     function uid() { return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -683,6 +685,7 @@
         const xk = data.x_field || (results[0] ? Object.keys(results[0])[0] : null);
         const yk = data.y_field || (results[0] ? Object.keys(results[0])[1] : null);
         option = {
+          color: CHART_PALETTE,
           tooltip: { trigger: 'item' },
           series: [{
             type: 'pie', radius: ['35%', '65%'], center: ['50%', '54%'],
@@ -695,6 +698,7 @@
         const xk = data.x_field || (results[0] ? Object.keys(results[0])[0] : null);
         const yk = data.y_field || (results[0] ? Object.keys(results[0])[1] : null);
         option = {
+          color: CHART_PALETTE,
           tooltip: { trigger: 'axis' },
           grid: { left: 50, right: 16, top: 30, bottom: 40 },
           xAxis: { type: 'category', data: results.map(r => r[xk]), axisLabel: { color: '#8b98a5', rotate: results.length > 6 ? 30 : 0, fontSize: 11 } },
@@ -702,7 +706,8 @@
           series: [{
             type: type,
             data: results.map(r => r[yk]),
-            itemStyle: { color: '#3b82f6', borderRadius: type === 'bar' ? [4, 4, 0, 0] : 0 },
+            colorBy: type === 'bar' ? 'data' : 'series',
+            itemStyle: { borderRadius: type === 'bar' ? [4, 4, 0, 0] : 0 },
             smooth: type === 'line',
             areaStyle: type === 'line' ? { opacity: 0.15 } : undefined,
           }],
