@@ -36,10 +36,25 @@ def moving_average_forecast(data: list[float], periods: int = 3, window: int = 3
     return forecasts
 
 
+def _clean_series(data: list[float]) -> list[float]:
+    """过滤 NaN/inf（JSON 序列化不合法，且会污染 sum/avg/方差等所有统计量）。"""
+    cleaned = []
+    for v in data:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(f):
+            cleaned.append(f)
+    return cleaned
+
+
 def linear_regression_forecast(data: list[float], periods: int = 3) -> list[float]:
     """线性回归预测（适合有趋势的序列）。
 
-    最小二乘法：y = a + b*x
+    最小二乘法：y = a + b*x。**不做非负截断**：截断会丢失下滑趋势信息，
+    并让预测值与基于原始数据残差算出的置信区间脱节（曾复现区间倒挂）；
+    业务层的非负展示决策由调用方/展示层做。
     """
     n = len(data)
     if n < 2:
@@ -59,11 +74,11 @@ def linear_regression_forecast(data: list[float], periods: int = 3) -> list[floa
     b = (n * xy_sum - x_sum * y_sum) / denominator  # 斜率
     a = (y_sum - b * x_sum) / n  # 截距
 
-    # 预测未来 periods 期
+    # 预测未来 periods 期（保留数学原值，不截断）
     forecasts = []
     for i in range(n, n + periods):
         y = a + b * i
-        forecasts.append(round(max(0, y), 2))  # 非负
+        forecasts.append(round(y, 2))
     return forecasts
 
 
@@ -102,11 +117,23 @@ def _confidence_interval(data: list[float], forecasts: list[float], z: float = 1
             else:
                 sigma = abs(errors[0])
             if sigma > 0:
-                return (
-                    [round(max(0.0, f - z * sigma), 2) for f in forecasts],
-                    [round(f + z * sigma, 2) for f in forecasts],
-                )
-    return [round(f * 0.9, 2) for f in forecasts], [round(f * 1.1, 2) for f in forecasts]
+                lower = [f - z * sigma for f in forecasts]
+                upper = [f + z * sigma for f in forecasts]
+                return _clamp_interval(lower, forecasts, upper)
+    lower = [f * 0.9 for f in forecasts]
+    upper = [f * 1.1 for f in forecasts]
+    return _clamp_interval(lower, forecasts, upper)
+
+
+def _clamp_interval(lower: list[float], forecasts: list[float], upper: list[float]) -> tuple[list[float], list[float]]:
+    """统一出口：保证 0 ≤ lower ≤ forecast ≤ upper（修复区间倒挂 P0）。"""
+    final_lower, final_upper = [], []
+    for lo, f, up in zip(lower, forecasts, upper):
+        lo = max(0.0, min(lo, f))
+        up = max(up, f, lo)
+        final_lower.append(round(lo, 2))
+        final_upper.append(round(up, 2))
+    return final_lower, final_upper
 
 
 def forecast(data: list[float], periods: int = 3, model: str = "auto") -> dict:
@@ -120,6 +147,9 @@ def forecast(data: list[float], periods: int = 3, model: str = "auto") -> dict:
     Returns:
         {"model": ..., "forecasts": [...], "confidence": [...], "method": ...}
     """
+    if not data:
+        return {"model": model, "forecasts": [], "confidence": [], "method": "empty"}
+    data = _clean_series(data)
     if not data:
         return {"model": model, "forecasts": [], "confidence": [], "method": "empty"}
 
@@ -146,6 +176,11 @@ def forecast(data: list[float], periods: int = 3, model: str = "auto") -> dict:
         forecasts = moving_average_forecast(data, periods)
         model = "moving_average"
         method = "moving_average（移动平均，适合平稳序列）"
+
+    # 业务输出层统一非负：lr 函数本身保真（趋势检测依赖原始值），
+    # 但销售额等业务指标不存在负值，负预测统一压到 0；
+    # 区间随后基于同一 forecasts 构造，保证 lower ≤ forecast ≤ upper。
+    forecasts = [max(0.0, f) for f in forecasts]
 
     # 置信区间：基于历史残差标准差（朴素预测残差法，预测区间的通用做法），
     # 区间宽度由数据自身波动决定；数据不足时回退 ±10% 保守估计。

@@ -1,16 +1,17 @@
-"""SQLite-backed state records（状态型记录，区别于 AuditStore 的事件日志）。
+"""状态型记录存储（UPSERT 语义），与 AuditStore（append-only 事件流）并存。
 
-- AuditStore（records 表）：append-only 事件流（usage/feedback/audit_log/alert/monitor_check/trace）
-- RecordStore（state_records 表）：最新状态覆盖语义（skill/evolve_log 等需"读改写"的数据）
-  UPSERT 按 (kind, key) 覆盖，整组读写保持原 JSON 数组形态，调用方迁移成本最小。
-
-替代 data/*.json 文件存储：事务原子性（不再可能写坏半截文件）、并发安全
-（WAL + busy_timeout）、自动迁移（首次访问把旧 JSON 灌入并重命名为 .migrated）。
+序号治理（单一序号源原则，修复"写 3 条剩 2 条"静默吞记录的 P0）：
+- 存储 key 是**唯一**序号源：恒为纯数字、事务内（BEGIN IMMEDIATE）max+1 生成
+- data.id 恒由 key 派生（"{kind}-{key:04d}"），调用方传入的 id 一律不信任
+- save_all 整组替换时重新编号（load 按 CAST(key) 升序 → round-trip 顺序稳定）
+- load 排序用 CAST(key AS INTEGER), key（TEXT 列直接 ORDER BY 会 1,10,11,2 乱序）
 """
 from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -18,68 +19,77 @@ _DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data" / "operations.sq
 
 
 class RecordStore:
-    """状态型记录存储：(kind, key) 唯一，整组 load / save_all（事务内替换）。"""
-
     def __init__(self, path: Path | str | None = None):
         self.path = Path(path) if path else Path(_DEFAULT_PATH)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS state_records ("
-                "kind TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, "
-                "updated_at TEXT NOT NULL, PRIMARY KEY (kind, key))"
+                "kind TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, "
+                "PRIMARY KEY (kind, key))"
             )
 
     def _connect(self):
-        conn = sqlite3.connect(self.path, timeout=10)
+        conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
         conn.execute("PRAGMA busy_timeout=10000")
         return conn
 
     def load(self, kind: str) -> list[dict[str, Any]]:
-        """按 key 升序返回整组记录（保持写入顺序语义）。"""
-        with self._connect() as conn:
+        """按 key 数值序返回整组记录（保持写入顺序语义，超过 10 条也不乱序）。"""
+        with closing(self._connect()) as conn:
             rows = conn.execute(
-                "SELECT data FROM state_records WHERE kind=? ORDER BY key", (kind,)
+                "SELECT data FROM state_records WHERE kind=? ORDER BY CAST(key AS INTEGER), key", (kind,)
             ).fetchall()
         return [json.loads(r[0]) for r in rows]
 
     def save_all(self, kind: str, items: list[dict[str, Any]]) -> None:
-        """整组替换（事务内先删后插；items 的 key 取各自 'id' 字段，缺失则按序号）。"""
-        from datetime import datetime, timezone
+        """整组替换（事务原子）。key 重新按 1..N 编号，id 由 key 派生——不再用 item['id'] 当 key。
 
-        now = datetime.now(timezone.utc).isoformat()
-        rows = []
-        for i, item in enumerate(items):
-            key = str(item.get("id", i + 1))
-            rows.append((kind, key, json.dumps(item, ensure_ascii=False), now))
-        with self._connect() as conn:
-            conn.execute("DELETE FROM state_records WHERE kind=?", (kind,))
-            conn.executemany(
-                "INSERT OR REPLACE INTO state_records(kind, key, data, updated_at) VALUES (?,?,?,?)",
-                rows,
-            )
-
-    def append(self, kind: str, item: dict[str, Any]) -> None:
-        """追加一条；key 自动取该 kind 现有最大序号 + 1（无删除操作时连续）。
-
-        item 无 id 字段时回填 "{kind}-{序号:04d}"（与 JSON 数组时代的 id 语义一致）。
+        load() 返回顺序即 CAST(key) 升序，因此 save_all(load()) 的 round-trip 顺序稳定。
         """
         from datetime import datetime, timezone
 
-        with self._connect() as conn:
-            rows = conn.execute("SELECT key FROM state_records WHERE kind=?", (kind,)).fetchall()
-            # 只取纯数字 key 求最大序号；非数字 key（如旧格式 s1）不参与连续性推算
-            numeric = [int(r[0]) for r in rows if str(r[0]).isdigit()]
-            next_key = max(numeric) + 1 if numeric else 1
-            item.setdefault("id", f"{kind}-{next_key:04d}")
-            conn.execute(
-                "INSERT OR REPLACE INTO state_records(kind, key, data, updated_at) VALUES (?,?,?,?)",
-                (kind, str(next_key), json.dumps(item, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
-            )
+        now = datetime.now(timezone.utc).isoformat()
+        with closing(self._connect()) as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("DELETE FROM state_records WHERE kind=?", (kind,))
+                conn.executemany(
+                    "INSERT INTO state_records(kind, key, data, updated_at) VALUES (?,?,?,?)",
+                    [
+                        (kind, str(i + 1), json.dumps(item, ensure_ascii=False), now)
+                        for i, item in enumerate(items)
+                    ],
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+
+    def append(self, kind: str, item: dict[str, Any]) -> None:
+        """追加一条：key 在 BEGIN IMMEDIATE 事务内取 max+1（并发安全），id 恒由 key 派生。"""
+        with closing(self._connect()) as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT MAX(CAST(key AS INTEGER)) FROM state_records WHERE kind=? AND key GLOB '[0-9]*'",
+                    (kind,),
+                ).fetchone()
+                next_key = int(row[0]) + 1 if row and row[0] is not None else 1
+                item["id"] = f"{kind}-{next_key:04d}"  # 覆盖任何外部传入 id（单一序号源）
+                conn.execute(
+                    "INSERT INTO state_records(kind, key, data, updated_at) VALUES (?,?,?,?)",
+                    (kind, str(next_key), json.dumps(item, ensure_ascii=False),
+                     datetime.now(timezone.utc).isoformat()),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
 
     def count(self, kind: str) -> int:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             return int(conn.execute("SELECT COUNT(*) FROM state_records WHERE kind=?", (kind,)).fetchone()[0])
 
     def migrate_legacy_json(self, kind: str, json_path: Path | str) -> int:

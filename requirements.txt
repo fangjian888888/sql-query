@@ -12,6 +12,4 @@ uvicorn>=0.38.0         # ASGI 服务器
 pyyaml>=6.0.2           # YAML 配置/知识库
 cryptography>=43.0.0    # 加密保存数据库凭据
 chromadb>=1.5.9         # 向量库（嵌入式）
-
-# MCP server（P1-4，可选）
-# fastmcp>=2.12.5
+fastmcp>=2.12.5         # MCP server（P1-4，已加固：role 必填 + 审计）
