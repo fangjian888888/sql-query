@@ -1,0 +1,48 @@
+# Alertmanager 配置（P0 生产就绪）
+# sql-query 3.0 Alertmanager 配置：告警路由 + 接收器
+
+global:
+  resolve_timeout: 5m
+
+# 告警路由
+route:
+  receiver: 'default'
+  group_by: ['alertname', 'service']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 3h
+  routes:
+    # critical 级别 → oncall（立即通知）
+    - match:
+        severity: critical
+      receiver: 'critical'
+      repeat_interval: 1h
+
+# 告警接收器
+receivers:
+  # 默认接收器（warning 级别 → 团队邮件）
+  - name: 'default'
+    email_configs:
+      - to: 'team@example.com'
+        send_resolved: true
+        headers:
+          Subject: '[sql-query] {{ .CommonLabels.alertname }}'
+
+  # critical 接收器（oncall 邮件 + webhook）
+  - name: 'critical'
+    email_configs:
+      - to: 'oncall@example.com'
+        send_resolved: true
+        headers:
+          Subject: '[sql-query CRITICAL] {{ .CommonLabels.alertname }}'
+    # webhook_configs:
+    #   - url: 'http://webhook.example.com/alerts'
+    #     send_resolved: true
+
+# 抑制规则（同一 alertname 的 critical 抑制 warning）
+inhibit_rules:
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'service']

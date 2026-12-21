@@ -1,0 +1,301 @@
+{
+  "comment": "Held-out 泛化评测集：措辞全部不在开发集 samples/eval_set 中出现，expected 由机制决定而非措辞。today 由运行器固定，保证可复现。",
+  "today": "2025-07-01",
+  "approval_simulation": "评测使用临时审批库（仅评测环境）：批准 practice 结构完整 7 指标 + supplier 4 指标 + supplier 双事实 join choice(left)。生产审批库不受影响，仍为空。",
+  "cases": [
+    {
+      "id": "g01",
+      "question": "2025年3月各门店销售额",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "单事实+显式年月+时间维度"
+    },
+    {
+      "id": "g02",
+      "question": "2024年全年销售额是多少",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "整年区间"
+    },
+    {
+      "id": "g03",
+      "question": "每个门店的销售额",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "同表维度, 措辞变体"
+    },
+    {
+      "id": "g04",
+      "question": "各区域销售额对比",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "一跳维度 region"
+    },
+    {
+      "id": "g05",
+      "question": "各城市订单数量",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "order_count+city 一跳"
+    },
+    {
+      "id": "g06",
+      "question": "各门店销售额和订单数量",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "同事实双指标"
+    },
+    {
+      "id": "g07",
+      "question": "按门店统计销售额",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "按X统计句式"
+    },
+    {
+      "id": "g08",
+      "question": "2025年第二季度各门店销售额",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "显式季度"
+    },
+    {
+      "id": "g09",
+      "question": "2025-03 各门店销售额",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "数字年月格式"
+    },
+    {
+      "id": "g10",
+      "question": "上个月各门店销售额",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "相对月(固定today)"
+    },
+    {
+      "id": "g11",
+      "question": "近30天各门店销售额",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "滚动天窗口"
+    },
+    {
+      "id": "g12",
+      "question": "昨天的销售额",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "相对日"
+    },
+    {
+      "id": "g13",
+      "question": "各品类平均评分",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "avg_rating+category 同表"
+    },
+    {
+      "id": "g14",
+      "question": "各门店库存数量",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "stock_quantity+store 一跳"
+    },
+    {
+      "id": "g15",
+      "question": "各支付方式支付笔数",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "payment_count+payment_method 同表"
+    },
+    {
+      "id": "g16",
+      "question": "本周各门店销售额",
+      "datasource": "practice",
+      "expect": "governed",
+      "mechanism": "相对周已实现"
+    },
+    {
+      "id": "g17",
+      "question": "各供应商采购金额",
+      "datasource": "supplier",
+      "expect": "governed",
+      "mechanism": "supplier 单事实"
+    },
+    {
+      "id": "g18",
+      "question": "每家供应商的付款记录金额",
+      "datasource": "supplier",
+      "expect": "governed",
+      "mechanism": "supplier 单事实 措辞变体"
+    },
+    {
+      "id": "g19",
+      "question": "各供应商采购额和付款记录金额",
+      "datasource": "supplier",
+      "expect": "governed",
+      "mechanism": "双事实+join choice 已批(left)"
+    },
+    {
+      "id": "g20",
+      "question": "按供应商汇总采购额",
+      "datasource": "supplier",
+      "expect": "governed",
+      "mechanism": "汇总句式"
+    },
+    {
+      "id": "b01",
+      "question": "6月销售额",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "裸月跨年歧义, 拒绝猜测"
+    },
+    {
+      "id": "b02",
+      "question": "6月和7月的销售额",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "多时间表达"
+    },
+    {
+      "id": "b03",
+      "question": "2025年6月各供应商采购额",
+      "datasource": "supplier",
+      "expect": "bypass",
+      "mechanism": "supplier 无 temporal 维度, 时间约束无处安放"
+    },
+    {
+      "id": "b04",
+      "question": "各门店净销售额",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "unresolved_expression 指标未批"
+    },
+    {
+      "id": "b05",
+      "question": "各门店退货率",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "指标未批"
+    },
+    {
+      "id": "b06",
+      "question": "销售额和支付金额按门店",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "同 k01: 未注册指标'支付金额'被静默忽略, 单指标答案不完整; 未注册名词检测→旁路 (term_coverage)"
+    },
+    {
+      "id": "b07",
+      "question": "明年销售额预测",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "未来年份无数据, 交 LLM 澄清"
+    },
+    {
+      "id": "b08",
+      "question": "明年各门店销售额",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "同上"
+    },
+    {
+      "id": "b09",
+      "question": "销售额前五的门店",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "top-N 未支持, 边界声明"
+    },
+    {
+      "id": "b10",
+      "question": "各门店销售额TOP3",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "top-N 变体"
+    },
+    {
+      "id": "b11",
+      "question": "各门店销售额排名",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "排名方向歧义"
+    },
+    {
+      "id": "b12",
+      "question": "各月销售额",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "时间粒度聚合未支持(表达式维度)"
+    },
+    {
+      "id": "b13",
+      "question": "每周销售额趋势",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "粒度 week"
+    },
+    {
+      "id": "b14",
+      "question": "按月统计各门店销售额",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "粒度+维度组合未支持"
+    },
+    {
+      "id": "b15",
+      "question": "上个季度各供应商采购额",
+      "datasource": "supplier",
+      "expect": "bypass",
+      "mechanism": "supplier 无 temporal 维度"
+    },
+    {
+      "id": "b16",
+      "question": "各门店员工平均工资",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "未注册指标"
+    },
+    {
+      "id": "b17",
+      "question": "数据库里有几张表",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "无聚合指标"
+    },
+    {
+      "id": "b18",
+      "question": "各门店销量",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "'销量'不匹配注册指标"
+    },
+    {
+      "id": "b19",
+      "question": "各品类销售额",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "category 不在 sales_amount allowed_dimensions 白名单"
+    },
+    {
+      "id": "b20",
+      "question": "上周各供应商付款记录金额",
+      "datasource": "supplier",
+      "expect": "bypass",
+      "mechanism": "supplier 无 temporal 维度"
+    },
+    {
+      "id": "k01",
+      "question": "供应商销售额",
+      "datasource": "practice",
+      "expect": "bypass",
+      "mechanism": "未注册名词'供应商'不触发旁路, 治理返回全表总数(答非所问); 未注册名词检测→旁路 (term_coverage)"
+    },
+    {
+      "id": "k02",
+      "question": "各供应商采购额和付款金额按品类",
+      "datasource": "supplier",
+      "expect": "bypass",
+      "mechanism": "双事实无共享维度时全聚合连接语义未定义, 需实测确认行为后定机制; 未注册名词检测→旁路 (term_coverage)"
+    }
+  ]
+}

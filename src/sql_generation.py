@@ -1,0 +1,345 @@
+"""SQL 生成（阶段 1.2）。
+
+职责：提问 → prompt 模板（schema + 口径）→ 调 oMLX「主模型」→ 产出 SQL。
+
+阶段 1 MVP：口径写死（BUSINESS_RULES）；阶段 3 接 graphiti 动态检索。
+表结构从 MySQL information_schema 动态读取（切真实库时 prompt 自动适配）。
+"""
+from __future__ import annotations
+
+import re
+
+import pymysql
+import requests
+
+# ============================================================
+# 业务口径（阶段 1 MVP 写死；阶段 3 接 graphiti 动态检索）
+# 这些是练习库故意埋的"坑"，测模型能否理解
+# ============================================================
+BUSINESS_RULES = """## 业务口径（必须遵守）
+1. 订单状态 status：1=待支付 2=已支付 3=已退款 4=已取消
+   - **统计销售额只算 status=2（已支付）的订单**
+2. pay_amount 是实付金额（元），**含运费不含优惠**，仅 status=2 时有意义
+3. 退款单独存在 refunds 表：**净销售额 = 销售额(status=2) - 退款金额**
+4. 表关系（JOIN）：
+   - orders.customer_id → customers.customer_id（多对一）
+   - orders.store_id → stores.store_id（多对一）
+   - order_items.order_id → orders.order_id（多对一）
+   - order_items.product_id → products.product_id
+5. 时间字段：orders.order_date 是下单时间（datetime）
+6. 商品品类销售额、商品订单数必须通过 order_items.quantity/unit_price 聚合，按订单统计使用 COUNT(DISTINCT orders.order_id)。不得用 orders.pay_amount 代替商品销售额。
+7. 客户城市来自 customers.city；门店城市来自 stores.city，两者不能混用。
+8. “订单数”按语义模型定义不过滤 status，除非问题明确要求已支付/订单状态；销售额指标始终按 status=2。
+9. 周、季度时序必须输出唯一稳定的 year-week / year-quarter 标签，不能把 YEAR 与 WEEK/QUARTER 拆成多列，除非用户明确要求。
+10. 供应商数据库（supplier_db）表关系（JOIN）：
+    - supplier_products.supplier_id → suppliers.supplier_id（多对一）
+    - purchase_orders.supplier_id → suppliers.supplier_id（多对一）
+    - purchase_order_items.purchase_order_id → purchase_orders.purchase_order_id（多对一）
+    - **purchase_order_items 没有 supplier_id**；关联供应商需通过 purchase_orders（purchase_order_items → purchase_orders → suppliers）"""
+
+PROMPT_TEMPLATE = """你是 {dialect} SQL 生成专家。根据下面的数据库结构和业务口径，为用户问题生成一条 {dialect} SQL。
+
+{table_structure}
+
+{business_rules}
+
+## 用户问题
+{question}
+
+## 要求
+- 只生成一条 {dialect} SQL 语句
+- 用 markdown 代码块包裹（```sql ... ```）
+- 不要解释，不要多余文字"""
+
+
+def get_table_structure(config: dict) -> str:
+    """动态读取表结构（含表注释 + 列注释）。
+
+    切真实库时 prompt 自动适配——这是"数据源可配置"的体现。
+    P2-1：用数据库抽象层（db.get_table_structure_text），支持 MySQL/PostgreSQL。
+    """
+    if config.get("datasource_name"):
+        from src.vector_store import get_table_structure_by_table
+        return "\n".join(get_table_structure_by_table(config).values())
+    from src.db import get_table_structure_text
+
+    return get_table_structure_text(config)
+
+
+def get_semantic_rules(config: dict) -> str:
+    """Build concise SQL-generation rules from the versioned semantic model."""
+    if config.get("datasource_name"):
+        return "仅使用列出的表及字段，直接引用表名，不加库名或 schema，不使用 CTE。"
+    from src.semantic_model import load_semantic_model
+    model = load_semantic_model()
+    lines = ["## 权威语义模型（优先于模型猜测）"]
+    for metric in model.get("metrics", []):
+        lines.append(f"- 指标 {metric.get('display_name', metric['name'])}（{metric['name']}）：{metric.get('definition', '')}")
+    for rel in model.get("relationships", []):
+        lines.append(f"- JOIN {rel.get('name')}: {rel.get('join_sql', '')}")
+    lines.append("- 时间字段：orders.order_date；禁止凭空猜测 schema 中不存在的列或连接键。")
+    lines.append("- 商品维度销售额：SUM(order_items.quantity * order_items.unit_price)，必须 JOIN order_items→orders 与 order_items→products；订单数按商品/客户等关联维度统计时使用 COUNT(DISTINCT orders.order_id)。")
+    lines.append("- 客户城市 customers.city 与门店城市 stores.city 不可混用；‘订单数’默认不过滤状态，销售额默认 status=2。")
+    lines.append("- 周和季度时间序列默认返回单个稳定标签（如 YYYY-Www、YYYY-Qn），不得混用不同格式。")
+    lines.append("- 查询只能使用本次 schema 中展示的表列；字段或关系不确定时不要生成 SQL，应明确说明无法确认。")
+    return "\n".join(lines)
+
+
+def build_prompt(question: str, table_structure: str) -> str:
+    """构建 prompt（表结构 + 口径 + 问题）。"""
+    return PROMPT_TEMPLATE.format(
+        table_structure=table_structure,
+        business_rules=BUSINESS_RULES,
+        question=question,
+        dialect="MySQL",
+    )
+
+
+def call_omlx(prompt: str, config: dict, timeout: int = 60, enable_thinking: bool = False) -> str:
+    """调 oMLX chat completions（OpenAI 兼容）。"""
+    omlx = config["omlx"]
+    payload = {
+        "model": omlx["model"],
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 800,
+        "temperature": 0.1,  # SQL 生成要低温度，稳定优先
+    }
+    if enable_thinking:
+        payload["enable_thinking"] = True
+    resp = requests.post(
+        f"{omlx['base_url']}/chat/completions",
+        headers={"Authorization": f"Bearer {omlx['api_key']}"},
+        json=payload,
+        timeout=timeout,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if "error" in data:
+        raise RuntimeError(f"oMLX 错误: {data['error']}")
+    return data["choices"][0]["message"]["content"]
+
+
+def extract_sql(response: str) -> str:
+    """从响应提取 SQL（剥离 markdown 代码块）。"""
+    # 优先匹配 ```sql ... ``` 或 ``` ... ```
+    match = re.search(r"```(?:sql)?\s*(.*?)\s*```", response, re.DOTALL | re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    # 无代码块时找 SELECT 语句
+    match = re.search(r"(SELECT\b.*?)(?:;|\Z)", response, re.DOTALL | re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    # 兜底：返回整个响应（交给执行层报错）
+    return response.strip()
+
+
+def generate_sql(question: str, config: dict) -> str:
+    """提问 → SQL（阶段 1.2 核心入口，写死 BUSINESS_RULES）。"""
+    table_structure = get_table_structure(config)
+    prompt = build_prompt(question, table_structure)
+    response = call_omlx(prompt, config)
+    sql = extract_sql(response)
+    return sql
+
+
+def generate_sql_with_knowledge(question: str, config: dict, as_of=None, datasource: str | None = None, context: dict | None = None, enable_thinking: bool = False) -> str:
+    """提问 → SQL（阶段 3.4：知识驱动）。
+
+    用 knowledge_retrieval 检索口径/术语/样例，替代写死的 BUSINESS_RULES。
+    检索失败或无命中时降级回 BUSINESS_RULES（不阻断主流程）。
+
+    Args:
+        as_of: 时间点（口径版本化，选该时刻生效的口径；None = 当前生效）
+        datasource: 数据源名（F1 多数据源；None = 默认数据源）
+        context: 上轮上下文 {"question": ..., "sql": ...}（F9 多轮追问）
+    """
+    from src.config import get_datasource
+    from src.knowledge_retrieval import format_knowledge_for_prompt, retrieve_knowledge
+
+    # F1：数据源路由（用指定数据源替换 config["database"]）
+    if datasource:
+        config = {**config, "database": get_datasource(config, datasource), "datasource_name": datasource}
+
+    # 检索知识（口径/术语精确匹配 + 样例向量相似度 + 表选择）
+    try:
+        knowledge = retrieve_knowledge(question, config, as_of=as_of)
+        # F2：表选择层（只注入选中表的结构；无命中降级用全部表）
+        if knowledge.get("tables"):
+            table_structure = "\n".join(t["structure"] for t in knowledge["tables"])
+        else:
+            table_structure = get_table_structure(config)
+        knowledge_text = format_knowledge_for_prompt(knowledge)
+        # 无命中时降级回写死 BUSINESS_RULES
+        if not knowledge_text.strip():
+            knowledge_text = get_semantic_rules(config)
+    except Exception:  # noqa: BLE001
+        # 检索失败降级（不阻断主流程）
+        table_structure = get_table_structure(config)
+        knowledge_text = get_semantic_rules(config)
+
+    knowledge_text = get_semantic_rules(config) + "\n\n" + knowledge_text
+    prompt = PROMPT_TEMPLATE.format(
+        table_structure=table_structure,
+        business_rules=knowledge_text,
+        question=question,
+        dialect="PostgreSQL" if config.get("database", {}).get("db_type") == "postgres" else "MySQL",
+    )
+    # F9：多轮追问（注入上轮上下文，理解"那...呢？"）
+    if context:
+        prompt += f"""
+
+## 上轮对话（用于理解追问）
+- 上轮问题：{context.get('question', '')}
+- 上轮 SQL：{context.get('sql', '')}
+- 若当前问题是追问（如"那...呢？"、"各门店的呢？"），请基于上轮上下文理解并生成对应 SQL"""
+    response = call_omlx(prompt, config, enable_thinking=enable_thinking)
+    sql = extract_sql(response)
+    return sql
+
+
+def regenerate_sql_with_error(bad_sql: str, error: str, question: str, config: dict) -> str:
+    """错误喂回 LLM 重新生成 SQL（阶段 2.1 自纠错）。
+
+    把执行报错信息 + 原 SQL + 问题 + schema/口径 喂回模型，让它修正。
+    """
+    table_structure = get_table_structure(config)
+    prompt = f"""下面的 SQL 执行报错了，请修正它，生成正确的 SQL。
+
+## 原 SQL
+{bad_sql}
+
+## 报错信息
+{error}
+
+## 用户问题
+{question}
+
+{table_structure}
+
+{'' if config.get('datasource_name') else BUSINESS_RULES}
+
+{get_semantic_rules(config)}
+
+## 要求
+- 生成修正后的 {('PostgreSQL' if config.get('database', {}).get('db_type') == 'postgres' else 'MySQL')} SQL
+- 用 markdown 代码块包裹（```sql ... ```）
+- 不要解释，不要多余文字"""
+    response = call_omlx(prompt, config)
+    return extract_sql(response)
+
+
+def generate_insights(question: str, sql: str, results: list[dict], config: dict) -> dict:
+    """生成洞察（P0 商业级功能，对标 ThoughtSpot/Tableau Pulse）。
+
+    对标商业软件：
+    - 搜索令牌（ThoughtSpot）：问题分解为 指标/维度/时间/过滤 tokens
+    - 引导式追问（Tableau Pulse）：建议用户可能想问的后续问题
+    - AI Highlights（ThoughtSpot SpotterViz）：解释"什么动了、为何"
+
+    Returns:
+        {"search_tokens": [...], "suggestions": [...], "highlights": "..."}
+    """
+    import json as _json
+
+    prompt = f"""分析以下查询，生成三类洞察：
+
+1. **搜索令牌**：把用户问题分解为 指标/维度/时间/过滤 令牌（如"指标:销售额"、"维度:门店"、"时间:月"、"过滤:status=已支付"）
+2. **追问建议**：用户接下来可能想问的 2-3 个后续问题（引导式追问）
+3. **AI Highlights**：用一句话解释"什么动了、为何"（基于查询结果，如"本月销售额环比增长20%，主要由门店A驱动"）
+
+## 用户问题
+{question}
+
+## 生成的 SQL
+{sql}
+
+## 查询结果（前 5 行）
+{str(results[:5])[:500]}
+
+## 要求
+返回 JSON 格式（不要 markdown 代码块，不要多余文字）：
+{{
+  "search_tokens": ["指标: xxx", "维度: xxx"],
+  "suggestions": ["追问1", "追问2"],
+  "highlights": "AI Highlights 解释"
+}}"""
+    try:
+        response = call_omlx(prompt, config)
+        # 解析 JSON（剥离可能的 markdown 代码块）
+        response = response.strip()
+        if response.startswith("```"):
+            response = re.sub(r"^```(?:json)?\s*|\s*```$", "", response, flags=re.DOTALL)
+        data = _json.loads(response)
+        return {
+            "search_tokens": data.get("search_tokens", []),
+            "suggestions": data.get("suggestions", []),
+            "highlights": data.get("highlights", ""),
+        }
+    except Exception:  # noqa: BLE001
+        # 失败降级（不阻断主流程）
+        return {"search_tokens": [], "suggestions": [], "highlights": ""}
+
+
+def generate_sql_multi_step(question: str, config: dict) -> dict:
+    """多步推理（A1，对标 ThoughtSpot Spotter 3）。
+
+    复杂问题分解为多步查询。
+    例："对比华北和华东的销售额" → Step1: 查华北，Step2: 查华东，Step3: 对比
+
+    Returns:
+        {"steps": [{"step": 1, "question": ..., "sql": ..., "purpose": ...}], "is_complex": bool, "final_analysis": ...}
+    """
+    import json as _json
+
+    # 检测复杂问题（含"对比/vs/差异/占比"等）
+    complex_keywords = ["对比", "比较", "vs", "差异", "差距", "环比", "同比", "占比", "排名变化"]
+    is_complex = any(kw in question for kw in complex_keywords)
+
+    if not is_complex:
+        # 简单问题：单步查询
+        sql = generate_sql_with_knowledge(question, config)
+        return {
+            "steps": [{"step": 1, "question": question, "sql": sql, "purpose": "单步查询"}],
+            "is_complex": False,
+            "final_analysis": "",
+        }
+
+    # 复杂问题：LLM 分解为多步查询
+    prompt = f"""把以下复杂问题分解为多个简单查询步骤。
+
+## 用户问题
+{question}
+
+## 要求
+1. 分解为 2-4 个简单查询步骤（每步是单一维度查询，可独立执行得到结果）
+2. 返回 JSON 格式（不要 markdown 代码块，不要多余文字）：
+{{
+  "steps": [
+    {{"step": 1, "question": "子问题1", "purpose": "这一步的目的"}},
+    {{"step": 2, "question": "子问题2", "purpose": "这一步的目的"}}
+  ],
+  "final_analysis": "多步完成后如何汇总/对比"
+}}"""
+    try:
+        response = call_omlx(prompt, config)
+        response = response.strip()
+        if response.startswith("```"):
+            response = re.sub(r"^```(?:json)?\s*|\s*```$", "", response, flags=re.DOTALL)
+        data = _json.loads(response)
+        steps = data.get("steps", [])
+        # 为每步生成 SQL
+        for step in steps:
+            step["sql"] = generate_sql_with_knowledge(step.get("question", ""), config)
+        return {
+            "steps": steps,
+            "is_complex": True,
+            "final_analysis": data.get("final_analysis", ""),
+        }
+    except Exception:  # noqa: BLE001
+        # 失败降级（单步查询）
+        sql = generate_sql_with_knowledge(question, config)
+        return {
+            "steps": [{"step": 1, "question": question, "sql": sql, "purpose": "单步查询（分解失败降级）"}],
+            "is_complex": False,
+            "final_analysis": "",
+        }

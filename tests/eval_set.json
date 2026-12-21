@@ -1,0 +1,352 @@
+[
+  {
+    "id": "eval-001",
+    "question": "总销售额是多少",
+    "golden_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2",
+    "category": "simple_aggregation",
+    "explanation": "销售额只算 status=2（已支付）"
+  },
+  {
+    "id": "eval-002",
+    "question": "每个月的订单数",
+    "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count FROM orders GROUP BY month ORDER BY month",
+    "category": "time_series",
+    "explanation": "时序聚合，订单数不过滤 status（全部订单）"
+  },
+  {
+    "id": "eval-003",
+    "question": "各门店的销售额",
+    "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC",
+    "category": "join_aggregation",
+    "explanation": "JOIN stores，只算 status=2"
+  },
+  {
+    "id": "eval-004",
+    "question": "各状态的订单数",
+    "golden_sql": "SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status ORDER BY status",
+    "category": "group_distribution",
+    "explanation": "按状态分组（不过滤，看全分布）"
+  },
+  {
+    "id": "eval-005",
+    "question": "销售额最高的前10个客户",
+    "golden_sql": "SELECT c.name AS customer_name, SUM(o.pay_amount) AS sales_amount FROM orders o JOIN customers c ON o.customer_id = c.customer_id WHERE o.status = 2 GROUP BY c.name ORDER BY sales_amount DESC LIMIT 10",
+    "category": "join_limit",
+    "explanation": "JOIN customers + LIMIT 10"
+  },
+  {
+    "id": "eval-006",
+    "question": "各品类的销售额",
+    "golden_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC",
+    "category": "multi_join",
+    "explanation": "三表 JOIN（order_items + products + orders）"
+  },
+  {
+    "id": "eval-007",
+    "question": "各大区的订单数",
+    "golden_sql": "SELECT s.region, COUNT(*) AS order_count FROM orders o JOIN stores s ON o.store_id = s.store_id GROUP BY s.region ORDER BY order_count DESC",
+    "category": "join_group",
+    "explanation": "JOIN stores，按大区分组，订单数不过滤 status"
+  },
+  {
+    "id": "eval-008",
+    "question": "净销售额是多少（扣除退款）",
+    "golden_sql": "SELECT (SELECT COALESCE(SUM(pay_amount), 0) FROM orders WHERE status = 2) - (SELECT COALESCE(SUM(refund_amount), 0) FROM refunds) AS net_sales",
+    "category": "complex_caliber",
+    "explanation": "净销售额 = 销售额(status=2) - 退款金额"
+  },
+  {
+    "id": "eval-009",
+    "question": "各城市的门店数",
+    "golden_sql": "SELECT city, COUNT(*) AS store_count FROM stores GROUP BY city ORDER BY store_count DESC",
+    "category": "simple_group",
+    "explanation": "门店按城市分组"
+  },
+  {
+    "id": "eval-010",
+    "question": "每个月的销售额",
+    "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY month ORDER BY month",
+    "category": "time_series_aggregation",
+    "explanation": "时序销售额，只算 status=2"
+  },
+  {
+    "id": "eval-011",
+    "question": "总订单数是多少",
+    "golden_sql": "SELECT COUNT(*) AS total_orders FROM orders",
+    "category": "simple_aggregation",
+    "explanation": "总订单数（不过滤 status，全部订单）"
+  },
+  {
+    "id": "eval-012",
+    "question": "平均订单金额是多少",
+    "golden_sql": "SELECT AVG(pay_amount) AS avg_order_amount FROM orders WHERE status = 2",
+    "category": "simple_aggregation",
+    "explanation": "平均订单金额（只算 status=2）"
+  },
+  {
+    "id": "eval-013",
+    "question": "单笔最高订单金额是多少",
+    "golden_sql": "SELECT MAX(pay_amount) AS max_order_amount FROM orders WHERE status = 2",
+    "category": "simple_aggregation",
+    "explanation": "单笔最高订单金额（只算 status=2）"
+  },
+  {
+    "id": "eval-014",
+    "question": "单笔最低订单金额是多少",
+    "golden_sql": "SELECT MIN(pay_amount) AS min_order_amount FROM orders WHERE status = 2",
+    "category": "simple_aggregation",
+    "explanation": "单笔最低订单金额（只算 status=2）"
+  },
+  {
+    "id": "eval-015",
+    "question": "每周的订单数",
+    "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%u') AS week, COUNT(*) AS order_count FROM orders GROUP BY week ORDER BY week",
+    "category": "time_series",
+    "explanation": "周时序（DATE_FORMAT %Y-%u），订单数不过滤 status"
+  },
+  {
+    "id": "eval-016",
+    "question": "每天的订单数",
+    "golden_sql": "SELECT DATE(order_date) AS day, COUNT(*) AS order_count FROM orders GROUP BY day ORDER BY day",
+    "category": "time_series",
+    "explanation": "日时序（DATE），订单数不过滤 status"
+  },
+  {
+    "id": "eval-017",
+    "question": "各城市的销售额",
+    "golden_sql": "SELECT s.city, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.city ORDER BY sales_amount DESC",
+    "category": "join_aggregation",
+    "explanation": "JOIN stores，按城市分组"
+  },
+  {
+    "id": "eval-018",
+    "question": "销售额最高的前5个门店",
+    "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC LIMIT 5",
+    "category": "join_limit",
+    "explanation": "JOIN stores + LIMIT 5"
+  },
+  {
+    "id": "eval-019",
+    "question": "销售额最低的5个门店",
+    "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount ASC LIMIT 5",
+    "category": "join_limit",
+    "explanation": "JOIN stores + ORDER BY ASC LIMIT 5"
+  },
+  {
+    "id": "eval-020",
+    "question": "各品类的商品数",
+    "golden_sql": "SELECT category, COUNT(*) AS product_count FROM products GROUP BY category ORDER BY product_count DESC",
+    "category": "simple_group",
+    "explanation": "商品按品类分组"
+  },
+  {
+    "id": "eval-021",
+    "question": "各城市的客户数",
+    "golden_sql": "SELECT city, COUNT(*) AS customer_count FROM customers GROUP BY city ORDER BY customer_count DESC",
+    "category": "simple_group",
+    "explanation": "客户按城市分组"
+  },
+  {
+    "id": "eval-022",
+    "question": "本月的销售额",
+    "golden_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m')",
+    "category": "time_filter",
+    "explanation": "本月销售额（当前月），只算 status=2"
+  },
+  {
+    "id": "eval-023",
+    "question": "上个月的订单数",
+    "golden_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE status = 2 AND DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 1 MONTH), '%Y-%m')",
+    "category": "time_filter",
+    "explanation": "上月订单数，只算 status=2"
+  },
+  {
+    "id": "eval-024",
+    "question": "今年的销售额",
+    "golden_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE())",
+    "category": "time_filter",
+    "explanation": "今年销售额（当前年），只算 status=2"
+  },
+  {
+    "id": "eval-025",
+    "question": "退款率是多少",
+    "golden_sql": "SELECT (SELECT COUNT(*) FROM refunds) / (SELECT COUNT(*) FROM orders) AS refund_rate",
+    "category": "complex_caliber",
+    "explanation": "退款率 = 退款订单数 / 总订单数"
+  },
+  {
+    "id": "eval-026",
+    "question": "各门店的平均订单金额",
+    "golden_sql": "SELECT s.name AS store_name, AVG(o.pay_amount) AS avg_order_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY avg_order_amount DESC",
+    "category": "join_aggregation",
+    "explanation": "JOIN stores，AVG(pay_amount)"
+  },
+  {
+    "id": "eval-027",
+    "question": "各大区的销售额排名",
+    "golden_sql": "SELECT s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.region ORDER BY sales_amount DESC",
+    "category": "join_group",
+    "explanation": "JOIN stores，按大区分组，销售额排序"
+  },
+  {
+    "id": "eval-028",
+    "question": "销售额最高的前10个商品",
+    "golden_sql": "SELECT p.name AS product_name, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.name ORDER BY sales_amount DESC LIMIT 10",
+    "category": "multi_join",
+    "explanation": "三表 JOIN + LIMIT 10"
+  },
+  {
+    "id": "eval-029",
+    "question": "各性别的订单数",
+    "golden_sql": "SELECT c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.gender ORDER BY c.gender",
+    "category": "join_group",
+    "explanation": "JOIN customers，按性别分组，订单数不过滤 status"
+  },
+  {
+    "id": "eval-030",
+    "question": "各品类每个月的销售额",
+    "golden_sql": "SELECT p.category, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category, month ORDER BY p.category, month",
+    "category": "multi_join",
+    "explanation": "三表 JOIN + 品类×月份双维分组"
+  },
+  {
+    "id": "eval-031",
+    "question": "本季度的销售额是多少",
+    "golden_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2 AND order_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01') - INTERVAL (QUARTER(CURDATE()) - 1) QUARTER AND order_date < DATE_FORMAT(CURDATE(), '%Y-%m-01') + INTERVAL QUARTER(CURDATE()) QUARTER",
+    "category": "time_filter",
+    "explanation": "本季度销售额（日期范围近似），只算 status=2"
+  },
+  {
+    "id": "eval-032",
+    "question": "上季度的订单数是多少",
+    "golden_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE QUARTER(order_date) = QUARTER(DATE_SUB(CURDATE(), INTERVAL 3 MONTH)) AND YEAR(order_date) = YEAR(DATE_SUB(CURDATE(), INTERVAL 3 MONTH))",
+    "category": "time_filter",
+    "explanation": "上季度订单数，订单数不过滤 status"
+  },
+  {
+    "id": "eval-033",
+    "question": "最近7天的销售额是多少",
+    "golden_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)",
+    "category": "time_filter",
+    "explanation": "最近7天销售额，只算 status=2"
+  },
+  {
+    "id": "eval-034",
+    "question": "各品类各大区的销售额",
+    "golden_sql": "SELECT p.category, s.region, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id JOIN stores s ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY p.category, s.region ORDER BY p.category, s.region",
+    "category": "multi_join",
+    "explanation": "四表 JOIN + 品类×大区双维分组"
+  },
+  {
+    "id": "eval-035",
+    "question": "各城市各性别的订单数",
+    "golden_sql": "SELECT c.city, c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.city, c.gender ORDER BY c.city, c.gender",
+    "category": "join_group",
+    "explanation": "JOIN customers + 城市×性别双维分组，订单数不过滤 status"
+  },
+  {
+    "id": "eval-036",
+    "question": "销售额高于平均水平的门店有哪些",
+    "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name HAVING SUM(o.pay_amount) > (SELECT AVG(store_sales) FROM (SELECT SUM(pay_amount) AS store_sales FROM orders WHERE status = 2 GROUP BY store_id) t)",
+    "category": "subquery_having",
+    "explanation": "子查询 + HAVING（销售额高于平均）"
+  },
+  {
+    "id": "eval-037",
+    "question": "销售额超过10万的品类有哪些",
+    "golden_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category HAVING SUM(oi.quantity * oi.unit_price) > 100000",
+    "category": "having",
+    "explanation": "HAVING（销售额超过10万）"
+  },
+  {
+    "id": "eval-038",
+    "question": "销售额最高的前3个品类",
+    "golden_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC LIMIT 3",
+    "category": "multi_join_limit",
+    "explanation": "三表 JOIN + LIMIT 3"
+  },
+  {
+    "id": "eval-039",
+    "question": "销售额最低的3个门店",
+    "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount ASC LIMIT 3",
+    "category": "join_limit",
+    "explanation": "JOIN stores + ORDER BY ASC LIMIT 3"
+  },
+  {
+    "id": "eval-040",
+    "question": "每个季度的销售额",
+    "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-Q%') AS quarter, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY quarter ORDER BY quarter",
+    "category": "time_series",
+    "explanation": "季度时序（DATE_FORMAT %Y-Q%），只算 status=2"
+  },
+  {
+    "id": "eval-041",
+    "question": "每周的销售额",
+    "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%u') AS week, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY week ORDER BY week",
+    "category": "time_series",
+    "explanation": "周时序（DATE_FORMAT %Y-%u），只算 status=2"
+  },
+  {
+    "id": "eval-042",
+    "question": "订单数超过10笔的客户有哪些",
+    "golden_sql": "SELECT c.customer_id, c.name AS customer_name, COUNT(o.order_id) AS order_count FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id, c.name HAVING order_count > 10",
+    "category": "having",
+    "explanation": "JOIN customers + HAVING（订单数超过10），含 customer_id"
+  },
+  {
+    "id": "eval-043",
+    "question": "总销售额、总订单数、平均订单金额分别是多少",
+    "golden_sql": "SELECT (SELECT SUM(pay_amount) FROM orders WHERE status = 2) AS total_sales, (SELECT COUNT(*) FROM orders) AS total_orders, (SELECT AVG(pay_amount) FROM orders WHERE status = 2) AS avg_order_amount",
+    "category": "multi_aggregation",
+    "explanation": "SUM + COUNT + AVG 聚合组合（子查询），总订单数不过滤 status（口径）"
+  },
+  {
+    "id": "eval-044",
+    "question": "各门店每个月的销售额",
+    "golden_sql": "SELECT s.name AS store_name, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name, month ORDER BY s.name, month",
+    "category": "join_time_series",
+    "explanation": "JOIN stores + 门店×月份双维时序"
+  },
+  {
+    "id": "eval-045",
+    "question": "各品类的平均订单金额",
+    "golden_sql": "SELECT p.category, AVG(oi.quantity * oi.unit_price) AS avg_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY avg_amount DESC",
+    "category": "multi_join_aggregation",
+    "explanation": "三表 JOIN + AVG（平均订单金额）"
+  },
+  {
+    "id": "eval-046",
+    "question": "下单最多的前5个客户",
+    "golden_sql": "SELECT c.name AS customer_name, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.name ORDER BY order_count DESC LIMIT 5",
+    "category": "join_limit",
+    "explanation": "JOIN customers + COUNT + LIMIT 5（下单最多）"
+  },
+  {
+    "id": "eval-047",
+    "question": "各门店的退款总额",
+    "golden_sql": "SELECT s.store_id, s.name AS store_name, COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount FROM stores s LEFT JOIN orders o ON s.store_id = o.store_id LEFT JOIN refunds r ON o.order_id = r.order_id GROUP BY s.store_id, s.name ORDER BY total_refund_amount DESC",
+    "category": "join_left",
+    "explanation": "LEFT JOIN refunds（退款总额，含0退款门店），含 store_id"
+  },
+  {
+    "id": "eval-048",
+    "question": "今年各个月的销售额",
+    "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE()) GROUP BY month ORDER BY month",
+    "category": "time_filter_aggregation",
+    "explanation": "今年各月销售额（YEAR 过滤），只算 status=2"
+  },
+  {
+    "id": "eval-049",
+    "question": "各品类的订单数",
+    "golden_sql": "SELECT p.category, COUNT(DISTINCT o.order_id) AS order_count FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id GROUP BY p.category ORDER BY order_count DESC",
+    "category": "multi_join_count",
+    "explanation": "三表 JOIN + COUNT DISTINCT（各品类订单数），订单数不过滤 status"
+  },
+  {
+    "id": "eval-050",
+    "question": "销售额最高的门店是哪个大区的",
+    "golden_sql": "SELECT s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.store_id, s.region ORDER BY sales_amount DESC LIMIT 1",
+    "category": "join_limit",
+    "explanation": "JOIN stores + LIMIT 1（销售额最高门店的大区），只问大区不含 store_name"
+  }
+]

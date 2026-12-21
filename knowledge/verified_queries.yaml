@@ -1,0 +1,13 @@
+# 经审核的问题-SQL 样例库。
+# 只有完成真实数据核验、口径审查并经负责人签字后，才能将条目改为 approved。
+# eval 集命中或 SQL 可执行，不等同于业务语义已验证。
+verified_queries:
+  - id: sales_total_v1
+    question: 总销售额是多少
+    sql: "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2"
+    model_version: "1.0.0"
+    status: draft
+    reviewer: null
+    reviewed_at: null
+    verification: "待核对目标数据源、销售额口径及结果；当前禁止复用"
+    tags: [sales_amount, aggregate, 销售额]

@@ -1,0 +1,98 @@
+"""执行校验 + 自纠错（阶段 1.3 / 2.1）。
+
+职责：
+- 阶段 1.3：连 MySQL 执行 SQL → 返回结果（DictCursor，便于呈现层/Web 层）
+- 阶段 2.1：自纠错——SQL 错误喂回 LLM 重试 1-2 次（待实现）
+- 权限钩子预留（阶段 1.4）：查询时注入 WHERE 的钩子（先不启用）
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+import datetime
+from decimal import Decimal
+
+import pymysql
+
+
+def execute_sql(sql: str, config: dict, max_rows: int | None = None) -> list[dict]:
+    """执行 SQL → 结果（list[dict]）。
+
+    Decimal/date 转 JSON 可序列化类型，便于呈现层和 Web 层直接使用。
+    P2-1：用数据库抽象层（get_connection），支持 MySQL/PostgreSQL。
+    """
+    from src.db import get_connection
+    from src.sql_policy import enforce_row_limit
+
+    try:
+        sql = enforce_row_limit(sql, config, max_rows=max_rows or int(config.get("sql_policy", {}).get("max_rows", 1000)))
+    except Exception:
+        try:
+            from src.metrics import record_policy_rejection
+            record_policy_rejection()
+        except Exception:
+            pass
+        raise
+    db_type = config["database"].get("db_type", "mysql")
+    if db_type == "postgres":
+        # PostgreSQL：RealDictCursor（字典游标）
+        from psycopg2.extras import RealDictCursor
+        conn = get_connection(config, cursor_class=RealDictCursor)
+    else:
+        # MySQL：DictCursor
+        conn = get_connection(config, cursor_class=pymysql.cursors.DictCursor)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            rows = cur.fetchall()
+            return [_row_to_dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def _row_to_dict(row: dict) -> dict:
+    """Decimal/date → JSON 可序列化类型。"""
+    out = {}
+    for k, v in row.items():
+        if isinstance(v, Decimal):
+            out[k] = float(v)
+        elif isinstance(v, (datetime.datetime, datetime.date)):
+            out[k] = str(v)
+        else:
+            out[k] = v
+    return out
+
+
+def execute_with_retry(
+    sql: str, config: dict, question: str, max_retries: int = 2,
+    sql_transform: Callable[[str], str] | None = None,
+) -> tuple[list[dict], str, int]:
+    """执行 SQL + 自纠错（阶段 2.1）。
+
+    SQL 执行错误 → 错误喂回 LLM 重新生成 SQL → 重试（最多 max_retries 次）。
+    仍失败才抛错（避免死循环）。
+
+    Returns:
+        (results, final_sql, retry_count)
+        retry_count = 实际重试次数（0 = 一次成功）
+    """
+    from src.sql_generation import regenerate_sql_with_error
+
+    current_sql = sql
+    last_error: Exception | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            effective_sql = sql_transform(current_sql) if sql_transform else current_sql
+            results = execute_sql(effective_sql, config)
+            try:
+                from src.metrics import record_query
+                record_query(len(results), attempt)
+            except Exception:
+                pass
+            return results, effective_sql, attempt
+        except Exception as e:  # noqa: BLE001
+            last_error = e
+            if attempt >= max_retries:
+                break
+            # 错误喂回 LLM 重新生成 SQL
+            current_sql = regenerate_sql_with_error(current_sql, str(e), question, config)
+    raise last_error  # type: ignore[misc]

@@ -1,0 +1,101 @@
+# sql-query 配置
+# 数据源可配置：练习库 ↔ 真实库一键切换（连接串不写死在代码里）
+# 仅适用于本地开发；生产必须通过部署密钥覆盖密码并设置 SQL_QUERY_SESSION_SECRET / SQL_QUERY_CREDENTIAL_KEY。
+admin:
+  username: admin
+  password: "1234"  # 本地初始密码；生产部署必须立即改为强密码
+  session_ttl_seconds: 3600
+
+
+database:
+  # 默认数据源（兼容原接口：config["database"]["host"] 等）
+  db_type: mysql  # P2-1：mysql / postgres（连接器广度）
+  host: localhost
+  port: 3307
+  user: root
+  password: password
+  database: smart_query
+  charset: utf8mb4
+  connect_timeout: 5
+  read_timeout: 30
+  write_timeout: 5
+  statement_timeout_ms: 30000
+  # 多数据源（F1）：用户通过 datasource 参数指定，或用默认
+  datasources:
+    practice:
+      host: localhost
+      port: 3307
+      user: root
+      password: password
+      database: smart_query
+      charset: utf8mb4
+      connect_timeout: 5
+      read_timeout: 30
+      write_timeout: 5
+      statement_timeout_ms: 30000
+    # 供应商数据库（支持数据钻取）
+    supplier:
+      host: localhost
+      port: 3307
+      user: root
+      password: password
+      database: supplier_db
+      charset: utf8mb4
+      connect_timeout: 5
+      read_timeout: 30
+      write_timeout: 5
+      statement_timeout_ms: 30000
+    # 示例：真实库（接真实库时取消注释并修改）
+    # production:
+    #   host: 192.168.1.100
+    #   port: 3306
+    #   user: readonly
+    #   password: xxx
+    #   database: business_db
+    #   charset: utf8mb4
+
+# P1-5：数据集目录（企业治理：owner/描述/新鲜度）
+datasets:
+  smart_query:
+    name: 智能问数练习库
+    owner: 数据团队
+    description: 电商销售练习库（customers/products/stores/orders/order_items/refunds）
+    freshness: 实时
+    tables: [customers, products, stores, orders, order_items, refunds]
+  supplier_db:
+    name: 供应商数据库
+    owner: 数据团队
+    description: 供应商数据库（suppliers/supplier_products/purchase_orders/purchase_order_items/supplier_evaluations/supplier_payments），支持数据钻取
+    freshness: 实时
+    tables: [suppliers, supplier_products, purchase_orders, purchase_order_items, supplier_evaluations, supplier_payments]
+
+# F5：工作空间隔离（多租户数据边界）
+workspaces:
+  default:
+    name: 默认工作空间
+    datasource: practice
+  # 示例：租户工作空间（接真实库时取消注释并修改）
+  # tenant-a:
+  #   name: 租户 A
+  #   datasource: production
+
+omlx:
+  # oMLX 本地网关（OpenAI 兼容）
+  base_url: http://127.0.0.1:8099/v1
+  api_key: "1234"
+  # 主模型（SQL 生成）——用户指定用「主模型」
+  model: 主模型
+  # Embedding / Reranker（阶段 3 接 graphiti 时用）
+  embedding_model: Qwen3-Embedding-4B-4bit-DWQ
+  reranker_model: Qwen3-Reranker-0.6B-mxfp8
+
+graphiti:
+  # 知识中台（阶段 3 接入）
+  base_url: http://localhost:8020
+  enabled: true
+  # 隔离分区（方案 A：只用 group_id，不建 Domain 节点，不进 graphiti 域体系）
+  group_id: "sql_query_knowledge"
+  # 检索范围（可配置：搜哪些 group_id）
+  # 阶段 3：只搜自己分区；将来要用 graphiti 现有知识（如数字化转型域），加 group_id 即可
+  search_group_ids:
+    - "sql_query_knowledge"

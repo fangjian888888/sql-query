@@ -1,0 +1,17 @@
+# sql-query 依赖清单
+# 安装：pip3 install -r requirements.txt
+
+# 核心依赖
+psycopg2-binary>=2.9.9  # PostgreSQL 连接
+pymysql>=1.1.1          # MySQL 连接
+sqlglot>=30.0.0,<31.0.0 # SQL AST 解析与安全策略校验
+requests>=2.32.5        # HTTP（oMLX API）
+openpyxl>=3.1.5         # 智能报表 Excel 导出
+fastapi>=0.121.2        # Web 框架
+uvicorn>=0.38.0         # ASGI 服务器
+pyyaml>=6.0.2           # YAML 配置/知识库
+cryptography>=43.0.0    # 加密保存数据库凭据
+chromadb>=1.5.9         # 向量库（嵌入式）
+
+# MCP server（P1-4，可选）
+# fastmcp>=2.12.5

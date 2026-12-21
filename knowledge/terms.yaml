@@ -1,0 +1,33 @@
+# 业务术语（阶段 3.1）
+# 精确匹配（keywords）
+
+terms:
+  - id: order_status
+    name: 订单状态
+    definition: "订单状态枚举：1=待支付 2=已支付 3=已退款 4=已取消"
+    keywords: [订单状态, status, 状态]
+
+  - id: valid_order
+    name: 有效订单
+    definition: "status=2（已支付）的订单"
+    keywords: [有效订单, 有效单]
+
+  - id: paid_order
+    name: 已支付订单
+    definition: "status=2 的订单"
+    keywords: [已支付订单, 已支付, 支付成功]
+
+  - id: refunded_order
+    name: 已退款订单
+    definition: "status=3 的订单，退款明细在 refunds 表"
+    keywords: [已退款订单, 已退款, 退款订单]
+
+  - id: store_region
+    name: 门店大区
+    definition: "门店所属大区：华东/华北/华南/华中/西南/西北/东北"
+    keywords: [大区, 区域, 地区, 华东, 华北, 华南]
+
+  - id: product_category
+    name: 商品品类
+    definition: "商品分类：数码/服饰/家居/食品"
+    keywords: [品类, 类别, 分类, 数码, 服饰]

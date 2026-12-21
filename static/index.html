@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>智能问数 · sql-query</title>
+  <link rel="icon" href="data:,">
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+  <link rel="stylesheet" href="/static/report.css?v=20261221c">
+  <script defer src="/static/report-renderer.js?v=20261221c"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #171d24;
+      --panel-2: #1d252e;
+      --border: #2a3542;
+      --text: #e6edf3;
+      --muted: #8b98a5;
+      --accent: #3b82f6;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      font-size: 12px; color: var(--muted);
+    }
+    .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .pill.ok .dot { background: var(--green); }
+    .pill.bad .dot { background: var(--red); }
+    main { max-width: 960px; margin: 0 auto; padding: 24px; }
+    .input-area { display: flex; gap: 10px; margin-bottom: 20px; }
+    .input-area input {
+      flex: 1; padding: 12px 16px;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text); font-size: 14px;
+      outline: none;
+    }
+    .input-area input:focus { border-color: var(--accent); }
+    .input-area button {
+      padding: 12px 24px;
+      background: var(--accent); border: none; border-radius: 8px;
+      color: #fff; font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+    .input-area button:hover { opacity: 0.9; }
+    .input-area button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .canvas-link {
+      padding: 6px 14px; margin-right: 10px;
+      background: var(--accent); border-radius: 8px;
+      color: #fff; font-size: 13px; font-weight: 600; text-decoration: none;
+    }
+    .canvas-link:hover { opacity: 0.9; }
+    .insight-highlight {
+      padding: 12px 16px; margin-bottom: 12px;
+      background: linear-gradient(135deg, rgba(99,102,241,0.15), rgba(168,85,247,0.1));
+      border-left: 3px solid var(--accent); border-radius: 6px;
+      font-size: 14px; line-height: 1.6; color: var(--text);
+    }
+    .insight-row { margin-bottom: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .insight-label { font-size: 13px; color: var(--muted); font-weight: 600; }
+    .token {
+      padding: 4px 10px; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 999px; font-size: 12px; color: var(--accent);
+    }
+    .suggestion-btn {
+      padding: 6px 12px; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text); font-size: 13px; cursor: pointer;
+      text-align: left;
+    }
+    .suggestion-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .agentic-btn {
+      padding: 8px 16px; margin-right: 8px; margin-bottom: 8px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text); font-size: 13px; cursor: pointer;
+    }
+    .agentic-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .agentic-result-box {
+      padding: 12px; background: var(--panel-2); border-radius: 8px;
+      border: 1px solid var(--border); font-size: 13px;
+    }
+    .box {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; margin-bottom: 16px; overflow: hidden;
+    }
+    .box-title {
+      padding: 10px 16px; border-bottom: 1px solid var(--border);
+      font-size: 13px; font-weight: 600; color: var(--muted);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .box-body { padding: 16px; }
+    pre {
+      margin: 0; font-family: var(--mono); font-size: 13px;
+      color: var(--green); white-space: pre-wrap; word-break: break-all;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { background: var(--panel-2); color: var(--muted); font-weight: 600; }
+    td { font-family: var(--mono); }
+    tr:hover td { background: var(--panel-2); }
+    .error { color: var(--red); }
+    .loading { color: var(--amber); }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      font-size: 11px; color: var(--muted);
+    }
+    .feedback-btn {
+      padding: 8px 16px; margin-right: 8px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text); font-size: 14px; cursor: pointer;
+    }
+    .feedback-btn:hover { border-color: var(--accent); }
+    .feedback-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/admin" style="color:inherit">登录 / 数据源管理</a>
+    <script>fetch('/auth/me').then(r=>r.json()).then(s=>{if(!s.authenticated||s.must_change_password)location.replace('/admin')})</script>
+    <h1>智能问数 · sql-query</h1>
+    <div>
+      <a href="/canvas" class="canvas-link">📊 Canvas 仪表盘</a>
+      <span class="pill" id="status"><span class="dot"></span>就绪</span>
+    </div>
+  </header>
+  <main>
+    <div class="input-area">
+      <input type="text" id="question" placeholder="输入你的问题，例如：总销售额是多少" autocomplete="off">
+      <div class="controls">
+        <select id="role-select" title="角色（阶段 4.3 权限）">
+          <option value="admin">👤 管理员（看全部）</option>
+          <option value="business">🏪 业务人员（行级过滤）</option>
+          <option value="management">📊 管理层（看全部）</option>
+        </select>
+        <select id="datasource-select" title="数据源（F1 多数据源）">
+          <option value="">默认数据源</option>
+          <option value="practice">练习库（smart_query）</option>
+        </select>
+        <button id="ask-btn">查询</button>
+      </div>
+    </div>
+
+    <div class="box" id="sql-box" style="display:none">
+      <div class="box-title">📝 生成的 SQL</div>
+      <div class="box-body"><pre id="sql-output"></pre></div>
+    </div>
+
+    <div class="box" id="caliber-box" style="display:none">
+      <div class="box-title">📋 口径展示</div>
+      <div class="box-body" id="caliber-output"></div>
+    </div>
+
+    <div class="box" id="explanation-box" style="display:none"></div>
+
+    <div class="box" id="chart-box" style="display:none">
+      <div class="box-title">📈 图表</div>
+      <div class="box-body"><div id="chart-container" style="height:360px"></div></div>
+    </div>
+
+    <div class="box" id="insights-box" style="display:none">
+      <div class="box-title">💡 智能洞察（商业级功能）</div>
+      <div class="box-body" id="insights-output"></div>
+    </div>
+
+    <div class="box" id="agentic-box" style="display:none">
+      <div class="box-title">🤖 Agentic Actions（A4 KPI 下钻 / A5 行动触发）</div>
+      <div class="box-body" id="agentic-output"></div>
+    </div>
+
+    <div id="report-workspace"></div>
+    <div class="box" id="result-box" style="display:none">
+      <div class="box-title">
+        <span>📊 查询结果</span>
+        <span class="badge" id="row-count"></span>
+      </div>
+      <div class="box-body" id="table-output"></div>
+    </div>
+
+    <div class="box" id="feedback-box" style="display:none">
+      <div class="box-title">这次结果有帮助吗？（阶段 4.2 反馈收集）</div>
+      <div class="box-body">
+        <button id="like-btn" class="feedback-btn">👍 有帮助</button>
+        <button id="dislike-btn" class="feedback-btn">👎 没帮助</button>
+        <span id="feedback-thanks" style="display:none;color:var(--green);margin-left:12px">感谢反馈！</span>
+      </div>
+    </div>
+
+    <div class="box" id="error-box" style="display:none">
+      <div class="box-title">❌ 错误</div>
+      <div class="box-body"><pre class="error" id="error-output"></pre></div>
+    </div>
+  </main>
+
+  <script>
+    const questionInput = document.getElementById('question');
+    const askBtn = document.getElementById('ask-btn');
+    const statusPill = document.getElementById('status');
+    const sqlBox = document.getElementById('sql-box');
+    const sqlOutput = document.getElementById('sql-output');
+    const resultBox = document.getElementById('result-box');
+    const tableOutput = document.getElementById('table-output');
+    const rowCount = document.getElementById('row-count');
+    const errorBox = document.getElementById('error-box');
+    const errorOutput = document.getElementById('error-output');
+    const feedbackBox = document.getElementById('feedback-box');
+    const likeBtn = document.getElementById('like-btn');
+    const dislikeBtn = document.getElementById('dislike-btn');
+    const feedbackThanks = document.getElementById('feedback-thanks');
+    let currentQuestion = '';
+    let currentSql = '';
+    // F9：多轮追问（conversation_id，页面加载时生成）
+    const conversationId = 'conv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+
+    function submitFeedback(feedback) {
+      fetch('/feedback', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': document.cookie.match(/(?:^|; *)sql_query_csrf=([^;]+)/)?.[1] || '', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: currentQuestion, sql: currentSql, feedback: feedback })
+      }).then(r => r.json()).then(() => {
+        feedbackThanks.style.display = 'inline';
+        likeBtn.disabled = true;
+        dislikeBtn.disabled = true;
+      });
+    }
+    likeBtn.addEventListener('click', () => submitFeedback('like'));
+    dislikeBtn.addEventListener('click', () => submitFeedback('dislike'));
+    const caliberBox = document.getElementById('caliber-box');
+    const insightsBox = document.getElementById('insights-box');
+    const insightsOutput = document.getElementById('insights-output');
+    const agenticBox = document.getElementById('agentic-box');
+    const agenticOutput = document.getElementById('agentic-output');
+    let currentAskData = null;
+    const caliberOutput = document.getElementById('caliber-output');
+    const chartBox = document.getElementById('chart-box');
+    const chartContainer = document.getElementById('chart-container');
+    let chartInstance = null;
+
+    function setStatus(text, cls) {
+      statusPill.className = 'pill ' + (cls || '');
+      statusPill.innerHTML = '<span class="dot"></span>' + text;
+    }
+
+    function hideAll() {
+      sqlBox.style.display = 'none';
+      resultBox.style.display = 'none';
+      if (window.ReportUI) window.ReportUI.reset();
+      errorBox.style.display = 'none';
+      caliberBox.style.display = 'none';
+      const explanationBox = document.getElementById('explanation-box');
+      if (explanationBox) explanationBox.style.display = 'none';
+      insightsBox.style.display = 'none';
+      agenticBox.style.display = 'none';
+      chartBox.style.display = 'none';
+      feedbackBox.style.display = 'none';
+    }
+
+    function renderCaliber(caliber) {
+      if (!caliber) { caliberBox.style.display = 'none'; return; }
+      let html = '';
+      if (caliber.tables && caliber.tables.length) {
+        html += '<div><strong>用到的表：</strong> ' + caliber.tables.map(t => '<span class="badge">' + escapeHtml(t) + '</span>').join(' ') + '</div>';
+      }
+      if (caliber.calibers && caliber.calibers.length) {
+        html += '<div style="margin-top:8px"><strong>命中的口径：</strong><ul style="margin:4px 0 0 20px;padding:0">';
+        caliber.calibers.forEach(c => { html += '<li>' + escapeHtml(c) + '</li>'; });
+        html += '</ul></div>';
+      }
+      caliberOutput.innerHTML = html || '<span style="color:var(--muted)">无口径信息</span>';
+      caliberBox.style.display = 'block';
+    }
+
+    function renderChart(chart, results) {
+      if (!chart || !results || results.length < 2) { chartBox.style.display = 'none'; return; }
+      chartBox.style.display = 'block';
+      if (chartInstance) { chartInstance.dispose(); }
+      chartInstance = echarts.init(chartContainer, 'dark');
+      const xData = results.map(r => r[chart.x_field]);
+      const yData = results.map(r => r[chart.y_field]);
+      window.drawReportChart = (data) => renderChart(data.chart, data.results);
+      const option = {
+        title: { text: chart.title, textStyle: { color: '#e6edf3', fontSize: 14 } },
+        tooltip: { trigger: chart.type === 'pie' ? 'item' : 'axis' },
+        xAxis: chart.type === 'pie' ? undefined : { type: 'category', data: xData, axisLabel: { color: '#8b98a5', rotate: 30 } },
+        yAxis: chart.type === 'pie' ? undefined : { type: 'value', axisLabel: { color: '#8b98a5' } },
+        series: [{
+          type: chart.type,
+          data: chart.type === 'pie' ? xData.map((name, i) => ({ name: name, value: yData[i] })) : yData,
+          itemStyle: { color: '#3b82f6' },
+          smooth: chart.type === 'line',
+        }],
+        backgroundColor: 'transparent',
+      };
+      chartInstance.setOption(option);
+    }
+
+    function renderTable(results) {
+      if (!results || results.length === 0) {
+        return '<div style="color:var(--muted)">（无结果）</div>';
+      }
+      const columns = Object.keys(results[0]);
+      let html = '<table><thead><tr>';
+      columns.forEach(c => { html += '<th>' + escapeHtml(c) + '</th>'; });
+      html += '</tr></thead><tbody>';
+      results.forEach(row => {
+        html += '<tr>';
+        columns.forEach(c => {
+          let v = row[c];
+          if (v === null || v === undefined) v = '';
+          html += '<td>' + escapeHtml(String(v)) + '</td>';
+        });
+        html += '</tr>';
+      });
+      html += '</tbody></table>';
+      return html;
+    }
+
+    function escapeHtml(s) {
+      const div = document.createElement('div');
+      div.textContent = s;
+      return div.innerHTML;
+    }
+
+    function renderAgenticActions(data) {
+      currentAskData = data;
+      agenticOutput.innerHTML = `
+        <button class="agentic-btn" id="drill-btn">🔍 KPI 下钻（A4）</button>
+        <button class="agentic-btn" id="notify-btn">📢 触发通知（A5）</button>
+        <button class="agentic-btn" id="approve-btn">✅ 触发审批（A5）</button>
+        <div id="agentic-result" style="margin-top:12px"></div>
+      `;
+      document.getElementById('drill-btn').addEventListener('click', drillDown);
+      document.getElementById('notify-btn').addEventListener('click', () => triggerAction('notify'));
+      document.getElementById('approve-btn').addEventListener('click', () => triggerAction('approve'));
+      agenticBox.style.display = 'block';
+    }
+
+    function drillDown() {
+      const resultDiv = document.getElementById('agentic-result');
+      resultDiv.innerHTML = '下钻中...';
+      fetch('/drill', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': document.cookie.match(/(?:^|; *)sql_query_csrf=([^;]+)/)?.[1] || '', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kpi_question: currentAskData.question, limit: 10 })
+      }).then(r => r.json()).then(d => {
+        resultDiv.innerHTML = `<div class="agentic-result-box"><strong>下钻结果（${d.row_count} 行）：</strong><pre style="white-space:pre-wrap;font-size:12px">${JSON.stringify(d.results.slice(0, 5), null, 2)}</pre></div>`;
+      });
+    }
+
+    function triggerAction(actionType) {
+      const resultDiv = document.getElementById('agentic-result');
+      fetch('/actions/trigger', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': document.cookie.match(/(?:^|; *)sql_query_csrf=([^;]+)/)?.[1] || '', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action_type: actionType,
+          question: currentAskData.question,
+          sql: currentAskData.sql,
+          results: currentAskData.results,
+          target: '销售团队',
+          reason: 'Agentic 行动触发'
+        })
+      }).then(r => r.json()).then(d => {
+        resultDiv.innerHTML = `<div class="agentic-result-box">✅ 行动已触发：${d.action.id}（${actionType} → 销售团队）</div>`;
+      });
+    }
+
+    function renderExplanation(explanation) {
+      const box = document.getElementById('explanation-box');
+      if (!box) return;
+      if (!explanation) { box.style.display = 'none'; return; }
+      const assumptions = explanation.time_assumptions || {};
+      const parts = [];
+      if (assumptions.granularity) parts.push(`粒度：${assumptions.granularity}`);
+      if (assumptions.year) parts.push(`年份：${assumptions.year}`);
+      if (assumptions.month) parts.push(`月份：${assumptions.month}`);
+      if (assumptions.clarification_needed) parts.push('时间或比较范围可能不明确，结果采用 SQL 中可见的条件，请确认后再使用。');
+      const metric = explanation.metric_definition?.definition || explanation.metric_definition?.name || '';
+      box.replaceChildren();
+      const title = document.createElement('strong');
+      title.textContent = '查询解释';
+      box.appendChild(title);
+      const addLine = text => {
+        const line = document.createElement('div');
+        line.textContent = text;
+        box.appendChild(line);
+      };
+      addLine(`语义版本：${explanation.semantic_version || 'unknown'}`);
+      if (metric) addLine(`指标口径：${metric}`);
+      if (parts.length) addLine(parts.join('；'));
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = '数据来源与 SQL';
+      const source = document.createElement('div');
+      source.textContent = explanation.source || '';
+      const pre = document.createElement('pre');
+      pre.textContent = explanation.sql || '';
+      details.append(summary, source, pre);
+      box.appendChild(details);
+      box.style.display = 'block';
+    }
+
+    function renderInsights(data) {
+      const tokens = data.search_tokens || [];
+      const suggestions = data.suggestions || [];
+      const highlights = data.highlights || '';
+
+      if (!tokens.length && !suggestions.length && !highlights) {
+        insightsBox.style.display = 'none';
+        return;
+      }
+
+      let html = '';
+      // AI Highlights（ThoughtSpot SpotterViz）
+      if (highlights) {
+        html += `<div class="insight-highlight">💡 ${escapeHtml(highlights)}</div>`;
+      }
+      // 搜索令牌（ThoughtSpot）
+      if (tokens.length) {
+        html += `<div class="insight-row"><span class="insight-label">🔍 搜索令牌：</span>${tokens.map(t => `<span class="token">${escapeHtml(t)}</span>`).join('')}</div>`;
+      }
+      // 引导式追问（Tableau Pulse）
+      if (suggestions.length) {
+        html += `<div class="insight-row"><span class="insight-label">❓ 引导式追问：</span>${suggestions.map(s => `<button class="suggestion-btn" data-q="${escapeHtml(s).replace(/"/g, '&quot;')}">${escapeHtml(s)}</button>`).join('')}</div>`;
+      }
+
+      insightsOutput.innerHTML = html;
+      // 绑定追问点击事件
+      insightsOutput.querySelectorAll('.suggestion-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.getElementById('question').value = btn.dataset.q;
+          ask();
+        });
+      });
+      insightsBox.style.display = 'block';
+    }
+
+    async function ask() {
+      const question = questionInput.value.trim();
+      if (!question) return;
+
+      hideAll();
+      askBtn.disabled = true;
+      setStatus('查询中...', '');
+
+      try {
+        const resp = await fetch('/ask', {
+          method: 'POST',
+          headers: { 'X-CSRF-Token': document.cookie.match(/(?:^|; *)sql_query_csrf=([^;]+)/)?.[1] || '', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: question, role: document.getElementById('role-select').value, datasource: document.getElementById('datasource-select').value || null, conversation_id: conversationId })
+        });
+        if (!resp.ok) {
+          const err = await resp.text();
+          throw new Error('HTTP ' + resp.status + ': ' + err);
+        }
+        const data = await resp.json();
+
+        // 意图理解层：answerable=false（sql=""）→ 显示友好提示（换说法），不显示 SQL/结果
+        if (!data.sql) {
+          renderInsights(data);  // highlights 会显示"⚠️ 这个问题暂时无法回答... 💡 换说法建议"
+          setStatus('就绪', 'ok');
+          return;
+        }
+
+        // 显示 SQL
+        sqlOutput.textContent = data.sql;
+        sqlBox.style.display = 'block';
+
+        // 显示权威解释：口径、假设、语义版本及 SQL 来源。
+        renderCaliber(data.caliber);
+        renderExplanation(data.explanation);
+        // 显示图表（阶段 2.2）
+        renderChart(data.chart, data.results);
+        // P0 商业级功能：渲染洞察（搜索令牌 + 引导式追问 + AI Highlights）
+        renderInsights(data);
+        // A4/A5：渲染 Agentic Actions（KPI 下钻 + 行动触发）
+        if (!document.getElementById('datasource-select').value) renderAgenticActions(data);
+        else agenticOutput.replaceChildren();
+
+        // 报表工作区最后挂载：先让 SQL/口径/解释/图表内容就位，再折叠挂载进标签页，
+        // 避免 renderExplanation 的 replaceChildren 清掉折叠头。
+        if (window.ReportUI && data.report) {
+          resultBox.style.display = 'none';
+          window.ReportUI.show(data);
+        } else {
+          tableOutput.innerHTML = renderTable(data.results);
+          rowCount.textContent = data.row_count + ' 行';
+          resultBox.style.display = 'block';
+        }
+
+        // 阶段 4.2：反馈收集
+        currentQuestion = data.question;
+        currentSql = data.sql;
+        feedbackThanks.style.display = 'none';
+        likeBtn.disabled = false;
+        dislikeBtn.disabled = false;
+        feedbackBox.style.display = 'block';
+
+        setStatus('就绪', 'ok');
+      } catch (e) {
+        errorOutput.textContent = e.message;
+        errorBox.style.display = 'block';
+        setStatus('错误', 'bad');
+      } finally {
+        askBtn.disabled = false;
+      }
+    }
+
+    askBtn.addEventListener('click', ask);
+    questionInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') ask();
+    });
+
+    // 动态加载已启用的数据源；管理界面新增后无需修改 HTML。
+    fetch('/datasources').then(r => r.json()).then(d => {
+      const select = document.getElementById('datasource-select');
+      select.replaceChildren(new Option('默认数据源', ''));
+      (d.datasources || []).filter(x => x.enabled && !x.is_default).forEach(x => select.add(new Option(`${x.name}（${x.database || ''}）`, x.name)));
+    }).catch(() => {});
+    // 健康检查
+    fetch('/health').then(r => r.json()).then(d => {
+      if (d.status === 'ok') setStatus('就绪', 'ok');
+    }).catch(() => setStatus('后端未连接', 'bad'));
+  </script>
+</body>
+</html>

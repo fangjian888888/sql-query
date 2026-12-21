@@ -1,0 +1,195 @@
+"""Skill learning 技能学习（sql-query 3.0 P0，对标 EvoDS/CASCADE）。
+
+EvoDS（ACM 2026）："self-evolving autonomous data science agent with skill learning"
+CASCADE（Nature MI 2026）："transition from 'LLM + tool use' to 'LLM + skill acquisition'"
+—— 积累可复用经验（成功 SQL 模式/分析方法），跨任务复用。
+
+职责：
+- 技能库管理（skill_store：成功 SQL 模式/分析方法/口径经验）
+- 从反馈学习（learn_from_feedback：点赞→沉淀技能，点踩→标记失败）
+- 技能检索（retrieve_skills：相似问题→复用技能）
+- 技能进化（evolve_skill：技能使用统计→优化）
+
+L5 关键：技能不是静态的，而是"积累可复用经验、跨任务复用、自我完善"。
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+_SKILL_STORE_FILE = _DATA_DIR / "skill_store.json"
+
+
+def _load_json(path: Path) -> list:
+    """加载 JSON 文件（不存在返回空列表）。"""
+    if path.exists():
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    return []
+
+
+def _save_json(path: Path, data: list):
+    """保存 JSON 文件。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def save_skill(
+    skill_type: str,
+    pattern: str,
+    question: str,
+    sql: str,
+    success: bool = True,
+    tags: list[str] | None = None,
+) -> dict:
+    """沉淀技能（成功 SQL 模式/分析方法/口径经验）。
+
+    Args:
+        skill_type: 技能类型（sql_pattern: SQL 模式 / analysis_method: 分析方法 / caliber_experience: 口径经验）
+        pattern: 技能模式（如"时序聚合用 DATE_FORMAT('%Y-%m')"）
+        question: 触发问题
+        sql: 相关 SQL
+        success: 是否成功（点赞=True，点踩=False）
+        tags: 标签（如 ["time_series", "aggregation"]）
+    """
+    skills = _load_json(_SKILL_STORE_FILE)
+    skill = {
+        "id": f"skill-{len(skills) + 1:04d}",
+        "skill_type": skill_type,
+        "pattern": pattern,
+        "question": question,
+        "sql": sql,
+        "success": success,
+        "status": "approved" if success and "from_feedback" not in (tags or []) else "candidate",
+        "tags": tags or [],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "use_count": 0,  # 使用次数（技能进化用）
+        "success_rate": 1.0 if success else 0.0,  # 成功率
+    }
+    skills.append(skill)
+    _save_json(_SKILL_STORE_FILE, skills)
+    return skill
+
+
+def learn_from_feedback(question: str, sql: str, feedback: str, comment: str = "") -> dict:
+    """从反馈学习（P0 Skill learning 核心）。
+
+    - 点赞（like）→ 沉淀成功技能（success=True）
+    - 点踩（dislike）→ 标记失败技能（success=False，避免复用）
+
+    Args:
+        question: 问题
+        sql: SQL
+        feedback: 反馈（like/dislike）
+        comment: 评论
+    """
+    if feedback not in {"like", "dislike"}:
+        raise ValueError("feedback must be 'like' or 'dislike'")
+    # 反馈只能形成待审核候选，不会直接进入线上技能复用。
+    success = feedback == "like"
+    skill = save_skill(
+        skill_type="sql_pattern",
+        pattern=f"问题模式: {question[:50]}",
+        question=question,
+        sql=sql,
+        success=False,
+        tags=["from_feedback", feedback, "candidate"],
+    )
+    return {
+        "status": "ok",
+        "skill_id": skill["id"],
+        "message": "反馈已记录为待审核候选，不会直接影响线上技能复用",
+        "candidate_success_signal": success,
+    }
+
+
+def retrieve_skills(question: str, top_k: int = 3) -> list[dict]:
+    """技能检索（相似问题→复用技能）。
+
+    简单实现：关键词匹配（问题分词→匹配技能 tags/pattern）。
+    L5 进化方向：向量检索（技能向量化）。
+    """
+    skills = _load_json(_SKILL_STORE_FILE)
+    # 关键词匹配（简化：问题中的词匹配技能 tags/pattern）
+    question_words = set(question.lower())
+    matched = []
+    for skill in skills:
+        # 只复用显式审核通过的技能；历史记录无 status 时沿用原 success 行为。
+        if not skill.get("success", False) or skill.get("status", "approved") != "approved":
+            continue
+        # 关键词匹配（tags/pattern/question）
+        skill_text = f"{skill.get('pattern', '')} {skill.get('question', '')} {' '.join(skill.get('tags', []))}".lower()
+        # 简单匹配：问题中的字符出现在技能文本中
+        score = sum(1 for w in question_words if w in skill_text)
+        if score > 0:
+            matched.append((score, skill))
+    # 按 score 排序，取 top_k
+    matched.sort(key=lambda x: -x[0])
+    result = [skill for _, skill in matched[:top_k]]
+    # 更新使用次数（技能进化用）
+    if result:
+        skills = _load_json(_SKILL_STORE_FILE)
+        for skill in skills:
+            if skill["id"] in [r["id"] for r in result]:
+                skill["use_count"] = skill.get("use_count", 0) + 1
+        _save_json(_SKILL_STORE_FILE, skills)
+    return result
+
+
+def list_skills(skill_type: str | None = None, limit: int = 50) -> list[dict]:
+    """列出技能。"""
+    skills = _load_json(_SKILL_STORE_FILE)
+    if skill_type:
+        skills = [s for s in skills if s.get("skill_type") == skill_type]
+    return skills[-limit:]
+
+
+def skill_stats() -> dict:
+    """技能统计（技能进化用）。"""
+    skills = _load_json(_SKILL_STORE_FILE)
+    total = len(skills)
+    success_count = sum(1 for s in skills if s.get("success", False))
+    by_type = {}
+    for s in skills:
+        t = s.get("skill_type", "unknown")
+        by_type[t] = by_type.get(t, 0) + 1
+    return {
+        "total": total,
+        "success_count": success_count,
+        "fail_count": total - success_count,
+        "by_type": by_type,
+        "most_used": sorted(skills, key=lambda x: -x.get("use_count", 0))[:5],
+    }
+
+
+if __name__ == "__main__":
+    # 独立测试
+    print("=== P0 Skill learning 技能学习测试 ===\n")
+
+    # 沉淀成功技能（模拟点赞）
+    skill = learn_from_feedback(
+        question="总销售额是多少",
+        sql="SELECT SUM(pay_amount) FROM orders WHERE status=2",
+        feedback="like",
+    )
+    print(f"✅ 点赞学习: {skill['message']} (skill_id={skill['skill_id']})")
+
+    # 沉淀失败技能（模拟点踩）
+    skill2 = learn_from_feedback(
+        question="明年销售额",
+        sql="SELECT SUM(pay_amount) FROM orders WHERE YEAR(order_date)=YEAR(CURDATE())+1",
+        feedback="dislike",
+    )
+    print(f"✅ 点踩学习: {skill2['message']} (skill_id={skill2['skill_id']})")
+
+    # 技能检索
+    skills = retrieve_skills("总销售额")
+    print(f"✅ 技能检索（'总销售额'）: {len(skills)} 条")
+
+    # 技能统计
+    stats = skill_stats()
+    print(f"✅ 技能统计: 总 {stats['total']} 条, 成功 {stats['success_count']}, 失败 {stats['fail_count']}")
+    print(f"   按类型: {stats['by_type']}")

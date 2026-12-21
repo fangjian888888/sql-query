@@ -1,0 +1,62 @@
+[
+  {
+    "question": "总销售额是多少",
+    "sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2",
+    "explanation": "销售额只算 status=2（已支付）"
+  },
+  {
+    "question": "各门店的销售额",
+    "sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC",
+    "explanation": "按门店分组统计销售额，只算 status=2"
+  },
+  {
+    "question": "各大区的订单数",
+    "sql": "SELECT s.region, COUNT(*) AS order_count FROM orders o JOIN stores s ON o.store_id = s.store_id GROUP BY s.region ORDER BY order_count DESC",
+    "explanation": "按大区统计订单数，订单数不过滤 status（全部订单）"
+  },
+  {
+    "question": "各品类的销售额",
+    "sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC",
+    "explanation": "按品类统计销售额（用订单明细），只算 status=2"
+  },
+  {
+    "question": "每个月的订单数",
+    "sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count FROM orders GROUP BY month ORDER BY month",
+    "explanation": "按月统计订单数（时序），订单数不过滤 status（全部订单）"
+  },
+  {
+    "question": "每个月的销售额",
+    "sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY month ORDER BY month",
+    "explanation": "按月统计销售额（时序），只算 status=2"
+  },
+  {
+    "question": "销售额最高的前10个客户",
+    "sql": "SELECT c.name AS customer_name, SUM(o.pay_amount) AS sales_amount FROM orders o JOIN customers c ON o.customer_id = c.customer_id WHERE o.status = 2 GROUP BY c.name ORDER BY sales_amount DESC LIMIT 10",
+    "explanation": "按客户统计销售额 Top10，只算 status=2"
+  },
+  {
+    "question": "净销售额是多少（扣除退款）",
+    "sql": "SELECT (SELECT COALESCE(SUM(pay_amount), 0) FROM orders WHERE status = 2) - (SELECT COALESCE(SUM(refund_amount), 0) FROM refunds) AS net_sales",
+    "explanation": "净销售额 = 销售额(status=2) - 退款金额"
+  },
+  {
+    "question": "各状态的订单数",
+    "sql": "SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status ORDER BY status",
+    "explanation": "按状态统计订单数（不过滤 status，看全分布）"
+  },
+  {
+    "question": "各城市的门店数",
+    "sql": "SELECT city, COUNT(*) AS store_count FROM stores GROUP BY city ORDER BY store_count DESC",
+    "explanation": "按城市统计门店数"
+  },
+  {
+    "question": "总订单数是多少",
+    "sql": "SELECT COUNT(*) AS total_orders FROM orders",
+    "explanation": "总订单数不过滤 status（全部订单，含待支付/已退款/已取消）；注意与『销售额』区分（销售额只算 status=2）"
+  },
+  {
+    "question": "退款率是多少",
+    "sql": "SELECT (SELECT COUNT(*) FROM refunds) / (SELECT COUNT(*) FROM orders) AS refund_rate",
+    "explanation": "退款率 = 退款订单数 / 总订单数（分母是全部订单，不过滤 status）"
+  }
+]

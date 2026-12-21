@@ -1,0 +1,1157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Canvas 仪表盘 · sql-query</title>
+  <link rel="icon" href="data:,">
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #171d24;
+      --panel-2: #1d252e;
+      --border: #2a3542;
+      --text: #e6edf3;
+      --muted: #8b98a5;
+      --accent: #3b82f6;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ===== 顶部导航栏 ===== */
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 10px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      flex: 0 0 auto;
+    }
+    header .left { display: flex; align-items: center; gap: 12px; }
+    header h1 { font-size: 16px; margin: 0; font-weight: 600; white-space: nowrap; }
+    header a.back {
+      color: var(--muted); text-decoration: none; font-size: 13px;
+      padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--panel-2); white-space: nowrap;
+    }
+    header a.back:hover { color: var(--text); border-color: var(--accent); }
+    header .right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    select, input[type="text"], textarea {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text); font-size: 13px;
+      padding: 6px 10px; outline: none; font-family: inherit;
+    }
+    select:focus, input[type="text"]:focus, textarea:focus { border-color: var(--accent); }
+    .btn {
+      padding: 6px 14px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--panel-2); color: var(--text); font-size: 13px;
+      cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .btn.primary:hover { opacity: 0.9; }
+    .btn.danger:hover { border-color: var(--red); color: var(--red); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* ===== 三栏布局 ===== */
+    .layout { flex: 1 1 auto; display: flex; min-height: 0; }
+    aside {
+      background: var(--panel); flex: 0 0 auto;
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    #library { width: 200px; border-right: 1px solid var(--border); }
+    #props { width: 280px; border-left: 1px solid var(--border); }
+    .side-title {
+      padding: 10px 14px; font-size: 12px; font-weight: 600;
+      color: var(--muted); border-bottom: 1px solid var(--border);
+      text-transform: uppercase; letter-spacing: 0.5px;
+    }
+    .side-body { padding: 12px; overflow-y: auto; flex: 1 1 auto; }
+
+    /* ===== 组件库 ===== */
+    .comp-card {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 12px; margin-bottom: 8px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 8px; cursor: grab; user-select: none;
+      transition: border-color 0.15s, transform 0.1s;
+    }
+    .comp-card:hover { border-color: var(--accent); transform: translateX(2px); }
+    .comp-card:active { cursor: grabbing; }
+    .comp-card .icon { font-size: 20px; width: 28px; text-align: center; }
+    .comp-card .name { font-size: 13px; font-weight: 600; }
+    .comp-card .desc { font-size: 11px; color: var(--muted); }
+    .lib-hint { font-size: 11px; color: var(--muted); padding: 8px 4px 0; line-height: 1.5; }
+
+    /* ===== 画布 ===== */
+    #canvas-wrap { flex: 1 1 auto; overflow: auto; padding: 16px; min-width: 0; }
+    #canvas {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      grid-auto-rows: 56px;
+      gap: 12px;
+      min-height: 400px;
+      align-content: start;
+    }
+    #canvas.drag-over { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 8px; }
+    #canvas-empty {
+      grid-column: 1 / -1; text-align: center; color: var(--muted);
+      padding: 80px 20px; border: 2px dashed var(--border); border-radius: 12px;
+      font-size: 14px;
+    }
+    #canvas-empty .big { font-size: 32px; margin-bottom: 8px; }
+
+    /* ===== 仪表盘卡片 ===== */
+    .dash-card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; display: flex; flex-direction: column;
+      overflow: hidden; position: relative; min-width: 0; min-height: 0;
+    }
+    .dash-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .dash-card .card-head {
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 10px; border-bottom: 1px solid var(--border);
+      background: var(--panel-2); flex: 0 0 auto;
+    }
+    .dash-card .card-title {
+      flex: 1 1 auto; font-size: 13px; font-weight: 600;
+      outline: none; min-width: 0; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap; padding: 2px 4px;
+      border-radius: 4px; cursor: text;
+    }
+    .dash-card .card-title:focus { background: var(--bg); box-shadow: inset 0 0 0 1px var(--accent); }
+    .dash-card .card-type {
+      font-size: 10px; color: var(--muted); background: var(--bg);
+      border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px;
+      flex: 0 0 auto;
+    }
+    .icon-btn {
+      background: none; border: none; color: var(--muted); cursor: pointer;
+      font-size: 13px; padding: 2px 5px; border-radius: 4px; flex: 0 0 auto;
+    }
+    .icon-btn:hover { color: var(--text); background: var(--panel); }
+    .icon-btn.del:hover { color: var(--red); }
+    .dash-card .card-body { flex: 1 1 auto; min-height: 0; position: relative; overflow: hidden; }
+    .dash-card .chart-div { width: 100%; height: 100%; }
+    .dash-card .table-wrap { width: 100%; height: 100%; overflow: auto; }
+    .dash-card table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .dash-card th, .dash-card td {
+      padding: 5px 10px; text-align: left; border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .dash-card th { background: var(--panel-2); color: var(--muted); font-weight: 600; position: sticky; top: 0; }
+    .dash-card td { font-family: var(--mono); }
+    .metric-body {
+      width: 100%; height: 100%; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 4px;
+    }
+    .metric-body .value { font-size: 34px; font-weight: 700; color: var(--accent); font-family: var(--mono); }
+    .metric-body .label { font-size: 12px; color: var(--muted); }
+    .metric-body .src { font-size: 10px; color: var(--muted); opacity: 0.7; }
+    .card-status {
+      position: absolute; right: 10px; bottom: 6px; font-size: 10px;
+      color: var(--muted); pointer-events: none;
+    }
+    .card-status.mock { color: var(--amber); }
+    .resize-handle {
+      position: absolute; right: 0; bottom: 0; width: 16px; height: 16px;
+      cursor: nwse-resize; z-index: 5;
+      background: linear-gradient(135deg, transparent 50%, var(--muted) 50%, var(--muted) 60%, transparent 60%, transparent 70%, var(--muted) 70%, var(--muted) 80%, transparent 80%);
+      opacity: 0.5;
+    }
+    .resize-handle:hover { opacity: 1; }
+
+    /* ===== 属性面板 ===== */
+    .prop-group { margin-bottom: 16px; }
+    .prop-group label {
+      display: block; font-size: 12px; color: var(--muted);
+      margin-bottom: 5px; font-weight: 600;
+    }
+    .prop-group input[type="text"], .prop-group select, .prop-group textarea {
+      width: 100%;
+    }
+    .prop-group textarea { resize: vertical; min-height: 64px; font-family: var(--mono); font-size: 12px; }
+    .prop-row { display: flex; gap: 8px; }
+    .prop-row > * { flex: 1; }
+    .prop-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 40px 10px; }
+    .prop-actions { display: flex; gap: 8px; margin-top: 4px; }
+    .prop-actions .btn { flex: 1; }
+    .size-info { font-size: 11px; color: var(--muted); margin-top: 6px; }
+
+    /* ===== Toast ===== */
+    #toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: var(--panel-2); border: 1px solid var(--border);
+      color: var(--text); padding: 8px 20px; border-radius: 8px;
+      font-size: 13px; z-index: 100; opacity: 0; pointer-events: none;
+      transition: opacity 0.25s;
+    }
+    #toast.show { opacity: 1; }
+    #toast.ok { border-color: var(--green); }
+    #toast.err { border-color: var(--red); }
+
+    /* ===== AI 生成仪表盘弹窗 ===== */
+    .btn.ai-gen {
+      background: linear-gradient(135deg, #6366f1, #3b82f6);
+      border-color: transparent; color: #fff; font-weight: 600;
+    }
+    .btn.ai-gen:hover { opacity: 0.9; }
+    #ai-modal {
+      position: fixed; inset: 0; z-index: 200;
+      background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(2px);
+      display: flex; align-items: center; justify-content: center;
+    }
+    #ai-modal .modal {
+      width: 520px; max-width: calc(100vw - 40px);
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 22px 24px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+    }
+    #ai-modal .modal-title { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+    #ai-modal .modal-desc { font-size: 12px; color: var(--muted); line-height: 1.6; margin-bottom: 14px; }
+    #ai-modal input[type="text"] { width: 100%; padding: 9px 12px; font-size: 14px; }
+    #ai-modal .ai-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    #ai-modal .ai-chip {
+      font-size: 12px; padding: 4px 12px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--panel-2);
+      color: var(--muted); cursor: pointer;
+    }
+    #ai-modal .ai-chip:hover { border-color: var(--accent); color: var(--text); }
+    #ai-modal .modal-status { font-size: 12px; color: var(--muted); margin-top: 10px; min-height: 18px; }
+    #ai-modal .modal-status.err { color: var(--amber); }
+    #ai-modal .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/admin" style="color:inherit">登录 / 数据源管理</a>
+    <script>fetch('/auth/me').then(r=>r.json()).then(s=>{if(!s.authenticated||s.must_change_password)location.replace('/admin')})</script>
+    <div class="left">
+      <h1>🎛️ Canvas 仪表盘</h1>
+      <a class="back" href="index.html">← 返回智能问数</a>
+    </div>
+    <div class="right">
+      <button class="btn ai-gen" id="btn-ai-gen" title="输入主题，AI 自动生成仪表盘（对标 ThoughtSpot SpotterViz）">✨ AI 生成仪表盘</button>
+      <select id="dash-select" title="选择仪表盘"></select>
+      <button class="btn" id="btn-new" title="新建仪表盘">＋ 新建</button>
+      <button class="btn danger" id="btn-del-dash" title="删除当前仪表盘">🗑 删除</button>
+      <button class="btn primary" id="btn-save" title="保存到浏览器 localStorage">💾 保存</button>
+      <button class="btn" id="btn-export" title="导出当前仪表盘为 JSON">⬇ 导出</button>
+      <button class="btn" id="btn-import" title="从 JSON 文件导入">⬆ 导入</button>
+      <input type="file" id="import-file" accept=".json,application/json" style="display:none">
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- 左侧：组件库 -->
+    <aside id="library">
+      <div class="side-title">组件库</div>
+      <div class="side-body" id="comp-list"></div>
+    </aside>
+
+    <!-- 中间：画布 -->
+    <div id="canvas-wrap">
+      <div id="canvas"></div>
+    </div>
+
+    <!-- 右侧：属性面板 -->
+    <aside id="props">
+      <div class="side-title">属性配置</div>
+      <div class="side-body" id="props-body"></div>
+    </aside>
+  </div>
+
+  <!-- AI 生成仪表盘弹窗 -->
+  <div id="ai-modal" style="display:none">
+    <div class="modal">
+      <div class="modal-title">✨ AI 生成仪表盘</div>
+      <div class="modal-desc">输入仪表盘主题，AI 将自动规划指标卡与图表、绑定数据查询（POST /generate-dashboard）。后端未就绪时自动使用内置模板兜底，离线也可演示。</div>
+      <input type="text" id="ai-topic" placeholder="例如：销售分析仪表盘" autocomplete="off">
+      <div class="ai-chips" id="ai-chips"></div>
+      <div class="modal-status" id="ai-status"></div>
+      <div class="modal-actions">
+        <button class="btn" id="ai-cancel">取消</button>
+        <button class="btn primary" id="ai-confirm">🚀 生成</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    'use strict';
+
+    /* ================= 常量与组件定义 ================= */
+    const GRID_COLS = 12;
+    const STORAGE_KEY = 'sqlquery_canvas_dashboards_v1';
+    const conversationId = 'canvas-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+
+    const COMP_TYPES = {
+      line:   { name: '折线图', icon: '📈', desc: '趋势变化',   w: 6, h: 4 },
+      bar:    { name: '柱状图', icon: '📊', desc: '对比分析',   w: 6, h: 4 },
+      pie:    { name: '饼图',   icon: '🥧', desc: '占比构成',   w: 4, h: 4 },
+      table:  { name: '表格',   icon: '📋', desc: '明细数据',   w: 6, h: 4 },
+      metric: { name: '指标卡', icon: '🔢', desc: '关键数字',   w: 3, h: 2 },
+    };
+
+    /* ================= Mock 数据（离线兜底） ================= */
+    const MOCK_DATA = {
+      line: {
+        results: [
+          { '月份': '1月', '销售额': 12800 }, { '月份': '2月', '销售额': 15200 },
+          { '月份': '3月', '销售额': 14100 }, { '月份': '4月', '销售额': 18600 },
+          { '月份': '5月', '销售额': 21300 }, { '月份': '6月', '销售额': 19800 },
+          { '月份': '7月', '销售额': 24500 }, { '月份': '8月', '销售额': 26100 },
+        ],
+        x_field: '月份', y_field: '销售额', title: '月度销售额趋势（示例）'
+      },
+      bar: {
+        results: [
+          { '产品': '智能硬件', '销量': 3200 }, { '产品': '软件服务', '销量': 5100 },
+          { '产品': '配件周边', '销量': 2400 }, { '产品': '课程培训', '销量': 1800 },
+        ],
+        x_field: '产品', y_field: '销量', title: '各产品线销量对比（示例）'
+      },
+      pie: {
+        results: [
+          { '渠道': '线上商城', '占比': 4520 }, { '渠道': '线下门店', '占比': 2810 },
+          { '渠道': '分销代理', '占比': 1650 }, { '渠道': '其他', '占比': 720 },
+        ],
+        x_field: '渠道', y_field: '占比', title: '销售渠道占比（示例）'
+      },
+      table: {
+        results: [
+          { '订单号': 'SO-2024-001', '客户': '张三', '金额': 12800, '状态': '已完成' },
+          { '订单号': 'SO-2024-002', '客户': '李四', '金额': 8600,  '状态': '已完成' },
+          { '订单号': 'SO-2024-003', '客户': '王五', '金额': 23100, '状态': '配送中' },
+          { '订单号': 'SO-2024-004', '客户': '赵六', '金额': 5400,  '状态': '已完成' },
+          { '订单号': 'SO-2024-005', '客户': '钱七', '金额': 17900, '状态': '待付款' },
+        ]
+      },
+      metric: {
+        results: [ { '指标': '本月总销售额', '数值': 128450 } ],
+        label_field: '指标', value_field: '数值'
+      },
+    };
+
+    /* ================= 全局状态 ================= */
+    // state = { dashboards: { [name]: { cards: [card] } }, current: name }
+    // card = { id, type, title, question, w, h, data: {results, x_field, y_field} | null, source: 'api'|'mock'|null }
+    let state = { dashboards: {}, current: null };
+    let selectedId = null;
+    const chartInstances = {}; // cardId -> echarts instance
+
+    /* ================= 工具函数 ================= */
+    function uid() { return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+    function escapeHtml(s) {
+      const div = document.createElement('div');
+      div.textContent = String(s == null ? '' : s);
+      return div.innerHTML;
+    }
+
+    function toast(msg, cls) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'show ' + (cls || '');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.className = ''; }, 2200);
+    }
+
+    function currentDash() {
+      if (!state.current || !state.dashboards[state.current]) return null;
+      return state.dashboards[state.current];
+    }
+
+    function findCard(id) {
+      const d = currentDash();
+      return d ? d.cards.find(c => c.id === id) : null;
+    }
+
+    /* ================= 持久化（localStorage） ================= */
+    function persist() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) { toast('保存失败：' + e.message, 'err'); }
+    }
+
+    function restore() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return false;
+        const data = JSON.parse(raw);
+        if (data && data.dashboards && typeof data.dashboards === 'object') {
+          state = data;
+          if (!state.current || !state.dashboards[state.current]) {
+            state.current = Object.keys(state.dashboards)[0] || null;
+          }
+          return true;
+        }
+      } catch (e) { /* ignore */ }
+      return false;
+    }
+
+    /* ================= 仪表盘管理 ================= */
+    function refreshDashSelect() {
+      const sel = document.getElementById('dash-select');
+      const names = Object.keys(state.dashboards);
+      sel.innerHTML = names.length
+        ? names.map(n => '<option value="' + escapeHtml(n) + '"' + (n === state.current ? ' selected' : '') + '>' + escapeHtml(n) + '</option>').join('')
+        : '<option value="">（无仪表盘）</option>';
+      sel.disabled = names.length === 0;
+    }
+
+    function newDashboard(name) {
+      name = (name || '').trim() || ('仪表盘 ' + (Object.keys(state.dashboards).length + 1));
+      let final = name, i = 2;
+      while (state.dashboards[final]) { final = name + ' ' + (i++); }
+      state.dashboards[final] = { cards: [] };
+      state.current = final;
+      selectedId = null;
+      persist(); refreshDashSelect(); renderCanvas(); renderProps();
+      toast('已新建「' + final + '」', 'ok');
+    }
+
+    function deleteDashboard() {
+      if (!state.current) return;
+      if (!confirm('删除仪表盘「' + state.current + '」？此操作不可恢复。')) return;
+      delete state.dashboards[state.current];
+      state.current = Object.keys(state.dashboards)[0] || null;
+      if (state.current == null) {
+        state.dashboards['仪表盘 1'] = { cards: [] };
+        state.current = '仪表盘 1';
+      }
+      selectedId = null;
+      persist(); refreshDashSelect(); renderCanvas(); renderProps();
+      toast('已删除', 'ok');
+    }
+
+    function switchDashboard(name) {
+      if (!state.dashboards[name]) return;
+      state.current = name;
+      selectedId = null;
+      persist(); renderCanvas(); renderProps();
+    }
+
+    /* ================= 导出 / 导入 JSON ================= */
+    function exportDash() {
+      const d = currentDash();
+      if (!d) { toast('没有可导出的仪表盘', 'err'); return; }
+      const payload = { _type: 'sqlquery-canvas-dashboard', name: state.current, exported_at: new Date().toISOString(), cards: d.cards };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = state.current.replace(/[^\w\u4e00-\u9fa5-]+/g, '_') + '.canvas.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast('已导出 JSON', 'ok');
+    }
+
+    function importDash(file) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(reader.result);
+          let name, cards;
+          if (Array.isArray(data)) { // 兼容直接导入 cards 数组
+            name = file.name.replace(/\.json$/i, ''); cards = data;
+          } else if (data.cards && Array.isArray(data.cards)) {
+            name = data.name || file.name.replace(/\.json$/i, ''); cards = data.cards;
+          } else { throw new Error('JSON 格式不正确（缺少 cards 数组）'); }
+          // 规范化卡片
+          cards = cards.filter(c => c && COMP_TYPES[c.type]).map(c => ({
+            id: c.id || uid(),
+            type: c.type,
+            title: String(c.title || COMP_TYPES[c.type].name),
+            question: c.question || '',
+            w: clampW(c.w), h: clampH(c.h),
+            data: c.data || null,
+            source: c.source || null,
+          }));
+          let final = name, i = 2;
+          while (state.dashboards[final]) { final = name + ' ' + (i++); }
+          state.dashboards[final] = { cards: cards };
+          state.current = final;
+          selectedId = null;
+          persist(); refreshDashSelect(); renderCanvas(); renderProps();
+          toast('已导入「' + final + '」（' + cards.length + ' 个组件）', 'ok');
+        } catch (e) { toast('导入失败：' + e.message, 'err'); }
+      };
+      reader.readAsText(file);
+    }
+
+    /* ================= 组件库渲染 ================= */
+    function renderLibrary() {
+      const list = document.getElementById('comp-list');
+      list.innerHTML = Object.entries(COMP_TYPES).map(([type, def]) =>
+        '<div class="comp-card" draggable="true" data-type="' + type + '">' +
+          '<div class="icon">' + def.icon + '</div>' +
+          '<div><div class="name">' + def.name + '</div><div class="desc">' + def.desc + '</div></div>' +
+        '</div>'
+      ).join('') +
+      '<div class="lib-hint">💡 拖拽组件到中间画布；点击组件也可快速添加。选中卡片后在右侧配置数据查询。</div>';
+
+      list.querySelectorAll('.comp-card').forEach(el => {
+        el.addEventListener('dragstart', e => {
+          e.dataTransfer.setData('text/plain', 'canvas-comp:' + el.dataset.type);
+          e.dataTransfer.effectAllowed = 'copy';
+        });
+        el.addEventListener('click', () => addCard(el.dataset.type)); // 点击快速添加
+      });
+    }
+
+    /* ================= 画布渲染 ================= */
+    function clampW(w) { w = parseInt(w, 10); return isNaN(w) ? 4 : Math.max(2, Math.min(GRID_COLS, w)); }
+    function clampH(h) { h = parseInt(h, 10); return isNaN(h) ? 3 : Math.max(2, Math.min(20, h)); }
+
+    function addCard(type, at) {
+      const def = COMP_TYPES[type];
+      if (!def) return;
+      const d = currentDash();
+      if (!d) return;
+      const card = {
+        id: uid(), type: type,
+        title: def.name + ' ' + (d.cards.filter(c => c.type === type).length + 1),
+        question: '', w: def.w, h: def.h, data: null, source: null,
+      };
+      d.cards.push(card);
+      selectedId = card.id;
+      persist(); renderCanvas(); renderProps();
+      // 先用 mock 数据渲染，保证拖进来就能看到东西
+      refreshCard(card.id, true);
+      toast('已添加「' + def.name + '」', 'ok');
+    }
+
+    function renderCanvas() {
+      const canvas = document.getElementById('canvas');
+      // 销毁旧图表实例
+      Object.values(chartInstances).forEach(inst => { try { inst.dispose(); } catch (e) {} });
+      Object.keys(chartInstances).forEach(k => delete chartInstances[k]);
+
+      const d = currentDash();
+      if (!d || d.cards.length === 0) {
+        canvas.innerHTML = '<div id="canvas-empty"><div class="big">🎛️</div>' +
+          '画布是空的<br>从左侧组件库拖拽图表组件到这里，开始搭建仪表盘</div>';
+        return;
+      }
+      canvas.innerHTML = '';
+      d.cards.forEach(card => canvas.appendChild(buildCardEl(card)));
+    }
+
+    function buildCardEl(card) {
+      const def = COMP_TYPES[card.type];
+      const el = document.createElement('div');
+      el.className = 'dash-card' + (card.id === selectedId ? ' selected' : '');
+      el.dataset.id = card.id;
+      el.style.gridColumn = 'span ' + clampW(card.w);
+      el.style.gridRow = 'span ' + clampH(card.h);
+
+      el.innerHTML =
+        '<div class="card-head">' +
+          '<span class="card-title" contenteditable="true" spellcheck="false" title="点击编辑标题">' + escapeHtml(card.title) + '</span>' +
+          '<span class="card-type">' + def.icon + ' ' + def.name + '</span>' +
+          '<button class="icon-btn refresh" title="刷新数据（调用 /ask，失败用 mock 兜底）">⟳</button>' +
+          '<button class="icon-btn del" title="删除卡片">✕</button>' +
+        '</div>' +
+        '<div class="card-body"></div>' +
+        '<div class="resize-handle" title="拖拽调整大小"></div>';
+
+      // 选中
+      el.addEventListener('mousedown', () => selectCard(card.id));
+
+      // 标题编辑
+      const titleEl = el.querySelector('.card-title');
+      titleEl.addEventListener('mousedown', e => e.stopPropagation());
+      titleEl.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); titleEl.blur(); } });
+      titleEl.addEventListener('blur', () => {
+        const t = titleEl.textContent.trim() || def.name;
+        if (t !== card.title) { card.title = t; persist(); renderProps(); }
+        titleEl.textContent = t;
+      });
+
+      // 按钮
+      el.querySelector('.icon-btn.refresh').addEventListener('click', e => { e.stopPropagation(); refreshCard(card.id); });
+      el.querySelector('.icon-btn.del').addEventListener('click', e => { e.stopPropagation(); deleteCard(card.id); });
+
+      // resize 手柄
+      el.querySelector('.resize-handle').addEventListener('mousedown', e => startResize(e, card.id));
+
+      renderCardBody(card, el.querySelector('.card-body'));
+      return el;
+    }
+
+    function deleteCard(id) {
+      const d = currentDash();
+      if (!d) return;
+      d.cards = d.cards.filter(c => c.id !== id);
+      if (selectedId === id) selectedId = null;
+      persist(); renderCanvas(); renderProps();
+    }
+
+    function selectCard(id) {
+      if (selectedId === id) return;
+      selectedId = id;
+      document.querySelectorAll('.dash-card').forEach(el => el.classList.toggle('selected', el.dataset.id === id));
+      renderProps();
+    }
+
+    /* ================= 卡片内容渲染 ================= */
+    function renderCardBody(card, bodyEl) {
+      if (!bodyEl) return;
+      bodyEl.innerHTML = '';
+      const data = card.data || mockFor(card.type);
+      const isMock = card.source !== 'api';
+
+      if (card.type === 'table') {
+        bodyEl.innerHTML = '<div class="table-wrap">' + renderTable(data.results) + '</div>' + statusHtml(isMock);
+      } else if (card.type === 'metric') {
+        const rows = data.results || [];
+        let value = '—', label = card.title;
+        if (rows.length) {
+          const keys = Object.keys(rows[0]);
+          const vKey = keys.find(k => typeof rows[0][k] === 'number') || keys[keys.length - 1];
+          const lKey = keys.find(k => k !== vKey);
+          value = rows[0][vKey];
+          if (lKey) label = rows[0][lKey];
+        }
+        bodyEl.innerHTML = '<div class="metric-body">' +
+          '<div class="value">' + escapeHtml(formatNumber(value)) + '</div>' +
+          '<div class="label">' + escapeHtml(label) + '</div>' +
+          '<div class="src">' + (isMock ? '示例数据' : '实时查询') + '</div></div>';
+      } else {
+        // line / bar / pie → ECharts
+        const div = document.createElement('div');
+        div.className = 'chart-div';
+        bodyEl.appendChild(div);
+        bodyEl.insertAdjacentHTML('beforeend', statusHtml(isMock));
+        renderEcharts(card, div, data);
+      }
+    }
+
+    function statusHtml(isMock) {
+      return '<div class="card-status' + (isMock ? ' mock' : '') + '">' + (isMock ? '● 示例数据' : '● 实时数据') + '</div>';
+    }
+
+    function formatNumber(v) {
+      if (typeof v === 'number') {
+        return v.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+      }
+      return v;
+    }
+
+    function renderTable(results) {
+      if (!results || !results.length) return '<div style="color:var(--muted);padding:12px">（无结果）</div>';
+      const columns = Object.keys(results[0]);
+      let html = '<table><thead><tr>' + columns.map(c => '<th>' + escapeHtml(c) + '</th>').join('') + '</tr></thead><tbody>';
+      results.forEach(row => {
+        html += '<tr>' + columns.map(c => '<td>' + escapeHtml(row[c] == null ? '' : row[c]) + '</td>').join('') + '</tr>';
+      });
+      return html + '</tbody></table>';
+    }
+
+    function renderEcharts(card, container, data) {
+      if (typeof echarts === 'undefined') {
+        container.innerHTML = '<div style="color:var(--amber);padding:16px;font-size:12px">ECharts 未加载（离线且无缓存）</div>';
+        return;
+      }
+      if (chartInstances[card.id]) { try { chartInstances[card.id].dispose(); } catch (e) {} delete chartInstances[card.id]; }
+      const inst = echarts.init(container, 'dark');
+      chartInstances[card.id] = inst;
+
+      const results = data.results || [];
+      const type = card.type;
+      let option;
+
+      if (type === 'pie') {
+        const xk = data.x_field || (results[0] ? Object.keys(results[0])[0] : null);
+        const yk = data.y_field || (results[0] ? Object.keys(results[0])[1] : null);
+        option = {
+          tooltip: { trigger: 'item' },
+          series: [{
+            type: 'pie', radius: ['35%', '65%'], center: ['50%', '54%'],
+            data: results.map(r => ({ name: r[xk], value: r[yk] })),
+            label: { color: '#8b98a5', fontSize: 11 },
+          }],
+          backgroundColor: 'transparent',
+        };
+      } else {
+        const xk = data.x_field || (results[0] ? Object.keys(results[0])[0] : null);
+        const yk = data.y_field || (results[0] ? Object.keys(results[0])[1] : null);
+        option = {
+          tooltip: { trigger: 'axis' },
+          grid: { left: 50, right: 16, top: 30, bottom: 40 },
+          xAxis: { type: 'category', data: results.map(r => r[xk]), axisLabel: { color: '#8b98a5', rotate: results.length > 6 ? 30 : 0, fontSize: 11 } },
+          yAxis: { type: 'value', axisLabel: { color: '#8b98a5', fontSize: 11 }, splitLine: { lineStyle: { color: '#2a3542' } } },
+          series: [{
+            type: type,
+            data: results.map(r => r[yk]),
+            itemStyle: { color: '#3b82f6', borderRadius: type === 'bar' ? [4, 4, 0, 0] : 0 },
+            smooth: type === 'line',
+            areaStyle: type === 'line' ? { opacity: 0.15 } : undefined,
+          }],
+          backgroundColor: 'transparent',
+        };
+      }
+      inst.setOption(option);
+    }
+
+    function mockFor(type) {
+      const m = MOCK_DATA[type];
+      return { results: JSON.parse(JSON.stringify(m.results)), x_field: m.x_field, y_field: m.y_field };
+    }
+
+    /* ================= 数据绑定：调 /ask API ================= */
+    async function refreshCard(id, silent) {
+      const card = findCard(id);
+      if (!card) return;
+      const d = currentDash();
+      const idx = d.cards.indexOf(card);
+
+      // 无绑定问题 → 直接用 mock
+      if (!card.question || !card.question.trim()) {
+        card.data = null; card.source = 'mock';
+        persist(); rerenderCard(card);
+        if (!silent) toast('「' + card.title + '」未绑定问题，使用示例数据', '');
+        return;
+      }
+
+      // 标记加载中
+      const bodyEl = document.querySelector('.dash-card[data-id="' + id + '"] .card-body');
+      if (bodyEl) bodyEl.style.opacity = '0.4';
+
+      try {
+        const resp = await fetch('/ask', {
+          method: 'POST',
+          headers: { 'X-CSRF-Token': document.cookie.match(/(?:^|; *)sql_query_csrf=([^;]+)/)?.[1] || '', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: card.question.trim(), role: 'admin', datasource: null, conversation_id: conversationId }),
+        });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        if (!data.results || !data.results.length) throw new Error('查询无结果');
+        card.data = {
+          results: data.results,
+          x_field: data.chart ? data.chart.x_field : null,
+          y_field: data.chart ? data.chart.y_field : null,
+        };
+        card.source = 'api';
+        persist(); rerenderCard(card);
+        if (!silent) toast('「' + card.title + '」已刷新（' + data.row_count + ' 行）', 'ok');
+      } catch (e) {
+        // 失败 → mock 兜底
+        card.data = null; card.source = 'mock';
+        persist(); rerenderCard(card);
+        if (!silent) toast('「' + card.title + '」查询失败（' + e.message + '），已用示例数据兜底', 'err');
+      }
+    }
+
+    function rerenderCard(card) {
+      const el = document.querySelector('.dash-card[data-id="' + card.id + '"]');
+      if (!el) { renderCanvas(); return; }
+      const bodyEl = el.querySelector('.card-body');
+      bodyEl.style.opacity = '1';
+      renderCardBody(card, bodyEl);
+    }
+
+    /* ================= 属性面板 ================= */
+    function renderProps() {
+      const box = document.getElementById('props-body');
+      const card = selectedId ? findCard(selectedId) : null;
+      if (!card) {
+        box.innerHTML = '<div class="prop-empty">👈 选中画布中的卡片后<br>在这里配置标题、图表类型和数据查询</div>';
+        return;
+      }
+      const def = COMP_TYPES[card.type];
+      box.innerHTML =
+        '<div class="prop-group"><label>标题</label>' +
+          '<input type="text" id="p-title" value="' + escapeHtml(card.title) + '"></div>' +
+        '<div class="prop-group"><label>图表类型</label>' +
+          '<select id="p-type">' + Object.entries(COMP_TYPES).map(([t, d]) =>
+            '<option value="' + t + '"' + (t === card.type ? ' selected' : '') + '>' + d.icon + ' ' + d.name + '</option>').join('') +
+          '</select></div>' +
+        '<div class="prop-group"><label>数据查询（自然语言问题，调 POST /ask）</label>' +
+          '<textarea id="p-question" placeholder="例如：最近 6 个月每月销售额趋势">' + escapeHtml(card.question) + '</textarea>' +
+          '<div class="prop-actions" style="margin-top:8px">' +
+            '<button class="btn primary" id="p-refresh">⟳ 查询并刷新</button>' +
+            '<button class="btn" id="p-mock">用示例数据</button>' +
+          '</div>' +
+          '<div class="size-info">查询失败或离线时自动用内置示例数据兜底。</div></div>' +
+        '<div class="prop-group"><label>尺寸（列 / 行）</label>' +
+          '<div class="prop-row">' +
+            '<input type="text" id="p-w" value="' + card.w + '" title="占用列数（2-12）">' +
+            '<input type="text" id="p-h" value="' + card.h + '" title="占用行数（2-20）">' +
+          '</div>' +
+          '<div class="size-info">当前 ' + card.w + '×' + card.h + '（也可拖拽卡片右下角手柄调整）</div></div>' +
+        '<div class="prop-group"><label>数据状态</label>' +
+          '<div class="size-info">' + (card.source === 'api' ? '✅ 实时数据（/ask）' : card.source === 'mock' ? '🟡 示例数据（mock 兜底）' : '⚪ 未绑定') + '</div></div>';
+
+      // 事件绑定
+      const titleInput = document.getElementById('p-title');
+      titleInput.addEventListener('change', () => {
+        card.title = titleInput.value.trim() || def.name;
+        persist(); renderCanvas();
+      });
+      document.getElementById('p-type').addEventListener('change', e => {
+        card.type = e.target.value;
+        const d2 = COMP_TYPES[card.type];
+        card.w = clampW(card.w); card.h = clampH(card.h);
+        if (!card.title || card.title === COMP_TYPES[card.type].name) card.title = d2.name;
+        persist(); renderCanvas(); renderProps();
+      });
+      document.getElementById('p-question').addEventListener('change', e => {
+        card.question = e.target.value; persist();
+      });
+      document.getElementById('p-refresh').addEventListener('click', () => {
+        card.question = document.getElementById('p-question').value;
+        refreshCard(card.id);
+      });
+      document.getElementById('p-mock').addEventListener('click', () => {
+        card.data = null; card.source = 'mock';
+        persist(); rerenderCard(card); renderProps();
+        toast('已切换为示例数据', 'ok');
+      });
+      const wInput = document.getElementById('p-w'), hInput = document.getElementById('p-h');
+      wInput.addEventListener('change', () => { card.w = clampW(wInput.value); persist(); renderCanvas(); renderProps(); });
+      hInput.addEventListener('change', () => { card.h = clampH(hInput.value); persist(); renderCanvas(); renderProps(); });
+    }
+
+    /* ================= 拖拽调整大小 ================= */
+    function startResize(e, cardId) {
+      e.preventDefault(); e.stopPropagation();
+      const card = findCard(cardId);
+      if (!card) return;
+      const canvas = document.getElementById('canvas');
+      const cellW = (canvas.getBoundingClientRect().width - (GRID_COLS - 1) * 12) / GRID_COLS + 12;
+      const cellH = 56 + 12; // grid-auto-rows + gap
+      const startX = e.clientX, startY = e.clientY;
+      const startW = card.w, startH = card.h;
+      const el = document.querySelector('.dash-card[data-id="' + cardId + '"]');
+
+      function onMove(ev) {
+        const dw = Math.round((ev.clientX - startX) / cellW);
+        const dh = Math.round((ev.clientY - startY) / cellH);
+        card.w = clampW(startW + dw);
+        card.h = clampH(startH + dh);
+        if (el) {
+          el.style.gridColumn = 'span ' + card.w;
+          el.style.gridRow = 'span ' + card.h;
+        }
+      }
+      function onUp() {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        persist(); renderProps();
+        // resize 后让 echarts 自适应
+        if (chartInstances[cardId]) { try { chartInstances[cardId].resize(); } catch (err) {} }
+      }
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    }
+
+    /* ================= 画布拖放接收 ================= */
+    function setupCanvasDrop() {
+      const canvas = document.getElementById('canvas');
+      const wrap = document.getElementById('canvas-wrap');
+      [canvas, wrap].forEach(target => {
+        target.addEventListener('dragover', e => {
+          if (e.dataTransfer.types.includes('text/plain')) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            canvas.classList.add('drag-over');
+          }
+        });
+        target.addEventListener('dragleave', e => {
+          if (e.target === canvas || e.target === wrap) canvas.classList.remove('drag-over');
+        });
+        target.addEventListener('drop', e => {
+          e.preventDefault();
+          canvas.classList.remove('drag-over');
+          const data = e.dataTransfer.getData('text/plain') || '';
+          if (data.startsWith('canvas-comp:')) {
+            addCard(data.slice('canvas-comp:'.length));
+          }
+        });
+      });
+    }
+
+    /* ================= AI 生成仪表盘（A3，对标 ThoughtSpot SpotterViz） ================= */
+    // 内置模板：后端 /generate-dashboard 失败时的离线兜底
+    const AI_TEMPLATES = {
+      '销售分析': {
+        title: '销售分析仪表盘',
+        cards: [
+          { type: 'metric', title: '本月总销售额', question: '本月总销售额是多少',
+            mock_data: { results: [{ '指标': '本月总销售额', '数值': 1284500 }] } },
+          { type: 'metric', title: '本月订单数', question: '本月订单总数是多少',
+            mock_data: { results: [{ '指标': '本月订单数', '数值': 3842 }] } },
+          { type: 'metric', title: '平均客单价', question: '本月平均客单价是多少',
+            mock_data: { results: [{ '指标': '平均客单价', '数值': 334.3 }] } },
+          { type: 'line', title: '近 6 个月销售趋势', question: '最近 6 个月每月销售额趋势',
+            mock_data: { x_field: '月份', y_field: '销售额', results: [
+              { '月份': '3月', '销售额': 141000 }, { '月份': '4月', '销售额': 186000 },
+              { '月份': '5月', '销售额': 213000 }, { '月份': '6月', '销售额': 198000 },
+              { '月份': '7月', '销售额': 245000 }, { '月份': '8月', '销售额': 284500 } ] } },
+          { type: 'pie', title: '销售渠道占比', question: '各销售渠道销售额占比',
+            mock_data: { x_field: '渠道', y_field: '销售额', results: [
+              { '渠道': '线上商城', '销售额': 452000 }, { '渠道': '线下门店', '销售额': 281000 },
+              { '渠道': '分销代理', '销售额': 165000 }, { '渠道': '其他', '销售额': 72000 } ] } },
+          { type: 'table', title: '销售明细 TOP5', question: '本月销售额最高的 5 笔订单明细',
+            mock_data: { results: [
+              { '订单号': 'SO-2024-101', '客户': '张三', '金额': 128000, '状态': '已完成' },
+              { '订单号': 'SO-2024-098', '客户': '李四', '金额': 86000, '状态': '已完成' },
+              { '订单号': 'SO-2024-095', '客户': '王五', '金额': 73100, '状态': '配送中' },
+              { '订单号': 'SO-2024-090', '客户': '赵六', '金额': 54000, '状态': '已完成' },
+              { '订单号': 'SO-2024-087', '客户': '钱七', '金额': 47900, '状态': '待付款' } ] } },
+        ],
+      },
+      '门店对比': {
+        title: '门店对比仪表盘',
+        cards: [
+          { type: 'metric', title: '门店总数', question: '当前营业门店总数',
+            mock_data: { results: [{ '指标': '门店总数', '数值': 128 }] } },
+          { type: 'metric', title: '本月总销售额', question: '全部门店本月总销售额',
+            mock_data: { results: [{ '指标': '本月总销售额', '数值': 2845000 }] } },
+          { type: 'bar', title: '各门店销售额对比', question: '各门店本月销售额对比',
+            mock_data: { x_field: '门店', y_field: '销售额', results: [
+              { '门店': '华东区', '销售额': 820000 }, { '门店': '华北区', '销售额': 640000 },
+              { '门店': '华南区', '销售额': 580000 }, { '门店': '西南区', '销售额': 430000 },
+              { '门店': '东北区', '销售额': 375000 } ] } },
+          { type: 'bar', title: '各门店客流量对比', question: '各门店本月客流量对比',
+            mock_data: { x_field: '门店', y_field: '客流量', results: [
+              { '门店': '华东区', '客流量': 45200 }, { '门店': '华北区', '客流量': 38100 },
+              { '门店': '华南区', '客流量': 33600 }, { '门店': '西南区', '客流量': 21800 },
+              { '门店': '东北区', '客流量': 19400 } ] } },
+          { type: 'pie', title: '门店销售额占比', question: '各门店销售额占比',
+            mock_data: { x_field: '门店', y_field: '销售额', results: [
+              { '门店': '华东区', '销售额': 820000 }, { '门店': '华北区', '销售额': 640000 },
+              { '门店': '华南区', '销售额': 580000 }, { '门店': '西南区', '销售额': 430000 },
+              { '门店': '东北区', '销售额': 375000 } ] } },
+          { type: 'table', title: '门店业绩排行榜', question: '门店本月业绩排行榜（含环比）',
+            mock_data: { results: [
+              { '排名': 1, '门店': '华东区', '销售额': 820000, '环比': '+12.4%' },
+              { '排名': 2, '门店': '华北区', '销售额': 640000, '环比': '+5.1%' },
+              { '排名': 3, '门店': '华南区', '销售额': 580000, '环比': '-2.3%' },
+              { '排名': 4, '门店': '西南区', '销售额': 430000, '环比': '+8.7%' },
+              { '排名': 5, '门店': '东北区', '销售额': 375000, '环比': '-6.2%' } ] } },
+        ],
+      },
+      '趋势监控': {
+        title: '趋势监控仪表盘',
+        cards: [
+          { type: 'metric', title: '今日 GMV', question: '今日 GMV 是多少',
+            mock_data: { results: [{ '指标': '今日 GMV', '数值': 96400 }] } },
+          { type: 'metric', title: '环比昨日', question: '今日 GMV 环比昨日增长百分比',
+            mock_data: { results: [{ '指标': '环比昨日', '数值': 8.6 }] } },
+          { type: 'line', title: '近 10 天 GMV 趋势', question: '最近 10 天每日 GMV 趋势',
+            mock_data: { x_field: '日期', y_field: 'GMV', results: [
+              { '日期': '08-11', 'GMV': 72000 }, { '日期': '08-12', 'GMV': 81000 },
+              { '日期': '08-13', 'GMV': 76500 }, { '日期': '08-14', 'GMV': 88200 },
+              { '日期': '08-15', 'GMV': 93400 }, { '日期': '08-16', 'GMV': 85100 },
+              { '日期': '08-17', 'GMV': 91800 }, { '日期': '08-18', 'GMV': 88700 },
+              { '日期': '08-19', 'GMV': 94600 }, { '日期': '08-20', 'GMV': 96400 } ] } },
+          { type: 'line', title: '近 10 天活跃用户趋势', question: '最近 10 天每日活跃用户数趋势',
+            mock_data: { x_field: '日期', y_field: '活跃用户', results: [
+              { '日期': '08-11', '活跃用户': 12400 }, { '日期': '08-12', '活跃用户': 13100 },
+              { '日期': '08-13', '活跃用户': 12800 }, { '日期': '08-14', '活跃用户': 14200 },
+              { '日期': '08-15', '活跃用户': 15600 }, { '日期': '08-16', '活跃用户': 14900 },
+              { '日期': '08-17', '活跃用户': 15300 }, { '日期': '08-18', '活跃用户': 15100 },
+              { '日期': '08-19', '活跃用户': 16200 }, { '日期': '08-20', '活跃用户': 16800 } ] } },
+          { type: 'bar', title: '各业务线今日收入', question: '各业务线今日收入对比',
+            mock_data: { x_field: '业务线', y_field: '收入', results: [
+              { '业务线': '电商', '收入': 52000 }, { '业务线': '本地生活', '收入': 21000 },
+              { '业务线': '广告', '收入': 15400 }, { '业务线': '会员', '收入': 8000 } ] } },
+          { type: 'table', title: '异常波动告警明细', question: '最近 24 小时指标异常波动告警明细',
+            mock_data: { results: [
+              { '时间': '08-20 09:12', '指标': '支付成功率', '当前值': '96.2%', '阈值': '98%', '级别': '警告' },
+              { '时间': '08-20 11:47', '指标': '客单价', '当前值': '286', '阈值': '300', '级别': '提示' },
+              { '时间': '08-20 14:03', '指标': '退款率', '当前值': '4.8%', '阈值': '4%', '级别': '严重' } ] } },
+        ],
+      },
+    };
+
+    function pickTemplate(topic) {
+      // 按主题关键词匹配模板，匹配不到默认销售分析
+      const t = topic || '';
+      if (/门店|店钺|区域/.test(t)) return AI_TEMPLATES['门店对比'];
+      if (/趋势|监控|告警|大盘/.test(t)) return AI_TEMPLATES['趋势监控'];
+      return AI_TEMPLATES['销售分析'];
+    }
+
+    async function fetchDashboardConfig(topic) {
+      // 优先调后端 AI 接口；失败/格式不对 → 内置模板兜底
+      try {
+        const resp = await fetch('/generate-dashboard', {
+          method: 'POST',
+          headers: { 'X-CSRF-Token': document.cookie.match(/(?:^|; *)sql_query_csrf=([^;]+)/)?.[1] || '', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topic: topic }),
+        });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        const dash = data && data.dashboard;
+        if (!dash || !Array.isArray(dash.cards) || !dash.cards.length) throw new Error('返回格式不正确');
+        const cards = dash.cards
+          .filter(c => c && COMP_TYPES[c.type])
+          .map(c => ({
+            type: c.type,
+            title: String(c.title || COMP_TYPES[c.type].name),
+            question: c.question || '',
+            mock_data: c.mock_data && Array.isArray(c.mock_data.results) ? c.mock_data : null,
+          }));
+        if (!cards.length) throw new Error('无有效卡片');
+        return { title: dash.title || topic, cards: cards, source: 'api' };
+      } catch (e) {
+        const tpl = pickTemplate(topic);
+        return { title: tpl.title, cards: JSON.parse(JSON.stringify(tpl.cards)), source: 'mock', reason: e.message };
+      }
+    }
+
+    function applyDashboardConfig(cfg) {
+      // 新建仪表盘并批量写入卡片（指标卡排前，保证布局好看）
+      let name = (cfg.title || '').trim() || 'AI 仪表盘';
+      let final = name, i = 2;
+      while (state.dashboards[final]) { final = name + ' ' + (i++); }
+      const cards = cfg.cards.slice().sort((a, b) => (a.type === 'metric' ? -1 : 0) - (b.type === 'metric' ? -1 : 0));
+      state.dashboards[final] = {
+        cards: cards.map(c => {
+          const def = COMP_TYPES[c.type];
+          return {
+            id: uid(), type: c.type, title: c.title, question: c.question,
+            w: def.w, h: def.h,
+            data: c.mock_data ? JSON.parse(JSON.stringify(c.mock_data)) : null,
+            source: 'mock',
+          };
+        }),
+      };
+      state.current = final;
+      selectedId = null;
+      persist(); refreshDashSelect(); renderCanvas(); renderProps();
+      return final;
+    }
+
+    async function generateDashboard(topic) {
+      const statusEl = document.getElementById('ai-status');
+      const confirmBtn = document.getElementById('ai-confirm');
+      confirmBtn.disabled = true;
+      statusEl.className = 'modal-status';
+      statusEl.textContent = '⏳ 正在生成仪表盘配置…';
+      const cfg = await fetchDashboardConfig(topic);
+      const name = applyDashboardConfig(cfg);
+      closeAiModal();
+      if (cfg.source === 'api') {
+        toast('✨ AI 已生成「' + name + '」（' + cfg.cards.length + ' 个组件）', 'ok');
+      } else {
+        toast('后端未就绪（' + cfg.reason + '），已用内置模板生成「' + name + '」', 'err');
+      }
+    }
+
+    function openAiModal() {
+      const modal = document.getElementById('ai-modal');
+      const chips = document.getElementById('ai-chips');
+      chips.innerHTML = Object.keys(AI_TEMPLATES).map(t =>
+        '<span class="ai-chip" data-topic="' + escapeHtml(AI_TEMPLATES[t].title) + '">' + escapeHtml(AI_TEMPLATES[t].title) + '</span>').join('');
+      chips.querySelectorAll('.ai-chip').forEach(el => {
+        el.addEventListener('click', () => { document.getElementById('ai-topic').value = el.dataset.topic; });
+      });
+      document.getElementById('ai-status').textContent = '';
+      document.getElementById('ai-status').className = 'modal-status';
+      document.getElementById('ai-confirm').disabled = false;
+      modal.style.display = 'flex';
+      const input = document.getElementById('ai-topic');
+      input.value = '';
+      setTimeout(() => input.focus(), 50);
+    }
+
+    function closeAiModal() {
+      document.getElementById('ai-modal').style.display = 'none';
+    }
+
+    function setupAiModal() {
+      document.getElementById('btn-ai-gen').addEventListener('click', openAiModal);
+      document.getElementById('ai-cancel').addEventListener('click', closeAiModal);
+      document.getElementById('ai-modal').addEventListener('mousedown', e => {
+        if (e.target.id === 'ai-modal') closeAiModal();
+      });
+      document.getElementById('ai-confirm').addEventListener('click', () => {
+        const topic = document.getElementById('ai-topic').value.trim();
+        if (!topic) { toast('请输入仪表盘主题', 'err'); return; }
+        generateDashboard(topic);
+      });
+      document.getElementById('ai-topic').addEventListener('keydown', e => {
+        if (e.key === 'Enter') document.getElementById('ai-confirm').click();
+        if (e.key === 'Escape') closeAiModal();
+      });
+    }
+
+    /* ================= 顶部按钮事件 ================= */
+    function setupHeader() {
+      document.getElementById('dash-select').addEventListener('change', e => switchDashboard(e.target.value));
+      document.getElementById('btn-new').addEventListener('click', () => {
+        const name = prompt('新仪表盘名称：', '');
+        if (name !== null) newDashboard(name);
+      });
+      document.getElementById('btn-del-dash').addEventListener('click', deleteDashboard);
+      document.getElementById('btn-save').addEventListener('click', () => { persist(); toast('已保存到浏览器（localStorage）', 'ok'); });
+      document.getElementById('btn-export').addEventListener('click', exportDash);
+      document.getElementById('btn-import').addEventListener('click', () => document.getElementById('import-file').click());
+      document.getElementById('import-file').addEventListener('change', e => {
+        if (e.target.files.length) importDash(e.target.files[0]);
+        e.target.value = '';
+      });
+    }
+
+    /* ================= 窗口自适应 ================= */
+    window.addEventListener('resize', () => {
+      Object.values(chartInstances).forEach(inst => { try { inst.resize(); } catch (e) {} });
+    });
+
+    /* ================= 初始化 ================= */
+    function init() {
+      renderLibrary();
+      setupCanvasDrop();
+      setupHeader();
+      setupAiModal();
+
+      const restored = restore();
+      if (!restored || !state.current) {
+        // 首次进入：建一个带示例组件的演示仪表盘
+        state.dashboards['演示仪表盘'] = { cards: [] };
+        state.current = '演示仪表盘';
+        const demo = [
+          { type: 'metric', title: '本月总销售额', question: '', w: 3, h: 2 },
+          { type: 'line', title: '销售趋势', question: '', w: 6, h: 4 },
+          { type: 'pie', title: '渠道占比', question: '', w: 3, h: 4 },
+          { type: 'table', title: '订单明细', question: '', w: 6, h: 4 },
+        ];
+        demo.forEach(t => {
+          state.dashboards['演示仪表盘'].cards.push({
+            id: uid(), type: t.type, title: t.title, question: t.question,
+            w: t.w, h: t.h, data: null, source: 'mock',
+          });
+        });
+        persist();
+      }
+      refreshDashSelect();
+      renderCanvas();
+      renderProps();
+    }
+
+    init();
+  </script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+# 智能报表内部协议
+
+原始 rows 为 list[dict]，字段名用原始键。plan 为普通 dict `{layout:'detail'|'pivot'|'rank'|'trend'|'group'|'multi'|'record'|'kpi',title:str,reason:str,dimensions:list[str],measures:list[str],labels:dict[str,str],groups:dict[str,str],direction:'asc'|'desc'}`。groups 是字段名到表头组名，labels 是字段名到标题。pivot 第二维横向。profile 为 dict `{columns:[{name:str,kind:'text'|'number'|'time'|'id'|'money'|'percent',distinct:int,nulls:int,label:str,additive:bool}],row_count:int,truncated:bool}`。transform(rows, profile, plan) 返回 JSON 可序列化报表 dict `{layout,title,reason,columns:[{key:str,label:str,kind:str,group?:str}],rows:list[list[scalar]],row_types:list['data'|'subtotal'|'total'],notes:list[str],bar_index?:int}`，百分数按百分点(25显示25%)；money不假定币种；数值用number；record两列属性和值，kpi一行多列。异常用ValueError。兼容Python3.12。

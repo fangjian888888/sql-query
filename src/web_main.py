@@ -1,0 +1,1169 @@
+"""sql-query Web 后端（阶段 1.3）。
+
+参考 graphiti 的 web 方式：FastAPI + StaticFiles + FileResponse。
+- POST /ask：提问 → SQL 生成 → 执行 → 结果
+- GET /health：健康检查
+- GET /：返回前端页面（static/index.html）
+
+启动：
+    cd /Users/fangjian/sql-query
+    python3 -m uvicorn src.web_main:app --host 0.0.0.0 --port 8032
+
+局域网访问：http://<本机IP>:8032（host 0.0.0.0 监听所有网卡）
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import FastAPI, Request, Depends, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from src.caliber_display import extract_caliber_info
+from src.chart_recommendation import recommend_chart
+from src.config import load_config
+from src.execution import execute_with_retry
+from src.permissions import ROLE_ADMIN, apply_column_permission, apply_permission
+from src.sql_generation import generate_sql_with_knowledge
+from src.logging_config import setup_logging
+
+# P0：结构化日志（JSON 格式，用于日志聚合）
+logger = setup_logging(level="INFO", service_name="sql-query")
+logger.info("sql-query web service starting", extra={"extra_fields": {"version": "3.0.0"}})
+
+app = FastAPI(title="sql-query", description="智能问数：自然语言 → SQL → 结果")
+
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+_report_jobs: dict[str, dict] = {}
+_report_jobs_lock = threading.Lock()
+
+
+def _build_report(question: str, sql: str, results: list[dict], config: dict) -> dict:
+    from src.result_profiler import profile_results
+    from src.report_planner import rule_plan, llm_plan
+    from src.report_transform import transform
+    from src.report_validator import compatible
+    profile = profile_results(results, sql)
+    plan = rule_plan(question, profile)
+    views = compatible(results, profile, plan)
+    report_id = uuid.uuid4().hex
+    job = {'id': report_id, 'status': 'pending', 'source': 'rules', 'view': views.get(plan['layout'], transform(results, profile, plan)), 'layouts': list(views), 'views': views, 'question': question, 'profile': profile, 'rows': results}
+    with _report_jobs_lock:
+        _report_jobs[report_id] = job
+        while len(_report_jobs) > 100: _report_jobs.pop(next(iter(_report_jobs)))
+    def plan_later():
+        try:
+            chosen = llm_plan(question, profile, config)
+            candidate = transform(results, profile, chosen)
+            alternatives = compatible(results, profile, chosen)
+            job.update(status='ready', source='llm', view=candidate, views=alternatives, layouts=list(alternatives))
+        except Exception as exc:
+            logger.info('report planning fallback', extra={'extra_fields': {'error': str(exc)[:200]}})
+            job.update(status='fallback', source='rules')
+    threading.Thread(target=plan_later, daemon=True, name='report-planner').start()
+    return {k: job[k] for k in ('id','status','source','view','layouts')}
+
+
+# ===== P0：Prometheus metrics middleware（生产就绪） =====
+
+from starlette.middleware.base import BaseHTTPMiddleware
+from src.metrics import HTTP_REQUESTS_TOTAL, HTTP_REQUEST_DURATION, HTTP_ERRORS_TOTAL
+import time
+import contextvars
+import uuid
+
+_request_id = contextvars.ContextVar("request_id", default="")
+
+
+class MetricsMiddleware(BaseHTTPMiddleware):
+    """Prometheus metrics 中间件（P0 生产就绪）。
+
+    自动记录请求计数/延迟/错误。
+    """
+
+    async def dispatch(self, request, call_next):
+        start_time = time.perf_counter()
+        request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+        token = _request_id.set(request_id)
+        try:
+            path = request.url.path.rstrip("/") or "/"
+            if path in {"/", "/admin", "/health", "/auth/login", "/auth/me", "/canvas"} or path.startswith("/static/"):
+                response = await call_next(request)
+            else:
+                try:
+                    request.state.admin = _admin_claims(request)
+                except HTTPException as exc:
+                    response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+                else:
+                    response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Frame-Options"] = "DENY"
+        finally:
+            _request_id.reset(token)
+        duration = time.perf_counter() - start_time
+        response.headers["X-Request-ID"] = request_id
+        response.headers["X-Process-Time-Ms"] = f"{duration * 1000:.2f}"
+
+        # 记录请求计数/延迟
+        endpoint = request.url.path
+        method = request.method
+        status = response.status_code
+
+        HTTP_REQUESTS_TOTAL.labels(method=method, endpoint=endpoint, status=status).inc()
+        HTTP_REQUEST_DURATION.labels(method=method, endpoint=endpoint).observe(duration)
+
+        # 记录错误（5xx）
+        if status >= 500:
+            HTTP_ERRORS_TOTAL.labels(endpoint=endpoint).inc()
+
+        return response
+
+
+app.add_middleware(MetricsMiddleware)
+
+
+@app.on_event("startup")
+def startup_event():
+    """启动事件：预计算表结构向量（F3 向量预计算）。"""
+    try:
+        from src.vector_store import refresh_vector_index
+
+        config = load_config()
+        published = refresh_vector_index(config)
+        print(f"✅ F3 向量索引已发布：{published}")
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ F3 向量预计算失败（不阻断）：{e}")
+
+
+class AskRequest(BaseModel):
+    question: str
+    request_id: str | None = None
+    role: str = ROLE_ADMIN  # 阶段 4.3：角色（admin/business/management）
+    user_context: dict | None = None  # 阶段 4.3：用户上下文（如 {"store_id": 1}）
+    datasource: str | None = None  # F1：数据源名（None = 默认数据源）
+    conversation_id: str | None = None  # F9：会话 ID（多轮追问）
+    workspace: str | None = None  # F5：工作空间名（None = 默认工作空间）
+
+
+class AskResponse(BaseModel):
+    question: str
+    sql: str
+    results: list[dict]
+    row_count: int
+    retry_count: int = 0  # 阶段 2.1：自纠错重试次数
+    chart: dict | None = None  # 阶段 2.2：图表推荐
+    caliber: dict | None = None  # 阶段 2.3：口径展示
+    # P0 商业级功能（对标 ThoughtSpot/Tableau Pulse）
+    search_tokens: list[str] = []  # 搜索令牌（ThoughtSpot）：问题分解
+    suggestions: list[str] = []  # 引导式追问（Tableau Pulse）：追问建议
+    highlights: str = ""  # AI Highlights（ThoughtSpot SpotterViz）：解释什么动了为何
+    explanation: dict | None = None
+    report: dict | None = None
+
+
+class AskMultiStep(BaseModel):
+    step: int
+    question: str
+    sql: str
+    results: list[dict]
+    purpose: str = ""
+
+
+class AskMultiResponse(BaseModel):
+    """多步推理响应（A1，对标 ThoughtSpot Spotter 3）。"""
+    question: str
+    is_complex: bool
+    steps: list[AskMultiStep]
+    final_analysis: str = ""
+
+
+class FeedbackRequest(BaseModel):
+    question: str
+    sql: str
+    feedback: str  # "like" / "dislike"
+    comment: str | None = None
+
+
+# ===== 阶段 4.2：反馈收集 + 使用统计 =====
+_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+_FEEDBACK_FILE = _DATA_DIR / "feedback.json"
+_USAGE_FILE = _DATA_DIR / "usage.json"
+_AUDIT_LOG_FILE = _DATA_DIR / "audit_log.json"  # legacy import path; retained for compatibility
+from src.audit_store import AuditStore
+
+_audit_store = AuditStore()
+
+from src.auth_routes import admin_claims as _admin_claims, router as auth_router
+from src.datasource_registry import DatasourceRegistry
+app.include_router(auth_router)
+_datasource_registry = DatasourceRegistry()
+
+
+def _configured_sources():
+    from src.config import get_datasource
+    config = load_config()
+    db = config["database"]
+    return {"default": db, **{name: get_datasource(config, name)
+                             for name in db.get("datasources", {}) if name != "default"}}
+
+
+def _require_registry(name):
+    if name in _configured_sources():
+        raise HTTPException(403, "此数据源由 config.yaml 管理，页面只读")
+
+
+def _datasource_config(name: str) -> dict:
+    configured = _configured_sources()
+    if name in configured:
+        return {**configured[name], "enabled": True}
+    try:
+        stored = _datasource_registry.get(name)
+    except RuntimeError as exc:
+        raise HTTPException(503, "无法读取数据源凭据，请检查部署密钥") from exc
+    if not stored:
+        raise HTTPException(404, "数据源不存在")
+    return stored
+
+
+# P0-2：语义缓存（question+role+datasource → response，减少 oMLX 调用）
+_semantic_cache: dict[str, dict] = {}
+
+
+def _cache_key(question: str, role: str, datasource: str | None, user_context: dict | None = None, workspace: str | None = None) -> str:
+    """缓存键包含完整权限与路由上下文，避免跨用户范围复用结果。"""
+    import hashlib
+
+    raw = json.dumps({
+        "question": question,
+        "role": role,
+        "datasource": datasource,
+        "user_context": user_context or {},
+        "workspace": workspace,
+    }, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def record_audit(user: str, question: str, sql: str, row_count: int, role: str, datasource: str | None):
+    """记录审计日志（P0-1 企业合规：每查询结构化日志）。"""
+    audit_record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "user": user,
+        "question": question,
+        "sql": sql,
+        "row_count": row_count,
+        "role": role,
+        "datasource": datasource,
+    }
+    _audit_store.append("audit", audit_record)
+
+
+# ===== 生产验证：错误监控 + 性能指标 =====
+_ERROR_LOG_FILE = _DATA_DIR / "error_log.json"
+_PERF_LOG_FILE = _DATA_DIR / "perf_log.json"
+
+
+def record_error(endpoint: str, error: str):
+    """记录错误日志（生产验证）。"""
+    errors = _load_json(_ERROR_LOG_FILE)
+    errors.append({
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "endpoint": endpoint,
+        "error": error,
+    })
+    _save_json(_ERROR_LOG_FILE, errors)
+
+
+def record_perf(endpoint: str, duration_ms: float):
+    """记录性能指标（生产验证）。"""
+    perf = _load_json(_PERF_LOG_FILE)
+    perf.append({
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "endpoint": endpoint,
+        "duration_ms": round(duration_ms, 2),
+    })
+    _save_json(_PERF_LOG_FILE, perf)
+
+
+@app.get("/admin/errors")
+def get_errors(limit: int = 50):
+    """查看错误日志（生产验证）。"""
+    errors = _load_json(_ERROR_LOG_FILE)
+    return {"total": len(errors), "errors": errors[-limit:]}
+
+
+@app.get("/admin/perf")
+def get_perf(limit: int = 100):
+    """查看性能指标（生产验证）。"""
+    perf = _load_json(_PERF_LOG_FILE)
+    return {"total": len(perf), "perf": perf[-limit:]}
+
+
+# ===== sql-query 3.0：L5 自主自迭代数据智能体 =====
+
+@app.post("/admin/self-evolve")
+def admin_self_evolve(claims: dict = Depends(_admin_claims)):
+    """触发自进化（P1 Meta-Harness workflow，L5 核心）。"""
+    from src.self_evolve import self_evolve
+
+    report = self_evolve()
+    return {"status": "ok", "report": report}
+
+
+@app.get("/admin/skills")
+def admin_skills(limit: int = 50, claims: dict = Depends(_admin_claims)):
+    """查看技能库（P0 Skill learning）。"""
+    from src.skill_learning import list_skills, skill_stats
+
+    skills = list_skills(limit=limit)
+    stats = skill_stats()
+    success_rate = round(stats["success_count"] / stats["total"], 4) if stats["total"] else 0
+    return {"total": stats["total"], "success_rate": success_rate, "skills": skills}
+
+
+@app.get("/admin/evolve-history")
+def admin_evolve_history(limit: int = 10, claims: dict = Depends(_admin_claims)):
+    """查看自进化历史（P1）。"""
+    from src.self_evolve import get_evolve_history
+
+    history = get_evolve_history(limit=limit)
+    return {"total": len(history), "history": history}
+
+
+@app.post("/admin/autonomous-report")
+def admin_autonomous_report(claims: dict = Depends(_admin_claims)):
+    """触发自主分析（P2 L5 autonomous data scientist）。
+
+    主动发现洞察 + 识别差距 + 生成分析报告。
+    """
+    from src.autonomous_analysis import autonomous_report
+
+    config = load_config()
+    report = autonomous_report(config)
+    return {"status": "ok", "report": report}
+
+
+@app.get("/admin/traces")
+def admin_traces(limit: int = 50, claims: dict = Depends(_admin_claims)):
+    """查看推理链（P3 Verifiable reasoning）。"""
+    from src.reasoning_trace import list_traces
+
+    traces = list_traces(limit=limit)
+    return {"total": len(traces), "traces": traces}
+
+
+@app.post("/admin/trace/audit")
+def admin_trace_audit(trace_id: str, claims: dict = Depends(_admin_claims)):
+    """审计推理链（P3 Verifiable reasoning）。"""
+    from src.reasoning_trace import audit_trace, list_traces
+
+    traces = list_traces(limit=1000)
+    trace = next((t for t in traces if t["trace_id"] == trace_id), None)
+    if not trace:
+        return {"status": "error", "message": f"trace_id {trace_id} not found"}
+    audit = audit_trace(trace)
+    return {"status": "ok", "audit": audit}
+
+
+# ===== P4：Multi-model forecasting（对标 Zoho Zia） =====
+
+class ForecastRequest(BaseModel):
+    question: str  # 问题（如"预测下个月销售额"）
+    role: str = ROLE_ADMIN
+    user_context: dict | None = None
+
+
+@app.post("/forecast")
+def forecast_endpoint(req: ForecastRequest):
+    """多模型预测（P4，对标 Zoho Zia）。
+
+    从问题预测（如"预测下个月销售额"）→ 查历史数据 → 多模型预测。
+    """
+    from src.forecasting import forecast_from_question
+
+    config = load_config()
+    if req.role not in (ROLE_ADMIN, "business", "management") or (req.role == "business" and not (req.user_context or {}).get("store_id") and not (req.user_context or {}).get("region")):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="invalid role or missing business scope")
+    result = forecast_from_question(req.question, config, role=req.role, user_context=req.user_context)
+    return {"status": "ok", "result": result}
+
+
+# ===== P5：What-if scenario analysis（对标 Zoho Zia） =====
+
+class WhatIfRequest(BaseModel):
+    baseline_value: float  # 基线值（如当前销售额 100000）
+    scenarios: list[dict]  # 情景列表 [{"name": "乐观", "change_pct": 20}, ...]
+    metric_name: str = "指标"  # 指标名
+
+
+@app.post("/whatif")
+def whatif_endpoint(req: WhatIfRequest):
+    """What-if 情景分析（P5，对标 Zoho Zia）。
+
+    改变参数，探索不同未来的结果。
+    """
+    from src.whatif_analysis import scenario_report
+
+    report = scenario_report(req.baseline_value, req.scenarios, req.metric_name)
+    return {"status": "ok", "report": report}
+
+
+# ===== P0：Prometheus metrics（生产就绪） =====
+
+@app.get("/metrics")
+def metrics_endpoint():
+    """Prometheus metrics 端点（P0 生产就绪）。
+
+    Prometheus 抓取此端点收集指标。
+    """
+    from src.metrics import metrics_response
+    from fastapi.responses import Response
+
+    content, content_type = metrics_response()
+    return Response(content=content, media_type=content_type)
+
+
+def _load_json(path: Path) -> list:
+    """加载 JSON 文件（不存在返回空列表）。"""
+    if path.exists():
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    return []
+
+
+def _save_json(path: Path, data: list):
+    """保存 JSON 文件。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def record_usage(question: str, sql: str, row_count: int, retry_count: int):
+    """事务化记录使用统计（阶段 4.2）。"""
+    _audit_store.append("usage", {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "question": question,
+        "sql": sql,
+        "row_count": row_count,
+        "retry_count": retry_count,
+    })
+
+
+@app.post("/feedback")
+def submit_feedback(req: FeedbackRequest):
+    """提交反馈（点赞/点踩，阶段 4.2）。"""
+    feedback_record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "question": req.question,
+        "sql": req.sql,
+        "feedback": req.feedback,
+        "comment": req.comment,
+    }
+    _audit_store.append("feedback", feedback_record)
+    # 反馈只生成候选建议，未经审核不会进入线上技能检索。
+    from src.skill_learning import learn_from_feedback
+
+    learn_result = learn_from_feedback(req.question, req.sql, req.feedback, req.comment or "")
+    return {"status": "ok", "message": "反馈已记录", "skill_learning": learn_result}
+
+
+@app.post("/admin/refresh-vectors")
+def refresh_vectors(claims: dict = Depends(_admin_claims)):
+    """刷新向量（F3 异步更新，手动触发）。"""
+    try:
+        from src.vector_store import refresh_vector_index
+
+        config = load_config()
+        published = refresh_vector_index(config)
+        _audit_store.append("vector_refresh", {"timestamp": datetime.now(timezone.utc).isoformat(), **published, "status": "complete"})
+        return {"status": "ok", **published}
+    except Exception as e:  # noqa: BLE001
+        return {"status": "error", "message": str(e)}
+
+
+@app.get("/datasources")
+def list_datasources_endpoint():
+    config = load_config()
+    configured = config.get("database", {}).get("datasources", {})
+    items = [{"name": name, "enabled": True, "database": ds.get("database")} for name, ds in configured.items()]
+    items.extend({"name": x["name"], "enabled": True, "database": x["config"]["database"]}
+                 for x in _datasource_registry.list(include_disabled=False))
+    return {"datasources": items}
+
+
+@app.get("/admin/semantic-model")
+def get_semantic_model(claims: dict = Depends(_admin_claims)):
+    from src.semantic_model import load_semantic_model, semantic_version
+    model = load_semantic_model()
+    return {"version": semantic_version(model), "model": model}
+
+
+@app.get("/admin/datasources")
+def admin_list_datasources(claims: dict = Depends(_admin_claims)):
+    configured = _configured_sources()
+    fields = ("db_type", "host", "port", "user", "database")
+    items = []
+    for name, ds in configured.items():
+        is_default = name == "default"
+        items.append(dict(name=name, enabled=True, is_default=is_default, managed_by="config",
+                          config={k: ds.get(k) for k in fields}))
+    # A named alias of the default connection should appear only once.
+    for item in items[1:]:
+        if item["config"] == items[0]["config"]:
+            item["is_default"] = True
+            items.pop(0)
+            break
+    items.extend({**item, "managed_by": "registry"} for item in _datasource_registry.list()
+                 if item["name"] not in configured)
+    return {"datasources": items}
+
+
+@app.post("/admin/datasources")
+def admin_save_datasource(payload: dict, claims: dict = Depends(_admin_claims)):
+    name = str(payload.get("name", ""))
+    if not re.fullmatch(r"[一-鿿A-Za-z0-9_-]{1,64}", name) or name == "default" or name in load_config()["database"].get("datasources", {}):
+        raise HTTPException(400, "数据源名称无效或已由系统配置使用")
+    raw = payload.get("config")
+    if not isinstance(raw, dict):
+        raise HTTPException(400, "缺少连接参数")
+    settings = {k: raw.get(k) for k in ("db_type", "host", "port", "user", "database")}
+    if settings["db_type"] not in ("mysql", "postgres") or type(settings["port"]) is not int or not 1 <= settings["port"] <= 65535:
+        raise HTTPException(400, "数据库类型或端口不正确")
+    if not all(isinstance(settings[k], str) and settings[k].strip() for k in ("host", "user", "database")):
+        raise HTTPException(400, "主机、用户名和数据库名不能为空")
+    password, env = raw.get("password"), raw.get("password_env")
+    if bool(password) == bool(env):
+        raise HTTPException(400, "密码和密码环境变量必须二选一")
+    if env:
+        import os
+        if not re.fullmatch(r"SQL_QUERY_DB_[A-Z0-9_]+", str(env)) or not os.getenv(str(env)):
+            raise HTTPException(400, "请配置 SQL_QUERY_DB_ 开头的密码环境变量")
+        settings["password_env"] = env
+        password = os.environ[env]
+    else:
+        settings["password"] = password
+    from src.db import get_connection
+    try:
+        get_connection({"database": {**settings, "password": password}}).close()
+    except Exception as exc:
+        raise HTTPException(400, "连接失败，未保存。请核对地址、驱动和只读账号。") from exc
+    try:
+        _datasource_registry.put(name, settings, enabled=False)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return _source_event(name, "save", claims)
+
+
+def _source_event(name, action, claims):
+    _audit_store.append("audit", dict(timestamp=datetime.now(timezone.utc).isoformat(), user=claims["sub"],
+                                     datasource=name, action=action, request_id=_request_id.get()))
+    return {"status": "ok", "name": name}
+
+
+@app.patch("/admin/datasources/{name}")
+def toggle_source(name: str, payload: dict, claims: dict = Depends(_admin_claims)):
+    _require_registry(name)
+    enabled = payload.get("enabled")
+    if type(enabled) is not bool:
+        raise HTTPException(422, "请选择启用或禁用")
+    try:
+        _datasource_registry.enable(name, enabled)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return _source_event(name, "enable" if enabled else "disable", claims)
+
+
+@app.delete("/admin/datasources/{name}")
+def admin_delete_datasource(name: str, claims: dict = Depends(_admin_claims)):
+    _require_registry(name)
+    try:
+        if not _datasource_registry.delete(name):
+            raise HTTPException(status_code=404, detail="datasource not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _source_event(name, "delete", claims)
+
+
+@app.post("/admin/datasources/{name}/test")
+def admin_test_datasource(name: str, claims: dict = Depends(_admin_claims)):
+    from src.db import get_connection
+    try:
+        cfg = _datasource_config(name)
+        conn = get_connection({"database": cfg})
+        conn.close()
+        return {"status": "ok"}
+    except Exception as exc:
+        logger.warning("datasource connection test failed", extra={"extra_fields": {"datasource": name, "error_type": type(exc).__name__}})
+        raise HTTPException(status_code=400, detail=f"connection failed ({type(exc).__name__})") from exc
+
+
+@app.get("/admin/datasources/{name}/tables")
+def admin_datasource_tables(name: str, claims: dict = Depends(_admin_claims)):
+    from src.vector_store import get_table_structure_by_table
+    try:
+        cfg = _datasource_config(name)
+        tables = get_table_structure_by_table({"database": cfg})
+        allowed = None if name in _configured_sources() else _datasource_registry.allowed_tables(name)
+        return {"tables": [{"name": table, "structure": structure, "enabled": allowed is None or table in allowed} for table, structure in tables.items()]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("schema inspection failed", extra={"extra_fields": {"datasource": name, "error_type": type(exc).__name__}})
+        raise HTTPException(status_code=400, detail=f"schema inspection failed ({type(exc).__name__})") from exc
+
+
+@app.put("/admin/datasources/{name}/tables")
+def admin_set_datasource_tables(name: str, payload: dict, claims: dict = Depends(_admin_claims)):
+    _require_registry(name)
+    tables = payload.get("tables")
+    if not isinstance(tables, list) or not all(isinstance(t, str) for t in tables):
+        raise HTTPException(422, "请选择表")
+    known = {x["name"] for x in admin_datasource_tables(name, claims)["tables"]}
+    if set(tables) - known:
+        raise HTTPException(400, "表结构已变化，请重新读取")
+    _datasource_registry.set_tables(name, sorted(set(tables)))
+    result = _source_event(name, "tables", claims)
+    result.update(count=len(set(tables)), index_status="disabled")
+    if tables:
+        try:
+            published = admin_refresh_datasource_index(name, claims)
+            result.update(index_status="ready", version=published["version"])
+        except HTTPException:
+            result.update(index_status="failed")
+    return result
+
+
+@app.post("/admin/datasources/{name}/refresh-index")
+def admin_refresh_datasource_index(name: str, claims: dict = Depends(_admin_claims)):
+    _require_registry(name)
+    from src.vector_store import refresh_vector_index
+    cfg = _datasource_config(name)
+    try:
+        result = refresh_vector_index({**load_config(), "database": cfg, "datasource_name": name,
+                                       "allowed_tables": _datasource_registry.allowed_tables(name)})
+        _source_event(name, "refresh", claims)
+        return {"status": "ok", **result}
+    except Exception as exc:
+        logger.warning("datasource index refresh failed", extra={"extra_fields": {"datasource": name, "error_type": type(exc).__name__}})
+        raise HTTPException(status_code=400, detail=f"index refresh failed ({type(exc).__name__})") from exc
+
+
+@app.get("/datasets")
+def get_datasets():
+    """查看数据集目录（P1-5 企业治理：owner/描述/新鲜度）。"""
+    config = load_config()
+    datasets = config.get("datasets", {})
+    return {"total": len(datasets), "datasets": datasets}
+
+
+@app.get("/admin/audit")
+def get_audit(limit: int = 100, claims: dict = Depends(_admin_claims)):
+    """查看审计日志（P0-1 企业合规）。"""
+    audit = _audit_store.list("audit", limit)
+    return {"total": _audit_store.count("audit"), "logs": audit}
+
+
+@app.get("/history")
+def get_history(limit: int = 50):
+    """查看查询历史（P0-3）。"""
+    usage = _audit_store.list("usage", limit)
+    return {"total": _audit_store.count("usage"), "history": usage}
+
+
+@app.get("/stats")
+def get_stats():
+    """查看使用统计 + 反馈统计（阶段 4.2）。"""
+    usage = _audit_store.list("usage", 10000)
+    feedback = _audit_store.list("feedback", 10000)
+
+    like_count = sum(1 for f in feedback if f["feedback"] == "like")
+    dislike_count = sum(1 for f in feedback if f["feedback"] == "dislike")
+
+    return {
+        "total_queries": len(usage),
+        "total_feedback": len(feedback),
+        "like_count": like_count,
+        "dislike_count": dislike_count,
+        "satisfaction_rate": round(like_count / len(feedback), 4) if feedback else 0,
+    }
+
+
+# F9：多轮追问（上下文存储，conversation_id → {question, sql}）
+_conversation_context: dict[str, dict] = {}
+
+
+@app.post("/ask", response_model=AskResponse)
+def ask(req: AskRequest):
+    """提问 → SQL 生成 → 权限过滤 → 执行 → 结果（阶段 1.2 + 1.3 + 1.4 + 2.x 串联）。"""
+    req.request_id = _request_id.get() or req.request_id or str(uuid.uuid4())
+    request_started = time.perf_counter()
+    config = load_config()
+    datasource = req.datasource
+    if req.workspace:
+        ws = config.get("workspaces", {}).get(req.workspace)
+        if not ws:
+            raise HTTPException(404, "工作空间不存在")
+        datasource = ws.get("datasource") or datasource
+    req.datasource = datasource
+    external = bool(datasource and datasource not in config["database"].get("datasources", {}))
+    if external:
+        registered = _datasource_config(datasource)
+        allowed = _datasource_registry.allowed_tables(datasource)
+        if not registered["enabled"] or not allowed:
+            raise HTTPException(403, "数据源未启用或未授权表")
+        config = {**config, "database": registered, "datasource_name": datasource, "allowed_tables": allowed}
+        req.conversation_id = None
+    elif datasource:
+        from src.config import get_datasource
+        config = {**config, "database": get_datasource(config, datasource), "datasource_name": datasource}
+    cache_key = _cache_key(req.question, req.role, datasource, req.user_context, req.workspace)
+    clarification = None
+    if not external and cache_key in _semantic_cache:
+        cached = _semantic_cache[cache_key]
+        # 治理 SQL 缓存需重新验证审批状态：指标撤销后缓存立即失效，
+        # 回到重新生成路径（LLM 或重新治理）。
+        if (cached.get("explanation") or {}).get("sql_source") == "governed":
+            from src.governed_answer import try_governed_sql
+
+            if try_governed_sql(req.question, datasource, config) is None:
+                _semantic_cache.pop(cache_key, None)
+                cached = None
+        # 缓存命中仍需重新检查授权上下文，避免未来缓存实现变更引入越权。
+        if cached is not None:
+            try:
+                if req.role not in (ROLE_ADMIN, "business", "management"):
+                    raise PermissionError("unknown role")
+                if req.role == "business" and not (req.user_context or {}).get("store_id") and not (req.user_context or {}).get("region"):
+                    raise PermissionError("business role requires store_id or region")
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            record_audit(user="cached", question=req.question, sql=cached.get("sql", ""), row_count=cached.get("row_count", 0), role=req.role, datasource=req.datasource)
+            cached_response = dict(cached)
+            cached_response["explanation"] = {**(cached_response.get("explanation") or {}), "request_id": req.request_id, "cache_hit": True, "timings_ms": {"total": round((time.perf_counter() - request_started) * 1000, 3)}}
+            cached_response["report"] = _build_report(req.question, cached_response.get("sql", ""), cached_response.get("results", []), config)
+            _audit_store.append("request_trace", {"request_id": req.request_id, "question": req.question, "cache_hit": True, "total_ms": round((time.perf_counter() - request_started) * 1000, 3)})
+            return AskResponse(**cached_response)
+
+    try:
+        # Fail closed before cache/query handling for invalid authorization context.
+        if req.role not in (ROLE_ADMIN, "business", "management"):
+            raise PermissionError("unknown role")
+        if req.role == "business" and not (req.user_context or {}).get("store_id") and not (req.user_context or {}).get("region"):
+            raise PermissionError("business role requires store_id or region")
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    # 意图理解层：意图识别 + 可回答性判定（对标 nadeem4/nl2sql control-plane）
+    from src.intent_understanding import understand_intent
+
+    intent = {"answerable": True, "intent_type": "external"} if external else understand_intent(req.question, config)
+    # answerable=false → 返回友好提示（换说法建议），不生成 SQL
+    if not intent["answerable"]:
+        suggestion = intent.get("suggestion") or "请换个说法试试，例如：'本月销售额是多少'"
+        record_audit(user="web", question=req.question, sql="", row_count=0, role=req.role, datasource=req.datasource)
+        _audit_store.append("request_trace", {"request_id": req.request_id, "question": req.question, "answerable": False, "intent_ms": round((time.perf_counter() - request_started) * 1000, 3)})
+        return AskResponse(
+            question=req.question,
+            sql="",
+            results=[],
+            row_count=0,
+            retry_count=0,
+            chart=None,
+            caliber=None,
+            search_tokens=[],
+            suggestions=[],
+            highlights=f"⚠️ 这个问题暂时无法回答（{intent['reason']}）。💡 {suggestion}",
+            explanation={"request_id": req.request_id, "cache_hit": False, "timings_ms": {"intent": round((time.perf_counter() - request_started) * 1000, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
+        )
+
+    # F9：多轮追问（取上轮上下文）
+    context = None
+    if req.conversation_id and req.conversation_id in _conversation_context:
+        context = _conversation_context[req.conversation_id]
+    generation_started = time.perf_counter()
+    # VQR 暂不在在线路径复用：当前条目没有经数据源/业务口径独立审核，
+    # 且简单词项匹配无法证明问题语义等价。待治理与评测完成后再启用。
+    # 分级放量：先尝试语义治理链路（计划→蓝图→编译→审批门禁），
+    # 任一门未过则回退 LLM 生成；治理 SQL 仍走完整执行控制。
+    from src.governed_answer import try_governed_sql
+
+    governed = try_governed_sql(req.question, datasource, config, conversation_context=context)
+    sql_source = "governed" if governed else "llm"
+    if governed:
+        sql = governed["sql"]
+    else:
+        sql = generate_sql_with_knowledge(req.question, config, context=context)
+    generation_ms = (time.perf_counter() - generation_started) * 1000
+    execution_started = time.perf_counter()
+    results, final_sql, retry_count = execute_with_retry(
+        sql, config, req.question,
+        sql_transform=lambda candidate: apply_permission(candidate, role=req.role, user_context=req.user_context, dialect=config["database"].get("db_type", "mysql")),
+    )
+    execution_ms = (time.perf_counter() - execution_started) * 1000
+    # F6：列级权限（按角色脱敏敏感字段）
+    results = apply_column_permission(results, role=req.role)
+    # 结构化查询轨迹：记录生成、执行与语义/策略版本元数据。
+    try:
+        from src.reasoning_trace import record_trace
+        from src.semantic_model import load_semantic_model, semantic_version
+        model = load_semantic_model()
+        record_trace(req.question, [
+            {"step": "intent", "result": intent, "evidence": {"question": req.question}},
+            {"step": "sql_generation", "result": {"sql": final_sql, "sql_source": sql_source}, "evidence": {"role": req.role}},
+            {"step": "execution", "result": {"row_count": len(results), "retry_count": retry_count}, "evidence": {"datasource": datasource}},
+        ], metadata={"semantic_version": semantic_version(model), "sql_policy": "readonly-v1", "sql_source": sql_source, "role": req.role, "datasource": datasource, "request_id": req.request_id, "generation_ms": round(generation_ms, 3), "execution_ms": round(execution_ms, 3), "total_elapsed_ms": round((time.perf_counter() - request_started) * 1000, 3)})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("query trace recording failed", extra={"extra_fields": {"error": str(exc)}})
+    # F9：更新上下文（记录本轮问题 + SQL）
+    if req.conversation_id:
+        _conversation_context[req.conversation_id] = {"question": req.question, "sql": final_sql}
+    # 阶段 4.2：记录使用统计
+    record_usage(req.question, final_sql, len(results), retry_count)
+    # P0-1：记录审计日志（企业合规）
+    record_audit(user="web", question=req.question, sql=final_sql, row_count=len(results), role=req.role, datasource=req.datasource)
+    # 阶段 2.2：图表推荐
+    chart = recommend_chart(results)
+    # 阶段 2.3：口径展示
+    caliber = {"tables": [], "calibers": []} if external else extract_caliber_info(final_sql)
+    # P0 商业级功能：生成洞察（搜索令牌 + 引导式追问 + AI Highlights）
+    from src.sql_generation import generate_insights
+
+    insights = {} if external else generate_insights(req.question, final_sql, results, config)
+    from src.clarification import build_answer_explanation, parse_query_assumptions
+    from src.semantic_model import load_semantic_model, semantic_version
+    semantic_model = load_semantic_model()
+    explanation = {"source": datasource, "sql": final_sql, "semantic_version": "外部库（未配置业务口径）"} if external else build_answer_explanation(
+        req.question, final_sql, caliber,
+        parse_query_assumptions(req.question), semantic_version(semantic_model),
+    )
+    response = AskResponse(
+        question=req.question,
+        sql=final_sql,
+        results=results,
+        row_count=len(results),
+        retry_count=retry_count,
+        chart=chart,
+        caliber=caliber,
+        search_tokens=insights.get("search_tokens", []),
+        suggestions=insights.get("suggestions", []),
+        highlights=insights.get("highlights", ""),
+        report=_build_report(req.question, final_sql, results, config),
+        explanation={**explanation, "sql_source": sql_source, "request_id": req.request_id, "retry_count": retry_count, "timings_ms": {"generation": round(generation_ms, 3), "execution": round(execution_ms, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
+    )
+    # P0-2：缓存结果（语义缓存，相同问题减少 oMLX 调用）
+    cache_payload = response.model_dump()
+    if not external:
+        _semantic_cache[cache_key] = cache_payload
+    _audit_store.append("request_trace", {"request_id": req.request_id, "question": req.question, "cache_hit": False, "answerable": True, "generation_ms": round(generation_ms, 3), "execution_ms": round(execution_ms, 3), "total_ms": round((time.perf_counter() - request_started) * 1000, 3)})
+    return response
+
+
+@app.post("/ask-multi", response_model=AskMultiResponse)
+def ask_multi(req: AskRequest):
+    """多步推理（A1，对标 ThoughtSpot Spotter 3）。
+
+    复杂问题分解 → 多步查询 → 汇总。
+    例："对比华北和华东的销售额" → Step1: 查华北，Step2: 查华东，Step3: 对比
+    """
+    if req.datasource or req.workspace:
+        raise HTTPException(400, "多步查询尚不支持指定数据源，请使用 /ask")
+    from src.sql_generation import generate_sql_multi_step
+
+    if req.role not in (ROLE_ADMIN, "business", "management"):
+        raise HTTPException(403, "unknown role")
+    if req.role == "business" and not (req.user_context or {}).get("store_id") and not (req.user_context or {}).get("region"):
+        raise HTTPException(403, "business role requires store_id or region")
+    config = load_config()
+    multi_step = generate_sql_multi_step(req.question, config)
+    # 执行每步
+    steps_results = []
+    for step in multi_step["steps"]:
+        results, final_sql, retry_count = execute_with_retry(
+            step["sql"], config, step["question"],
+            sql_transform=lambda candidate: apply_permission(candidate, role=req.role, user_context=req.user_context, dialect=config["database"].get("db_type", "mysql")),
+        )
+        results = apply_column_permission(results, role=req.role)
+        steps_results.append(AskMultiStep(
+            step=step["step"],
+            question=step["question"],
+            sql=final_sql,
+            results=results,
+            purpose=step.get("purpose", ""),
+        ))
+    return AskMultiResponse(
+        question=req.question,
+        is_complex=multi_step["is_complex"],
+        steps=steps_results,
+        final_analysis=multi_step["final_analysis"],
+    )
+
+
+# ===== A2：主动监控（对标 Sigma Agents） =====
+
+class MonitorCreateRequest(BaseModel):
+    name: str
+    question: str
+    threshold_type: str  # gt / lt / pct_change
+    threshold_value: float
+    owner: str = ""
+    role: str = ROLE_ADMIN
+    user_context: dict | None = None
+
+
+@app.post("/monitor/create")
+def monitor_create(req: MonitorCreateRequest):
+    """创建监控规则（A2 主动监控）。"""
+    from src.monitoring import create_monitor
+
+    if req.role not in (ROLE_ADMIN, "business", "management") or (req.role == "business" and not (req.user_context or {}).get("store_id") and not (req.user_context or {}).get("region")):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="invalid role or missing business scope")
+    monitor = create_monitor(
+        name=req.name,
+        question=req.question,
+        threshold_type=req.threshold_type,
+        threshold_value=req.threshold_value,
+        owner=req.owner,
+        role=req.role,
+        user_context=req.user_context,
+    )
+    return {"status": "ok", "monitor": monitor}
+
+
+@app.get("/monitor/list")
+def monitor_list():
+    """列出监控规则（A2）。"""
+    from src.monitoring import list_monitors
+
+    monitors = list_monitors()
+    return {"total": len(monitors), "monitors": monitors}
+
+
+@app.post("/monitor/check")
+def monitor_check():
+    """检查所有监控规则（A2，定时任务或手动触发）。"""
+    from src.monitoring import check_all_monitors
+
+    config = load_config()
+    results = check_all_monitors(config)
+    alert_count = sum(1 for r in results if r.get("status") == "alert")
+    return {"total": len(results), "alert_count": alert_count, "results": results}
+
+
+@app.get("/monitor/alerts")
+def monitor_alerts(limit: int = 50):
+    """列出告警（A2）。"""
+    from src.monitoring import list_alerts
+
+    alerts = list_alerts(limit=limit)
+    return {"total": len(alerts), "alerts": alerts}
+
+
+# ===== A4：KPI 下钻（对标 ThoughtSpot） =====
+
+class DrillRequest(BaseModel):
+    kpi_question: str  # KPI 问题（如"总销售额是多少"）
+    limit: int = 20  # 明细行数
+    role: str = ROLE_ADMIN
+    user_context: dict | None = None
+
+
+@app.post("/drill")
+def drill(req: DrillRequest):
+    """KPI 下钻（A4，对标 ThoughtSpot）。
+
+    从 KPI 下钻到行级（如"总销售额" → 订单明细）。
+    """
+    config = load_config()
+    if req.role not in (ROLE_ADMIN, "business", "management") or (req.role == "business" and not (req.user_context or {}).get("store_id") and not (req.user_context or {}).get("region")):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="invalid role or missing business scope")
+    drill_question = f"{req.kpi_question} 的明细（列出前 {max(1, min(req.limit, 1000))} 行）"
+    sql = generate_sql_with_knowledge(drill_question, config)
+    results, final_sql, retry_count = execute_with_retry(
+        sql, config, drill_question,
+        sql_transform=lambda candidate: apply_permission(candidate, role=req.role, user_context=req.user_context, dialect=config["database"].get("db_type", "mysql")),
+    )
+    results = apply_column_permission(results, role=req.role)
+    return {
+        "kpi_question": req.kpi_question,
+        "drill_question": drill_question,
+        "sql": final_sql,
+        "results": results,
+        "row_count": len(results),
+    }
+
+
+# ===== A5：行动触发（对标 Looker BI Agents / Sigma） =====
+
+class ActionTriggerRequest(BaseModel):
+    action_type: str  # notify / approve / writeback
+    question: str
+    sql: str
+    results: list[dict]
+    target: str = ""
+    reason: str = ""
+
+
+@app.post("/actions/trigger")
+def actions_trigger(req: ActionTriggerRequest):
+    """触发行动（A5，从对话到行动）。"""
+    from src.actions import trigger_action
+
+    action = trigger_action(
+        action_type=req.action_type,
+        question=req.question,
+        sql=req.sql,
+        results=req.results,
+        target=req.target,
+        reason=req.reason,
+    )
+    return {"status": "ok", "action": action}
+
+
+@app.get("/actions/list")
+def actions_list(limit: int = 50):
+    """列出行动（A5）。"""
+    from src.actions import list_actions
+
+    actions = list_actions(limit=limit)
+    return {"total": len(actions), "actions": actions}
+
+
+# ===== A3：仪表盘生成 agent（对标 ThoughtSpot SpotterViz） =====
+
+class GenerateDashboardRequest(BaseModel):
+    topic: str  # 仪表盘主题（如"销售分析仪表盘"）
+
+
+@app.post("/generate-dashboard")
+def generate_dashboard(req: GenerateDashboardRequest):
+    """AI 生成仪表盘（A3，对标 ThoughtSpot SpotterViz）。
+
+    topic → LLM 生成仪表盘配置（cards：图表 + 指标卡）。
+    """
+    from src.sql_generation import call_omlx
+
+    config = load_config()
+    prompt = f"""为以下主题生成一个仪表盘配置。
+
+## 主题
+{req.topic}
+
+## 要求
+1. 生成 4-6 个卡片（指标卡 + 图表）
+2. 每个卡片：type（line/bar/pie/table/metric）+ title + question（数据查询，自然语言）
+3. 返回 JSON 格式（不要 markdown 代码块，不要多余文字）：
+{{
+  "title": "仪表盘标题",
+  "cards": [
+    {{"type": "metric", "title": "总销售额", "question": "总销售额是多少"}},
+    {{"type": "line", "title": "月度销售趋势", "question": "每个月的销售额"}},
+    {{"type": "bar", "title": "各门店销售额", "question": "各门店的销售额"}},
+    {{"type": "pie", "title": "订单状态分布", "question": "各状态的订单数"}}
+  ]
+}}"""
+    try:
+        response = call_omlx(prompt, config)
+        response = response.strip()
+        if response.startswith("```"):
+            response = re.sub(r"^```(?:json)?\s*|\s*```$", "", response, flags=re.DOTALL)
+        dashboard = json.loads(response)
+        return {"status": "ok", "dashboard": dashboard}
+    except Exception as e:  # noqa: BLE001
+        # 失败降级（返回默认仪表盘配置）
+        return {
+            "status": "fallback",
+            "dashboard": {
+                "title": req.topic,
+                "cards": [
+                    {"type": "metric", "title": "总销售额", "question": "总销售额是多少"},
+                    {"type": "line", "title": "月度销售趋势", "question": "每个月的销售额"},
+                    {"type": "bar", "title": "各门店销售额", "question": "各门店的销售额"},
+                    {"type": "pie", "title": "订单状态分布", "question": "各状态的订单数"},
+                ],
+            },
+            "message": str(e),
+        }
+
+
+@app.get("/health")
+def health():
+    """健康检查（增强：version/deps 状态，生产验证）。"""
+    deps = {}
+    try:
+        config = load_config()
+        # MySQL 检查
+        import pymysql
+        db = config["database"]
+        conn = pymysql.connect(
+            host=db["host"], port=db["port"], user=db["user"],
+            password=db["password"], database=db["database"],
+        )
+        conn.close()
+        deps["mysql"] = "ok"
+    except Exception:  # noqa: BLE001
+        deps["mysql"] = "error"
+
+    try:
+        # oMLX 检查
+        import requests
+        omlx = config["omlx"]
+        resp = requests.get(
+            f"{omlx['base_url']}/models",
+            headers={"Authorization": f"Bearer {omlx['api_key']}"},
+            timeout=5,
+        )
+        deps["omlx"] = "ok" if resp.status_code == 200 else "error"
+    except Exception:  # noqa: BLE001
+        deps["omlx"] = "error"
+
+    return {"status": "ok", "version": "2.0.0", "deps": deps}
+
+
+@app.get("/")
+def index():
+    """返回前端页面。"""
+    return FileResponse(_STATIC_DIR / "index.html")
+
+
+@app.get("/reports/{report_id}")
+def report_view(report_id: str, layout: str | None = None, claims: dict = Depends(_admin_claims)):
+    with _report_jobs_lock: job = _report_jobs.get(report_id)
+    if not job: raise HTTPException(404, '报表已过期，请重新查询')
+    if layout and layout not in job['views']: raise HTTPException(400, '当前结果不支持该布局')
+    view = job['views'].get(layout, job['view']) if layout else job['view']
+    return {'report': {k: job[k] for k in ('id','status','source','layouts')} | {'view': view}}
+
+
+@app.get("/reports/{report_id}/export")
+def report_export(report_id: str, layout: str | None = None, format: str = 'xlsx', claims: dict = Depends(_admin_claims)): 
+    with _report_jobs_lock: job = _report_jobs.get(report_id)
+    if not job: raise HTTPException(404, '报表已过期，请重新查询')
+    from fastapi.responses import Response
+    from src.report_export import export_xlsx, export_csv
+    if format == 'csv': data, media, filename = export_csv(job['rows']), 'text/csv; charset=utf-8', 'query-results.csv'
+    elif format == 'xlsx': data, media, filename = export_xlsx(job['views'].get(layout or '', job['view'])), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'query-report.xlsx'
+    else: raise HTTPException(400, 'format 仅支持 xlsx 或 csv')
+    return Response(data, media_type=media, headers={'Content-Disposition': f'attachment; filename="{filename}"'})
+
+
+@app.get("/admin")
+def admin_page():
+    return FileResponse(_STATIC_DIR / "admin.html")
+
+
+@app.get("/canvas")
+def canvas():
+    """返回 Canvas 仪表盘页面（F7）。"""
+    return FileResponse(_STATIC_DIR / "canvas.html")
+
+
+# 挂载静态文件（参考 graphiti web_main.py）
+app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")

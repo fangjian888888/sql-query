@@ -1,0 +1,49 @@
+# 口径规则（阶段 3.1）
+# 精确匹配（keywords）+ effective_from/to 版本化（借鉴 graphiti 双时态思想）
+# 检索：按 keywords 匹配，按 as_of 时间过滤（选该时间点生效的版本）
+#
+# 版本化说明：
+#   effective_from: 口径生效日期
+#   effective_to:   口径失效日期（null = 当前生效）
+#   问历史数据时（as_of=某日期），选 effective_from <= as_of < effective_to 的版本
+
+calibers:
+  - id: sales_caliber
+    name: 销售额口径
+    rule: "统计销售额只算 status=2（已支付）的订单。订单状态枚举：1=待支付 2=已支付 3=已退款 4=已取消"
+    keywords: [销售额, 总销售额, 销售金额, 营收, GMV, 销售收入]
+    effective_from: "2026-01-01"
+    effective_to: null
+    priority: 1
+
+  - id: pay_amount_caliber
+    name: pay_amount 口径
+    rule: "pay_amount 是实付金额（元），含运费不含优惠，仅 status=2 时有意义；非 status=2 的订单 pay_amount 为 0"
+    keywords: [pay_amount, 实付, 金额, 付款金额, 支付金额]
+    effective_from: "2026-01-01"
+    effective_to: null
+    priority: 2
+
+  - id: net_sales_caliber
+    name: 净销售额口径
+    rule: "退款单独存在 refunds 表：净销售额 = 销售额(status=2) - 退款金额"
+    keywords: [净销售额, 扣除退款, 净营收, 退款后]
+    effective_from: "2026-01-01"
+    effective_to: null
+    priority: 3
+
+  - id: discount_caliber
+    name: 优惠口径
+    rule: "discount_amount 是优惠金额（元）；pay_amount 已扣除优惠（实付 = 商品总额 - 优惠 + 运费）"
+    keywords: [优惠, 折扣, discount]
+    effective_from: "2026-01-01"
+    effective_to: null
+    priority: 4
+
+  - id: order_count_caliber
+    name: 订单数口径
+    rule: "订单数统计（总订单数/各状态订单数/按维度订单数）不过滤 status，统计全部订单；只有『销售额』类统计（销售额/GMV/营收）才过滤 status=2。退款率 = 退款订单数 / 总订单数（分母是全部订单，不过滤 status）"
+    keywords: [订单数, 总订单数, 订单量, 订单笔数, 退款率, 退款占比, 订单统计]
+    effective_from: "2026-01-01"
+    effective_to: null
+    priority: 0

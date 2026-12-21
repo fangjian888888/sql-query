@@ -1,0 +1,74 @@
+semantic_model:
+  version: '1.0.0'
+  datasource: supplier
+  status: draft
+  metrics:
+    - name: purchase_amount
+      display_name: 采购额
+      aliases: [采购总额, 采购订单总额, 采购金额, 采购订单金额]
+      datasource: supplier
+      fact_table: purchase_orders
+      expression: SUM(purchase_orders.total_amount)
+      grain: purchase_order
+      default_filters: []
+      allowed_dimensions: [supplier]
+      verification_status: draft
+    - name: purchase_count
+      display_name: 采购订单数
+      aliases: [采购单数]
+      datasource: supplier
+      fact_table: purchase_orders
+      expression: COUNT(DISTINCT purchase_orders.purchase_order_id)
+      grain: purchase_order
+      default_filters: []
+      allowed_dimensions: [supplier]
+      verification_status: draft
+    - name: item_amount
+      display_name: 采购明细金额
+      aliases: [明细金额]
+      datasource: supplier
+      fact_table: purchase_order_items
+      expression: SUM(purchase_order_items.amount)
+      grain: purchase_item
+      default_filters: []
+      allowed_dimensions: [supplier, purchase_product]
+      verification_status: draft
+    - name: payment_record_amount
+      display_name: 付款记录金额
+      aliases: [付款金额, 付款额, 付款总额, 支付金额]
+      datasource: supplier
+      fact_table: supplier_payments
+      expression: SUM(supplier_payments.amount)
+      grain: payment_record
+      default_filters: []
+      allowed_dimensions: [supplier, supplier_payment_method]
+      verification_status: draft
+  dimensions:
+    - {name: supplier, display_name: 供应商, datasource: supplier, table: suppliers, column: suppliers.name, key: suppliers.supplier_id}
+    - {name: purchase_product, display_name: 采购商品, datasource: supplier, table: purchase_order_items, column: purchase_order_items.product_id}
+    - {name: supplier_payment_method, display_name: 付款方式, datasource: supplier, table: supplier_payments, column: supplier_payments.payment_method}
+  relationships:
+    - name: orders_supplier
+      datasource: supplier
+      from: purchase_orders.supplier_id
+      to: suppliers.supplier_id
+      type: many_to_one
+      join_sql: purchase_orders JOIN suppliers ON purchase_orders.supplier_id = suppliers.supplier_id
+    - name: items_order
+      datasource: supplier
+      from: purchase_order_items.purchase_order_id
+      to: purchase_orders.purchase_order_id
+      type: many_to_one
+      join_sql: purchase_order_items JOIN purchase_orders ON purchase_order_items.purchase_order_id = purchase_orders.purchase_order_id
+    - name: payments_supplier
+      datasource: supplier
+      from: supplier_payments.supplier_id
+      to: suppliers.supplier_id
+      type: many_to_one
+      join_sql: supplier_payments JOIN suppliers ON supplier_payments.supplier_id = suppliers.supplier_id
+    - name: payments_order
+      datasource: supplier
+      from: supplier_payments.purchase_order_id
+      to: purchase_orders.purchase_order_id
+      type: many_to_one
+      join_sql: supplier_payments JOIN purchase_orders ON supplier_payments.purchase_order_id = purchase_orders.purchase_order_id

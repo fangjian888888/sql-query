@@ -1,0 +1,112 @@
+import tempfile
+from pathlib import Path
+
+from src.approval_store import ApprovalStore, recipe_signature
+from src.governed_answer import try_governed_sql
+from src.config import load_config
+
+
+SUPPLIER_MODEL = {
+    "version": "t", "datasource": "supplier",
+    "metrics": [
+        {"name": "purchase_amount", "display_name": "采购额", "datasource": "supplier", "fact_table": "purchase_orders", "expression": "SUM(purchase_orders.total_amount)", "grain": "purchase_order", "allowed_dimensions": ["supplier"], "default_filters": [], "verification_status": "draft"},
+        {"name": "payment_record_amount", "display_name": "付款记录金额", "datasource": "supplier", "fact_table": "supplier_payments", "expression": "SUM(supplier_payments.amount)", "grain": "payment", "allowed_dimensions": ["supplier"], "default_filters": [], "verification_status": "draft"},
+    ],
+    "dimensions": [{"name": "supplier", "display_name": "供应商", "datasource": "supplier", "table": "suppliers", "column": "suppliers.name"}],
+    "relationships": [
+        {"name": "po_supplier", "datasource": "supplier", "from": "purchase_orders.supplier_id", "to": "suppliers.supplier_id", "type": "many_to_one", "join_sql": "purchase_orders JOIN suppliers"},
+        {"name": "pay_supplier", "datasource": "supplier", "from": "supplier_payments.supplier_id", "to": "suppliers.supplier_id", "type": "many_to_one", "join_sql": "supplier_payments JOIN suppliers"},
+    ],
+}
+
+
+def _store_with(tmp_path, metrics, join_choice=False, signature=None):
+    store = ApprovalStore(Path(tmp_path) / "a.sqlite3")
+    for metric in metrics:
+        store.record_metric_decision("supplier", metric, "t", "张三", "approved")
+    if join_choice:
+        store.record_join_choice("supplier", signature, "left", "张三")
+    return store
+
+
+def test_empty_approval_store_bypasses_everything(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.knowledge_retrieval.load_semantic_layer", lambda datasource=None, path=None: SUPPLIER_MODEL)
+    store = ApprovalStore(Path(tmp_path) / "empty.sqlite3")
+    assert try_governed_sql("各供应商采购额和付款记录金额", "supplier", load_config(), store=store) is None
+
+
+def test_approved_single_fact_returns_governed_sql(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.knowledge_retrieval.load_semantic_layer", lambda datasource=None, path=None: SUPPLIER_MODEL)
+    store = _store_with(tmp_path, ["purchase_amount"])
+    result = try_governed_sql("各供应商采购额", "supplier", load_config(), store=store)
+    assert result is not None
+    assert result["strategy"] == "single_fact"
+    assert "SUM(purchase_orders.total_amount)" in result["sql"]
+
+
+def test_multi_fact_requires_join_choice(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.knowledge_retrieval.load_semantic_layer", lambda datasource=None, path=None: SUPPLIER_MODEL)
+    store = _store_with(tmp_path, ["purchase_amount", "payment_record_amount"])
+    assert try_governed_sql("各供应商采购额和付款记录金额", "supplier", load_config(), store=store) is None
+    sig = recipe_signature({
+        "datasource": "supplier", "shared_dimensions": ["supplier"],
+        "facts": [{"fact_table": "purchase_orders"}, {"fact_table": "supplier_payments"}],
+    })
+    store.record_join_choice("supplier", sig, "left", "张三")
+    result = try_governed_sql("各供应商采购额和付款记录金额", "supplier", load_config(), store=store)
+    assert result is not None and result["join_type"] == "left"
+
+
+def test_conversation_context_bypasses(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.knowledge_retrieval.load_semantic_layer", lambda datasource=None, path=None: SUPPLIER_MODEL)
+    store = _store_with(tmp_path, ["purchase_amount"])
+    assert try_governed_sql("那上个月呢", "supplier", load_config(), store=store, conversation_context={"question": "x"}) is None
+
+
+def test_temporal_question_applies_half_open_range_filters(tmp_path, monkeypatch):
+    model = {
+        **SUPPLIER_MODEL,
+        "metrics": [dict(SUPPLIER_MODEL["metrics"][0], allowed_dimensions=["supplier", "order_date"])],
+        "dimensions": [
+            SUPPLIER_MODEL["dimensions"][0],
+            {"name": "order_date", "display_name": "订单日期", "datasource": "supplier", "table": "purchase_orders", "column": "purchase_orders.order_date", "temporal": True},
+        ],
+        "relationships": SUPPLIER_MODEL["relationships"],
+    }
+    monkeypatch.setattr("src.knowledge_retrieval.load_semantic_layer", lambda datasource=None, path=None: model)
+    store = _store_with(tmp_path, ["purchase_amount"])
+    result = try_governed_sql("2025年6月各供应商采购额", "supplier", load_config(), store=store)
+    assert result is not None
+    sql = result["sql"]
+    assert ">= '2025-06-01'" in sql
+    assert "< '2025-07-01'" in sql
+    assert "BETWEEN" not in sql
+
+
+def test_temporal_question_without_temporal_dimension_bypasses(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.knowledge_retrieval.load_semantic_layer", lambda datasource=None, path=None: SUPPLIER_MODEL)
+    store = _store_with(tmp_path, ["purchase_amount"])
+    assert try_governed_sql("2025年6月各供应商采购额", "supplier", load_config(), store=store) is None
+
+
+def test_ambiguous_time_expression_bypasses(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.knowledge_retrieval.load_semantic_layer", lambda datasource=None, path=None: SUPPLIER_MODEL)
+    store = _store_with(tmp_path, ["purchase_amount"])
+    assert try_governed_sql("6月各供应商采购额", "supplier", load_config(), store=store) is None
+
+
+def test_missing_catalog_bypasses(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "src.knowledge_retrieval.load_semantic_layer",
+        lambda datasource=None, path=None: {"status": "missing", "metrics": [], "dimensions": [], "relationships": []},
+    )
+    assert try_governed_sql("各供应商采购额", "unknown_ds", load_config()) is None
+
+
+def test_real_approval_store_is_empty_so_real_path_bypasses(tmp_path):
+    # 治理接线必须依赖真实审批库状态：库为空 → 全部旁路，行为零变化。
+    store = ApprovalStore()
+    assert store.approved_metrics("practice") == set()
+    assert store.approved_metrics("supplier") == set()
+    result = try_governed_sql("各门店销售额", "practice", load_config(), store=store)
+    assert result is None

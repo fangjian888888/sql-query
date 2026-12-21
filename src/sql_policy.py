@@ -1,0 +1,102 @@
+"""SQL 执行前安全策略。
+
+所有模型生成或内部构造的 SQL 都必须经过此模块校验。策略采用 fail-closed：
+仅允许单条 SELECT/只读 CTE，解析失败、方言不支持或对象无法识别时拒绝执行。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import sqlglot
+from sqlglot import exp
+
+
+class SQLPolicyError(ValueError):
+    """SQL 未通过执行策略。"""
+
+
+@dataclass(frozen=True)
+class SQLPolicy:
+    dialect: str
+    max_rows: int = 1000
+    allowed_tables: frozenset[str] | None = None
+
+
+def _dialect(config: dict) -> str:
+    db_type = config.get("database", {}).get("db_type", "mysql").lower()
+    mapping = {"mysql": "mysql", "postgres": "postgres", "postgresql": "postgres"}
+    if db_type not in mapping:
+        raise SQLPolicyError(f"Unsupported SQL dialect: {db_type}")
+    return mapping[db_type]
+
+
+def validate_readonly_sql(sql: str, config: dict) -> str:
+    """校验单条只读 SELECT；返回规范化 SQL，失败时抛 SQLPolicyError。"""
+    if not isinstance(sql, str) or not sql.strip():
+        raise SQLPolicyError("SQL must be a non-empty string")
+
+    dialect = _dialect(config)
+    try:
+        statements = sqlglot.parse(sql, read=dialect)
+    except Exception as exc:  # parser errors are security failures
+        raise SQLPolicyError("SQL could not be parsed safely") from exc
+
+    if len(statements) != 1 or statements[0] is None:
+        raise SQLPolicyError("Exactly one SQL statement is allowed")
+
+    tree = statements[0]
+    if not isinstance(tree, exp.Query):
+        raise SQLPolicyError("Only read-only SELECT queries are allowed")
+
+    if tree.find(exp.Command) is not None:
+        raise SQLPolicyError("Unsupported command in query")
+
+    # Reject SELECT ... INTO, locking clauses, and side-effecting functions.
+    # Functions are checked by normalized SQLGlot names to cover dialect aliases.
+    if tree.find(exp.Into) is not None:
+        raise SQLPolicyError("SELECT INTO is not allowed")
+    if tree.find(exp.Lock) is not None:
+        raise SQLPolicyError("Locking reads are not allowed")
+    if tree.find(exp.DDL) is not None or tree.find(exp.DML) is not None:
+        raise SQLPolicyError("Data modification is not allowed")
+    forbidden_functions = {"SLEEP", "BENCHMARK", "LOAD_FILE", "PG_SLEEP", "PG_READ_FILE", "PG_READ_BINARY_FILE", "DUMPFILE", "INTO_OUTFILE"}
+    for function in tree.find_all(exp.Func):
+        names = {function.sql_name().upper(), function.name.upper()}
+        if names & forbidden_functions:
+            raise SQLPolicyError(f"Function {sorted(names & forbidden_functions)[0]} is not allowed")
+
+    if config.get("datasource_name"):
+        allowed = config.get("allowed_tables")
+        if allowed is not None:  # 只在 allowed_tables 设置时才检查
+            allowed = set(allowed)
+            tables = list(tree.find_all(exp.Table))
+            if not tables or any(
+                not isinstance(t.this, exp.Identifier) or t.db or t.catalog or t.name not in allowed
+                for t in tables
+            ):
+                raise SQLPolicyError("外部查询仅允许直接引用已授权的表")
+
+    return tree.sql(dialect=dialect)
+
+
+def enforce_row_limit(sql: str, config: dict, max_rows: int = 1000) -> str:
+    """对顶层查询添加/收紧 LIMIT，防止无限制结果集。"""
+    safe_sql = validate_readonly_sql(sql, config)
+    dialect = _dialect(config)
+    tree = sqlglot.parse_one(safe_sql, read=dialect)
+    limit = tree.args.get("limit")
+    if limit is None:
+        tree = tree.limit(max_rows)
+    else:
+        try:
+            requested = int(limit.expression.this)
+        except (AttributeError, TypeError, ValueError):
+            raise SQLPolicyError("LIMIT must be a non-negative integer")
+        if requested < 0:
+            raise SQLPolicyError("LIMIT must be non-negative")
+        if requested > max_rows:
+            tree = tree.limit(max_rows)
+    offset = tree.args.get("offset")
+    if offset is not None and limit is None:
+        raise SQLPolicyError("OFFSET requires an explicit bounded LIMIT")
+    return tree.sql(dialect=dialect)

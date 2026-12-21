@@ -1,0 +1,212 @@
+"""Multi-model forecasting 多模型预测（sql-query 3.0 P4，对标 Zoho Zia）。
+
+Zoho Zia（Agentic Analytics）："Multi-model forecasting: ARIMA, ETS, STL, and Regression models"
+—— 多模型预测（轻量版：移动平均 / 线性回归 / 指数平滑，零依赖实现）。
+
+L5 关键：预测能力（predict future trends），从"分析历史"到"预测未来"。
+
+职责：
+- 移动平均预测（moving_average_forecast）
+- 线性回归预测（linear_regression_forecast）
+- 指数平滑预测（exponential_smoothing_forecast）
+- 多模型预测（forecast：自动选择最优模型 + 置信区间）
+- 预测 SQL 集成（forecast_from_question：从问题预测，如"预测下个月销售额"）
+"""
+from __future__ import annotations
+
+import math
+
+
+def moving_average_forecast(data: list[float], periods: int = 3, window: int = 3) -> list[float]:
+    """移动平均预测（简单稳健，适合平稳序列）。
+
+    Args:
+        data: 历史数据
+        periods: 预测期数
+        window: 移动窗口
+    """
+    if len(data) < window:
+        window = max(1, len(data))
+    forecasts = []
+    for _ in range(periods):
+        # 用最近 window 期的均值预测
+        avg = sum(data[-window:]) / window
+        forecasts.append(round(avg, 2))
+        data = data + [avg]  # 滚动
+    return forecasts
+
+
+def linear_regression_forecast(data: list[float], periods: int = 3) -> list[float]:
+    """线性回归预测（适合有趋势的序列）。
+
+    最小二乘法：y = a + b*x
+    """
+    n = len(data)
+    if n < 2:
+        return [data[0] if data else 0.0] * periods
+
+    # 最小二乘法
+    x_sum = sum(range(n))
+    y_sum = sum(data)
+    xy_sum = sum(i * y for i, y in enumerate(data))
+    x2_sum = sum(i * i for i in range(n))
+
+    denominator = n * x2_sum - x_sum * x_sum
+    if denominator == 0:
+        avg = y_sum / n
+        return [round(avg, 2)] * periods
+
+    b = (n * xy_sum - x_sum * y_sum) / denominator  # 斜率
+    a = (y_sum - b * x_sum) / n  # 截距
+
+    # 预测未来 periods 期
+    forecasts = []
+    for i in range(n, n + periods):
+        y = a + b * i
+        forecasts.append(round(max(0, y), 2))  # 非负
+    return forecasts
+
+
+def exponential_smoothing_forecast(data: list[float], periods: int = 3, alpha: float = 0.3) -> list[float]:
+    """指数平滑预测（适合有波动但无强趋势的序列）。
+
+    简单指数平滑：S_t = alpha * y_t + (1-alpha) * S_{t-1}
+    """
+    if not data:
+        return [0.0] * periods
+
+    # 初始平滑值 = 第一个数据点
+    s = data[0]
+    for y in data[1:]:
+        s = alpha * y + (1 - alpha) * s
+
+    # 预测未来 periods 期（简单指数平滑：未来 = 当前平滑值）
+    forecasts = [round(s, 2)] * periods
+    return forecasts
+
+
+def forecast(data: list[float], periods: int = 3, model: str = "auto") -> dict:
+    """多模型预测（自动选择最优模型 + 置信区间）。
+
+    Args:
+        data: 历史数据
+        periods: 预测期数
+        model: 模型（auto/moving_average/linear_regression/exponential_smoothing）
+
+    Returns:
+        {"model": ..., "forecasts": [...], "confidence": [...], "method": ...}
+    """
+    if not data:
+        return {"model": model, "forecasts": [], "confidence": [], "method": "empty"}
+
+    if model == "auto":
+        # 自动选择：检测趋势（线性回归斜率），有趋势用线性回归，否则用移动平均
+        lr_forecast = linear_regression_forecast(data, periods=1)
+        if len(data) >= 2:
+            trend = lr_forecast[0] - data[-1] if lr_forecast else 0
+            # 趋势明显（>5%）用线性回归，否则用移动平均
+            if abs(trend) > abs(data[-1]) * 0.05:
+                model = "linear_regression"
+            else:
+                model = "moving_average"
+        else:
+            model = "moving_average"
+
+    if model == "linear_regression":
+        forecasts = linear_regression_forecast(data, periods)
+        method = "linear_regression（最小二乘法，适合趋势序列）"
+    elif model == "exponential_smoothing":
+        forecasts = exponential_smoothing_forecast(data, periods)
+        method = "exponential_smoothing（指数平滑，适合波动序列）"
+    else:
+        forecasts = moving_average_forecast(data, periods)
+        model = "moving_average"
+        method = "moving_average（移动平均，适合平稳序列）"
+
+    # 置信区间（简化：±10% 作为置信区间）
+    confidence = [round(f * 0.9, 2) for f in forecasts], [round(f * 1.1, 2) for f in forecasts]
+
+    return {
+        "model": model,
+        "forecasts": forecasts,
+        "confidence_lower": confidence[0],
+        "confidence_upper": confidence[1],
+        "method": method,
+        "historical": data[-6:],  # 最近 6 期历史（对比用）
+    }
+
+
+def forecast_from_question(question: str, config: dict, role: str = "admin", user_context: dict | None = None) -> dict:
+    """从问题预测（P4 集成：如"预测下个月销售额"）。
+
+    流程：生成 SQL 查历史数据 → 提取时序数据 → 多模型预测。
+
+    Args:
+        question: 问题（如"预测下个月销售额"）
+        config: 配置
+
+    Returns:
+        {"question": ..., "historical_data": [...], "forecast": {...}}
+    """
+    from src.execution import execute_sql
+
+    # 固定时序 SQL：月度销售额（最近 12 个月，按时间正序）
+    # 注：预测需要时序数据（多期），不是单聚合
+    sql = """
+        SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales
+        FROM orders WHERE status = 2
+        GROUP BY month ORDER BY month DESC LIMIT 12
+    """
+    try:
+        from src.permissions import apply_permission
+        sql = apply_permission(sql, role=role, user_context=user_context, dialect=config["database"].get("db_type", "mysql"))
+        results = execute_sql(sql, config)
+    except Exception:  # noqa: BLE001
+        results = []
+
+    # 提取时序数据（倒序 → 正序）
+    historical = []
+    if results:
+        for row in reversed(results):
+            for v in row.values():
+                if isinstance(v, (int, float)):
+                    historical.append(float(v))
+                    break
+
+    if len(historical) < 2:
+        return {
+            "question": question,
+            "historical_data": historical,
+            "forecast": {"model": "none", "forecasts": [], "method": "数据不足（需至少 2 期历史）"},
+        }
+
+    # 多模型预测（预测未来 3 期）
+    forecast_result = forecast(historical, periods=3, model="auto")
+
+    return {
+        "question": question,
+        "historical_data": historical,
+        "forecast": forecast_result,
+    }
+
+
+if __name__ == "__main__":
+    # 独立测试
+    print("=== P4 Multi-model forecasting 多模型预测测试 ===\n")
+
+    # 测试数据（模拟月度销售额）
+    data = [100.0, 120.0, 115.0, 130.0, 125.0, 140.0]
+    print(f"历史数据: {data}")
+
+    # 多模型预测（auto）
+    result = forecast(data, periods=3, model="auto")
+    print(f"\n✅ 自动选择模型: {result['model']}")
+    print(f"   方法: {result['method']}")
+    print(f"   预测: {result['forecasts']}")
+    print(f"   置信区间: [{min(result['confidence_lower'])}, {max(result['confidence_upper'])}]")
+
+    # 各模型对比
+    print(f"\n   模型对比:")
+    for m in ["moving_average", "linear_regression", "exponential_smoothing"]:
+        r = forecast(data, periods=3, model=m)
+        print(f"     - {m}: {r['forecasts']}")
