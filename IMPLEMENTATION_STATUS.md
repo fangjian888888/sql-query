@@ -14,7 +14,7 @@ Web 业务 API（含问数和指标）现需登录。POST /auth/login 提交 use
 ## 本地已实施并验证
 
 - 统一 SQLGlot 只读 AST 校验与结果行数上限；所有 `execute_sql` 调用通过执行层校验。
-- SQL 生成补入语义规则和 schema 约束；固定练习集最新实跑 35/50（70%），仅作回归基准，不代表生产准确率。
+- SQL 生成补入语义规则和 schema 约束；固定练习集最新实跑 43/50（86%），仅作回归基准，不代表生产准确率。
 - 角色/范围 fail-closed、缓存隔离、重试重新授权和列级脱敏有首轮实现。
 - SQLite 追加存储已覆盖审计、反馈、使用记录、推理轨迹、监控规则/告警；技能反馈保留为候选。
 - Prometheus 新增策略拒绝、SQL 重试和查询结果行数指标。
@@ -37,13 +37,13 @@ Web 业务 API（含问数和指标）现需登录。POST /auth/login 提交 use
 - 工作区深色主题（2026-12-21）：report.css 由浅色改为与页面一致的深色主题（面板 #171d24、边框 #2a3542、文字 #e6edf3、强调 #3b82f6），直接复用 index.html 的 :root 变量风格；验证：工作区底色 rgb(23,29,36) 与页面 rgb(15,20,25) 同风格，图表展开后 canvas 876x360 正常绘制。
 - 图表默认展开（2026-12-21）：切到「图表分析」标签时图表框直接展开并立即绘图（collapsible 增加 open 参数），不再需要手动点开；点击图表本体（canvas/ECharts 交互）不会误触发折叠；折叠头仍可手动收起，切走再切回重新展开；SQL/口径/解释三框保持默认折叠。静态引用版本号 ?v=20261221c。
 - 真实页面全链路验证方法：拷贝 index.html 到 static/_demo_full.html（删登录门禁）+ 拦截 fetch 注入真实格式响应 + Playwright 模拟提问，验证后删除临时文件。
-- 新增专项测试 33 项；`python3 -m pytest -q`：134 passed。浏览器 CLI 已安装 Chromium，但现有服务认证跳转使当前实例的 UI flow 未完成。Python compile 和 JS syntax 检查通过。
+- 新增专项测试 33 项；`python3 -m pytest -q`：当时 134 passed（现累计 258 passed）。浏览器 CLI 已安装 Chromium，但现有服务认证跳转使当前实例的 UI flow 未完成。Python compile 和 JS syntax 检查通过。
 
 ## 当前验证
 
 - `python3 -m compileall -q src tests`：通过。
-- `python3 -m pytest -q`：134 passed；存在一条 requests 依赖版本警告。
-- `python3 tests/run_eval.py`：35/50（70%）。评测依赖当前练习 MySQL/oMLX；不是生产验收。
+- `python3 -m pytest -q`：258 passed；存在一条 requests 依赖版本警告。
+- `python3 tests/run_eval.py`：43/50（86%）。评测依赖当前练习 MySQL/oMLX；不是生产验收。
 
 ## 明确未完成 / 外部依赖
 

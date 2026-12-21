@@ -1,5 +1,7 @@
 # sql-query API 文档
 
+> 覆盖全部 47 个 HTTP 端点（`src/web_main.py` 43 个 + `src/auth_routes.py` 4 个）。
+> 端点清单由代码自动核对，与实现保持同步。
 
 ## Web 登录与外部数据源（单管理员）
 
@@ -15,7 +17,28 @@ Web 业务 API（含问数和指标）现需登录。POST /auth/login 提交 use
 http://localhost:8032
 ```
 
-## 核心 API
+## 认证与通用约定
+
+| 项 | 说明 |
+|---|---|
+| 免认证路径 | `/`、`/admin`、`/canvas`、`/health`、`/auth/login`、`/auth/me`、`/static/*` |
+| 其余全部端点 | 需登录会话（Cookie） |
+| 写请求（POST/PUT/PATCH/DELETE） | 额外要求 `X-CSRF-Token` 头，值取自登录响应或 `GET /auth/me` 的 `csrf_token` |
+| 请求追踪 | 中间件自动生成/回传 `X-Request-ID`；响应含 `X-Process-Time-Ms` |
+| 缓存策略 | 所有响应 `Cache-Control: no-store`、`X-Frame-Options: DENY` |
+
+> **角色语义**：`role` / `user_context` 来自请求体，在单管理员架构下用于**模拟**不同角色查看脱敏与行级过滤效果；审计日志记录的是真实登录身份（`admin_identity.sub`），不是请求体角色。引入多用户前必须把 role 绑定到认证身份。
+
+## 认证 API
+
+| 端点 | 方法 | 说明 |
+|---|---|---|
+| /auth/login | POST | 登录，提交 `username` / `password`；返回 `csrf_token`、`must_change_password` |
+| /auth/me | GET | 当前会话信息（免认证）；含 `authenticated`、`csrf_token` |
+| /auth/password | POST | 修改初始密码（≥12 字符）；改密后 `must_change_password` 转 false |
+| /auth/logout | POST | 撤销当前会话 |
+
+## 核心问数 API
 
 ### POST /ask —— 提问 → SQL → 结果
 
@@ -26,7 +49,8 @@ http://localhost:8032
   "role": "admin",
   "datasource": "practice",
   "conversation_id": "conv-001",
-  "workspace": "default"
+  "workspace": "default",
+  "user_context": {"store_id": 3}
 }
 ```
 
@@ -42,15 +66,21 @@ http://localhost:8032
   "caliber": {"tables": ["orders"], "calibers": ["销售额口径"], "sql": "..."},
   "search_tokens": ["指标: 销售额", "维度: 无"],
   "suggestions": ["追问1", "追问2"],
-  "highlights": "AI Highlights 解释"
+  "highlights": "AI Highlights 解释",
+  "report": {"id": "...", "status": "ready", "source": "rules", "view": {...}, "layouts": [...]},
+  "explanation": {"request_id": "...", "cache_hit": false, "timings_ms": {...}}
 }
 ```
 
 **意图理解**：answerable=false 时返回 `sql=""` + `highlights="⚠️ 无法回答...💡 换说法建议"`。
 
+**安全闸门**：所有 SQL 经 `sql_policy` 只读 AST 校验（单条 SELECT、函数白名单、行数上限、OFFSET 上界）；外部数据源额外要求表在授权范围内且不带库名前缀。
+
+**缓存**：key = `sha256(question + role + datasource + user_context + workspace)`，权限上下文已入 key；命中路径重跑角色校验并写审计。
+
 ### POST /ask-multi —— 多步推理（A1）
 
-请求：同 /ask。
+请求：同 /ask（**不支持** `datasource` / `workspace`，传入返回 400）。
 
 响应：
 ```json
@@ -82,6 +112,33 @@ http://localhost:8032
   "row_count": 20
 }
 ```
+
+### POST /forecast —— 趋势预测
+
+请求：`{"question": "月度销售额"}`。
+算法：移动平均 / 最小二乘线性回归 / 指数平滑，`auto` 按趋势强度选模型。
+> 已知限制：置信区间为固定比例估算，非统计推断；`forecast_from_question` 当前绑定月度销售额口径。
+
+### POST /whatif —— 情景分析
+
+请求：`{"baseline": 100000, "scenarios": [{"name": "增长", "pct": 15}]}`。
+> 已知限制：纯算术推演（`baseline*(1+pct/100)`），不与数据源联动。
+
+### POST /feedback —— 提交反馈
+
+请求：`{"question": "...", "sql": "...", "feedback": "like" | "dislike", "comment": "..."}`。
+反馈只产生**待审候选**（`status=candidate`），不直接复用。
+
+## 智能报表 API
+
+| 端点 | 方法 | 说明 |
+|---|---|---|
+| /reports/{report_id} | GET | 轮询报表规划结果（`status`: pending/ready/fallback）；LLM 规划在后台线程完成 |
+| /reports/{report_id}/export | GET | 导出：`?format=xlsx`（视图，防公式注入）或 `?format=csv`（原始行） |
+
+报表任务保存在**单进程内存**（上限 100 份），重启或多 worker 间不共享。
+
+## 监控与行动 API（A2 / A5）
 
 ### POST /monitor/create —— 创建监控（A2）
 
@@ -116,13 +173,15 @@ http://localhost:8032
   "reason": "监控告警"
 }
 ```
+> 已知限制：当前仅记录行动状态，不执行真实通知/写回。
+
+### GET /monitor/list ・ GET /monitor/alerts ・ GET /actions/list
+
+分别返回监控规则、告警记录、行动记录。
 
 ### POST /generate-dashboard —— AI 生成仪表盘（A3）
 
-请求：
-```json
-{"topic": "销售分析仪表盘"}
-```
+请求：`{"topic": "销售分析仪表盘"}`。
 
 响应：
 ```json
@@ -138,20 +197,46 @@ http://localhost:8032
 }
 ```
 
-## 管理 API
+## 数据源与目录 API
 
 | 端点 | 方法 | 说明 |
 |---|---|---|
-| /health | GET | 健康检查 |
-| /stats | GET | 使用统计 + 反馈统计 |
+| /datasources | GET | 可用数据源（config 声明 + registry 托管合并） |
+| /datasets | GET | 数据集目录（owner / 描述 / 新鲜度 / 表清单） |
+
+## 管理 API（均需登录）
+
+| 端点 | 方法 | 说明 |
+|---|---|---|
+| /admin | GET | 管理台页面 |
 | /admin/audit | GET | 审计日志（P0-1） |
+| /admin/traces | GET | 推理轨迹列表 |
+| /admin/trace/audit | POST | 轨迹核验（evidence 完整性打分） |
+| /admin/skills | GET | 技能库（候选 / 已批准） |
+| /admin/semantic-model | GET | 语义模型与健康检查结论 |
+| /admin/evolve-history | GET | 自进化历史 |
+| /admin/self-evolve | POST | 触发自进化分析（产出建议，不自动落地） |
+| /admin/autonomous-report | POST | 自主分析报告（A1） |
+| /admin/errors | GET | 错误日志 |
+| /admin/perf | GET | 性能指标 |
+| /admin/refresh-vectors | POST | 刷新向量索引（F3，版本化原子发布） |
+| /stats | GET | 使用统计 + 反馈统计 |
 | /history | GET | 查询历史（P0-3） |
-| /datasets | GET | 数据集目录（P1-5） |
-| /admin/refresh-vectors | POST | 刷新向量（F3） |
-| /monitor/list | GET | 监控列表（A2） |
-| /monitor/alerts | GET | 告警列表（A2） |
-| /actions/list | GET | 行动列表（A5） |
-| /feedback | POST | 提交反馈（点赞/点踩） |
+| /health | GET | 健康检查（免认证） |
+| /metrics | GET | Prometheus 指标（免认证） |
+
+### 外部数据源管理
+
+| 端点 | 方法 | 说明 |
+|---|---|---|
+| /admin/datasources | GET | 列表（config 声明 + registry 托管，密码不回显） |
+| /admin/datasources | POST | 新增/覆盖连接（先验证连通性，密码加密存储） |
+| /admin/datasources/{name} | PATCH | 启用/禁用（禁用会重置表范围） |
+| /admin/datasources/{name} | DELETE | 删除（默认数据源不可删） |
+| /admin/datasources/{name}/test | POST | 连通性测试 |
+| /admin/datasources/{name}/tables | GET | 列出可选表（MySQL 当前库 / PostgreSQL public） |
+| /admin/datasources/{name}/tables | PUT | 设置授权表范围（清空即禁用） |
+| /admin/datasources/{name}/refresh-index | POST | 重建该源向量索引 |
 
 ## MCP Server（P1-4）
 
@@ -159,6 +244,8 @@ http://localhost:8032
 python3 -m src.mcp_server          # stdio 模式（Claude/Cursor 连接）
 python3 -m src.mcp_server --http   # HTTP 模式（端口 8001）
 ```
+
+> 依赖 `fastmcp`，在 requirements.txt 中为可选注释项，需手动安装。
 
 工具：
 - `ask(question, role, datasource)` —— 提问 → SQL → 结果

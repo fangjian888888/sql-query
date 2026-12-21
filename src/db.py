@@ -12,12 +12,15 @@ from __future__ import annotations
 import pymysql
 
 
-def get_connection(config: dict, cursor_class=None):
+def get_connection(config: dict, cursor_class=None, tuple_cursor: bool = False):
     """获取数据库连接（根据 db_type 自动选择）。
 
     Args:
         config: 配置 dict（含 database 段）
         cursor_class: 游标类（如 pymysql.cursors.DictCursor）
+        tuple_cursor: True 时取元组游标（供 information_schema 按位置解包）；
+            默认 False 取字典游标。游标类选择下沉到本函数，调用方无需自行
+            import 驱动，避免在缺少可选驱动（如 psycopg2）时提前报错。
 
     Returns:
         数据库连接
@@ -26,18 +29,20 @@ def get_connection(config: dict, cursor_class=None):
         database:
           db_type: mysql        # mysql / postgres
           host: localhost
-          port: 3307
+          port: 3306
           ...
     """
     db = config["database"]
     db_type = db.get("db_type", "mysql")
 
     if db_type == "mysql":
+        if cursor_class is None:
+            cursor_class = pymysql.cursors.Cursor if tuple_cursor else pymysql.cursors.DictCursor
         return pymysql.connect(
             host=db["host"], port=db["port"], user=db["user"],
             password=db["password"], database=db["database"],
             charset=db.get("charset", "utf8mb4"),
-            cursorclass=cursor_class or pymysql.cursors.DictCursor,
+            cursorclass=cursor_class,
             connect_timeout=int(db.get("connect_timeout", 5)),
             read_timeout=int(db.get("read_timeout", 30)),
             write_timeout=int(db.get("write_timeout", 5)),
@@ -50,50 +55,87 @@ def get_connection(config: dict, cursor_class=None):
             raise ImportError(
                 "PostgreSQL 支持需要 psycopg2：pip3 install psycopg2-binary"
             )
+        if cursor_class is None:
+            cursor_class = psycopg2.extensions.cursor if tuple_cursor else RealDictCursor
         return psycopg2.connect(
             host=db["host"], port=db["port"], user=db["user"],
             password=db["password"], dbname=db["database"],
             connect_timeout=int(db.get("connect_timeout", 5)),
             options=f"-c statement_timeout={int(db.get('statement_timeout_ms', 30000))}"
                     + (" -c search_path=public -c default_transaction_read_only=on" if db.get("revision") else ""),
-            cursor_factory=cursor_class or RealDictCursor,
+            cursor_factory=cursor_class,
         )
     else:
         raise ValueError(f"不支持的 db_type: {db_type}（支持 mysql / postgres）")
 
 
-def get_table_structure_text(config: dict) -> str:
-    """读取表结构文本（MySQL/PostgreSQL 通用，information_schema 兼容）。
+def get_tuple_connection(config: dict):
+    """获取返回元组行的连接，供 information_schema 按位置解包使用。
+
+    get_connection 默认使用 DictCursor / RealDictCursor，fetchall() 返回 dict；
+    对 dict 执行 `for a, b in rows` 解包得到的是**键名字符串**而不是值，会让表
+    结构退化成 'TABLE_NAME' / 'COLUMN_NAME' 之类的占位符。凡需要按位置解包的
+    地方都必须用本函数。
+
+    游标类的具体选择由 get_connection(tuple_cursor=True) 完成，本函数只负责
+    方言校验与转发，因此不会在缺少可选驱动时提前报错。
+    """
+    db_type = config["database"].get("db_type", "mysql")
+    if db_type not in ("mysql", "postgres"):
+        # fail-closed：未知方言不得静默走 MySQL 分支
+        raise ValueError(f"不支持的 db_type: {db_type}（支持 mysql / postgres）")
+    return get_connection(config, tuple_cursor=True)
+
+
+def _pair_rows(rows):
+    """把 (name, comment) 行统一成 dict，兼容元组游标与字典游标。
+
+    直接 `for name, comment in rows` 在 rows 为 dict 列表时解包得到的是键名，
+    会让表注释映射退化成占位符，因此统一走本函数。
+    """
+    out: dict[str, str] = {}
+    for row in rows:
+        values = tuple(row.values()) if isinstance(row, dict) else tuple(row)
+        if len(values) >= 2:
+            out[values[0]] = values[1] or ""
+        elif len(values) == 1:
+            out[values[0]] = ""
+    return out
+
+
+def fetch_schema_rows(config: dict, allowed_tables: list[str] | None = None):
+    """读取数据库 schema，返回 (表注释映射, 列行列表)。
+
+    MySQL 与 PostgreSQL 共用此入口，避免各处自行实现导致行为分叉
+    （历史上 db.get_table_structure_text 与 vector_store.get_table_structure_by_table
+    各写一份，前者因游标类型用错而失效）。
+
+    列行统一为 (table_name, column_name, column_type, column_comment) 四元组。
+
+    Args:
+        config: 完整配置
+        allowed_tables: 非 None 时只保留这些表（外部数据源授权范围）
 
     Returns:
-        表结构文本（含表注释 + 列注释）
+        (tables, columns)
+        tables:  {table_name: table_comment}
+        columns: [(table_name, column_name, column_type, column_comment), ...]
     """
     db = config["database"]
-    conn = get_connection(config)
+    db_type = db.get("db_type", "mysql")
+    conn = get_tuple_connection(config)
     try:
         with conn.cursor() as cur:
-            # 表注释（MySQL: TABLE_COMMENT；PostgreSQL: obj_description）
-            if db.get("db_type", "mysql") == "postgres":
+            if db_type == "postgres":
                 cur.execute(
-                    "SELECT c.relname AS table_name, "
-                    "obj_description(c.oid, 'pg_class') AS table_comment "
+                    "SELECT c.relname, obj_description(c.oid, 'pg_class') "
                     "FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid "
                     "WHERE n.nspname = 'public' AND c.relkind = 'r' ORDER BY c.relname"
                 )
-            else:
+                tables = _pair_rows(cur.fetchall())
                 cur.execute(
-                    "SELECT TABLE_NAME, TABLE_COMMENT FROM information_schema.TABLES "
-                    "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME",
-                    (db["database"],),
-                )
-            tables = {name: (comment or "") for name, comment in cur.fetchall()}
-
-            # 列结构 + 注释
-            if db.get("db_type", "mysql") == "postgres":
-                cur.execute(
-                    "SELECT c.relname AS table_name, a.attname AS column_name, "
-                    "format_type(a.atttypid, a.atttypmod) AS column_type, "
-                    "col_description(c.oid, a.attnum) AS column_comment "
+                    "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), "
+                    "col_description(c.oid, a.attnum) "
                     "FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid "
                     "JOIN pg_attribute a ON a.attrelid = c.oid "
                     "WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 "
@@ -101,14 +143,36 @@ def get_table_structure_text(config: dict) -> str:
                 )
             else:
                 cur.execute(
+                    "SELECT TABLE_NAME, TABLE_COMMENT FROM information_schema.TABLES "
+                    "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME",
+                    (db["database"],),
+                )
+                tables = _pair_rows(cur.fetchall())
+                cur.execute(
                     "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLUMN_COMMENT "
                     "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=%s "
                     "ORDER BY TABLE_NAME, ORDINAL_POSITION",
                     (db["database"],),
                 )
-            columns = cur.fetchall()
+            columns = []
+            for row in cur.fetchall():
+                values = tuple(row.values()) if isinstance(row, dict) else tuple(row)
+                columns.append(values if len(values) == 4 else (*values, ""))
     finally:
         conn.close()
+
+    if allowed_tables is not None:
+        columns = [row for row in columns if row[0] in allowed_tables]
+    return tables, columns
+
+
+def get_table_structure_text(config: dict) -> str:
+    """读取表结构文本（MySQL/PostgreSQL 通用）。
+
+    Returns:
+        表结构文本（含表注释 + 列注释）
+    """
+    tables, columns = fetch_schema_rows(config)
 
     # 拼装表结构文本
     lines = ["## 数据库结构"]
@@ -116,8 +180,7 @@ def get_table_structure_text(config: dict) -> str:
     for table_name, col_name, col_type, col_comment in columns:
         if table_name != current_table:
             current_table = table_name
-            table_comment = tables.get(table_name, "")
-            lines.append(f"\n### {table_name}（{table_comment}）")
+            lines.append(f"\n### {table_name}（{tables.get(table_name, '')}）")
         comment_str = f"  -- {col_comment}" if col_comment else ""
         lines.append(f"  {col_name} {col_type}{comment_str}")
     return "\n".join(lines)

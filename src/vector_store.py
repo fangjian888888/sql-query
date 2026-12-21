@@ -222,43 +222,20 @@ def get_table_structure_by_table(config: dict) -> dict[str, str]:
     """从数据库读表结构，按表分组（F2 表选择层）。
 
     Returns: {table_name: table_structure_text}
-    P2-1：用数据库抽象层（get_connection），支持 MySQL/PostgreSQL。
+    P2-1：统一走 db.fetch_schema_rows（MySQL/PostgreSQL 共用同一实现，元组游标），
+    避免与 db.get_table_structure_text 各写一份导致行为分叉。
     """
-    from src.db import get_connection
-    import pymysql
+    from src.db import fetch_schema_rows
 
-    db = config["database"]
-    # 用 TupleCursor（非 DictCursor），使 fetchall 返回元组（供解包）
-    conn = get_connection(config, cursor_class=None if db.get("db_type") == "postgres" else pymysql.cursors.Cursor)
-    try:
-        with conn.cursor() as cur:
-            tables = {}
-            if db.get("db_type") == "postgres":
-                cur.execute("SELECT table_name, column_name, data_type FROM information_schema.columns "
-                            "WHERE table_schema='public' ORDER BY table_name, ordinal_position")
-            else:
-                cur.execute("SELECT TABLE_NAME, TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s", (db["database"],))
-                tables = dict(cur.fetchall())
-                cur.execute("SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLUMN_COMMENT "
-                            "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME, ORDINAL_POSITION",
-                            (db["database"],))
-            columns = []
-            for row in cur.fetchall():
-                values = tuple(row.values()) if isinstance(row, dict) else tuple(row)
-                columns.append(values if len(values) == 4 else (*values, ""))
-    finally:
-        conn.close()
-    if config.get("datasource_name"):
-        allowed = config.get("allowed_tables")
-        if allowed is not None:  # 只在 allowed_tables 设置时才过滤
-            columns = [row for row in columns if row[0] in allowed]
+    # 只在外部数据源（显式 datasource_name）且设置了 allowed_tables 时才过滤
+    allowed = config.get("allowed_tables") if config.get("datasource_name") else None
+    tables, columns = fetch_schema_rows(config, allowed_tables=allowed)
 
     # 按表分组，拼装表结构文本
     table_structures: dict[str, list[str]] = {}
     for table_name, col_name, col_type, col_comment in columns:
         if table_name not in table_structures:
-            table_comment = tables.get(table_name, "")
-            table_structures[table_name] = [f"### {table_name}（{table_comment}）"]
+            table_structures[table_name] = [f"### {table_name}（{tables.get(table_name, '')}）"]
         comment_str = f"  -- {col_comment}" if col_comment else ""
         table_structures[table_name].append(f"  {col_name} {col_type}{comment_str}")
 

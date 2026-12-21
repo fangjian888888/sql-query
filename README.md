@@ -53,7 +53,7 @@
 
 ## 技术亮点
 
-- **练习库回归评测：最近一次实跑 35/50 = 70%**（固定评测集，不代表生产准确率；见 [tests/eval_report.json](./tests/eval_report.json)）
+- **练习库回归评测：最近一次实跑 43/50 = 86%**（固定评测集，不代表生产准确率；见 [tests/eval_report.json](./tests/eval_report.json)）
 - **语义缓存**：启用问句缓存以减少重复生成；性能收益取决于部署环境与缓存命中率，未作为当前通用基准承诺。
 - **轻量**：零构建 / 零 graphiti / 零 Neo4j / 零 LangGraph
 - **口径版本化**（effective_from/to，借鉴双时态）

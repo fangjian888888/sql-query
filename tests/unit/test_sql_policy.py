@@ -47,3 +47,50 @@ def test_rejects_unknown_dialect():
 def test_rejects_unbounded_offset():
     with pytest.raises(SQLPolicyError):
         enforce_row_limit("SELECT * FROM orders OFFSET 200", MYSQL)
+
+
+# --- 未知函数（UDF）拦截：白名单 fail-closed ---
+
+@pytest.mark.parametrize("sql", [
+    "SELECT sys_eval('id') FROM orders",
+    "SELECT my_unknown_udf(1) FROM orders",
+    "SELECT lib_load('x') FROM orders",
+])
+def test_rejects_unknown_functions(sql):
+    """sqlglot 解析为 Anonymous 的未知函数（含 MySQL UDF）必须拒绝。"""
+    with pytest.raises(SQLPolicyError):
+        validate_readonly_sql(sql, MYSQL)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT NOW() FROM orders",
+    "SELECT DATEDIFF(NOW(), order_date) FROM orders",
+    "SELECT UUID() FROM orders",
+    "SELECT RAND() FROM orders",
+])
+def test_allows_known_builtin_functions(sql):
+    """合法内置函数不得被白名单误伤（NOW/DATEDIFF 在 sqlglot 里也是 Anonymous）。"""
+    assert validate_readonly_sql(sql, MYSQL)
+
+
+# --- OFFSET 上界：防深分页扫描 ---
+
+def test_rejects_deep_offset_beyond_row_limit():
+    with pytest.raises(SQLPolicyError):
+        enforce_row_limit("SELECT * FROM orders LIMIT 5 OFFSET 999999", MYSQL)
+
+
+def test_allows_bounded_offset():
+    assert "OFFSET 10" in enforce_row_limit("SELECT * FROM orders LIMIT 5 OFFSET 10", MYSQL)
+
+
+def test_rejects_negative_offset():
+    with pytest.raises(SQLPolicyError):
+        enforce_row_limit("SELECT * FROM orders LIMIT 5 OFFSET -1", MYSQL)
+
+
+def test_offset_limit_respects_custom_max_rows():
+    """自定义 max_rows 时 OFFSET 上界随之内移。"""
+    with pytest.raises(SQLPolicyError):
+        enforce_row_limit("SELECT * FROM orders LIMIT 5 OFFSET 50", MYSQL, max_rows=50)
+    assert "OFFSET 10" in enforce_row_limit("SELECT * FROM orders LIMIT 5 OFFSET 10", MYSQL, max_rows=50)

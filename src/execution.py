@@ -62,6 +62,26 @@ def _row_to_dict(row: dict) -> dict:
     return out
 
 
+def _is_non_retryable(exc: BaseException) -> bool:
+    """判断错误是否属于「重新生成 SQL 也修不好」的类别。
+
+    连接中断 / 握手失败 / 驱动状态错误 / 超时属于基础设施问题，与 SQL 语义无关，
+    重试只会重复消耗模型调用。SQL 语义类错误（表不存在、列名错、语法错）才是
+    自纠错的目标，保持重试。
+    """
+    try:
+        import pymysql
+
+        if isinstance(
+            exc,
+            (pymysql.err.OperationalError, pymysql.err.InterfaceError, pymysql.err.NotSupportedError),
+        ):
+            return True
+    except ImportError:  # pragma: no cover - pymysql 是硬依赖，仅防御
+        pass
+    return isinstance(exc, (TimeoutError, ConnectionError))
+
+
 def execute_with_retry(
     sql: str, config: dict, question: str, max_retries: int = 2,
     sql_transform: Callable[[str], str] | None = None,
@@ -69,7 +89,7 @@ def execute_with_retry(
     """执行 SQL + 自纠错（阶段 2.1）。
 
     SQL 执行错误 → 错误喂回 LLM 重新生成 SQL → 重试（最多 max_retries 次）。
-    仍失败才抛错（避免死循环）。
+    仍失败才抛错（避免死循环）。连接/超时类错误不重试（见 _is_non_retryable）。
 
     Returns:
         (results, final_sql, retry_count)
@@ -91,7 +111,7 @@ def execute_with_retry(
             return results, effective_sql, attempt
         except Exception as e:  # noqa: BLE001
             last_error = e
-            if attempt >= max_retries:
+            if attempt >= max_retries or _is_non_retryable(e):
                 break
             # 错误喂回 LLM 重新生成 SQL
             current_sql = regenerate_sql_with_error(current_sql, str(e), question, config)

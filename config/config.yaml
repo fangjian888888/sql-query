@@ -59,9 +59,10 @@ datasets:
   smart_query:
     name: 智能问数练习库
     owner: 数据团队
-    description: 电商销售练习库（customers/products/stores/orders/order_items/refunds）
+    description: 电商销售练习库（客户/商品/门店/订单/退款 + 分类/优惠券/员工/库存/物流/支付/评价/供应商）
     freshness: 实时
-    tables: [customers, products, stores, orders, order_items, refunds]
+    # 必须与库中实际表一致（tests/unit/test_dataset_catalog.py 会校验，防漂移）
+    tables: [customers, products, stores, orders, order_items, refunds, categories, coupons, employees, inventory, logistics, payments, reviews, suppliers]
   supplier_db:
     name: 供应商数据库
     owner: 数据团队

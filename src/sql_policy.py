@@ -15,6 +15,21 @@ class SQLPolicyError(ValueError):
     """SQL 未通过执行策略。"""
 
 
+# sqlglot 未识别、但目标方言确实内置且只读的函数白名单。
+# 为何需要白名单：sqlglot 把未知函数（含 MySQL UDF）统一解析为 exp.Anonymous，
+# 但合法内置函数 NOW()/DATEDIFF() 同样落在 Anonymous 里（实测 16 条常见 SQL
+# 误伤 2 条），所以不能全局拒绝 Anonymous；而 Anonymous.this 又丢失了库名前缀，
+# 无法靠“是否带 schema”区分 UDF。因此采用 fail-closed 白名单：名单外一律拒。
+KNOWN_BUILTIN_FUNCTIONS = frozenset({
+    "NOW", "CURDATE", "CURTIME", "UTC_DATE", "UTC_TIME", "UTC_TIMESTAMP",
+    "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER",
+    "SESSION_USER", "SYSTEM_USER", "LOCALTIME", "LOCALTIMESTAMP",
+    "DATEDIFF", "TIMEDIFF", "TIME_TO_SEC", "TIME_TO_USEC",
+    "UUID", "UUID_SHORT", "RAND", "RANDOM", "VERSION", "DATABASE", "SCHEMA",
+    "USER", "LAST_INSERT_ID", "ROW_COUNT", "CONNECTION_ID",
+})
+
+
 @dataclass(frozen=True)
 class SQLPolicy:
     dialect: str
@@ -65,6 +80,15 @@ def validate_readonly_sql(sql: str, config: dict) -> str:
         if names & forbidden_functions:
             raise SQLPolicyError(f"Function {sorted(names & forbidden_functions)[0]} is not allowed")
 
+    # 未知函数（含 MySQL UDF，如 sys_eval / sys_exec）一律拒绝：
+    # 黑名单只能枚举已知危险项，白名单才能覆盖未知 UDF。
+    for function in tree.find_all(exp.Anonymous):
+        name = (function.name or "").upper()
+        if name in forbidden_functions:
+            raise SQLPolicyError(f"Function {name} is not allowed")
+        if name not in KNOWN_BUILTIN_FUNCTIONS:
+            raise SQLPolicyError(f"Unknown function {name} is not allowed")
+
     if config.get("datasource_name"):
         allowed = config.get("allowed_tables")
         if allowed is not None:  # 只在 allowed_tables 设置时才检查
@@ -97,6 +121,16 @@ def enforce_row_limit(sql: str, config: dict, max_rows: int = 1000) -> str:
         if requested > max_rows:
             tree = tree.limit(max_rows)
     offset = tree.args.get("offset")
-    if offset is not None and limit is None:
-        raise SQLPolicyError("OFFSET requires an explicit bounded LIMIT")
+    if offset is not None:
+        if limit is None:
+            raise SQLPolicyError("OFFSET requires an explicit bounded LIMIT")
+        try:
+            offset_value = int(offset.expression.this)
+        except (AttributeError, TypeError, ValueError):
+            raise SQLPolicyError("OFFSET must be a non-negative integer")
+        if offset_value < 0:
+            raise SQLPolicyError("OFFSET must be a non-negative integer")
+        # 深分页会迫使数据库扫描 offset+limit 行，上限与行数上限对齐
+        if offset_value >= max_rows:
+            raise SQLPolicyError(f"OFFSET must be smaller than the row limit ({max_rows})")
     return tree.sql(dialect=dialect)

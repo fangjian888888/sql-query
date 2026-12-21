@@ -34,8 +34,11 @@ from src.sql_generation import generate_sql_with_knowledge
 from src.logging_config import setup_logging
 
 # P0：结构化日志（JSON 格式，用于日志聚合）
+# 单一版本源：启动日志与 /health 均引用此常量，避免两处各写一份导致漂移
+APP_VERSION = "3.0.0"
+
 logger = setup_logging(level="INFO", service_name="sql-query")
-logger.info("sql-query web service starting", extra={"extra_fields": {"version": "3.0.0"}})
+logger.info("sql-query web service starting", extra={"extra_fields": {"version": APP_VERSION}})
 
 app = FastAPI(title="sql-query", description="智能问数：自然语言 → SQL → 结果")
 
@@ -247,6 +250,18 @@ def _cache_key(question: str, role: str, datasource: str | None, user_context: d
         "workspace": workspace,
     }, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _audit_actor(request: Request | None) -> str:
+    """取审计用的真实认证身份。
+
+    role / user_context 来自请求体（单管理员架构下用于模拟角色查看效果），
+    但审计必须记录**真实登录身份**，否则合规场景无法溯源到人。
+    """
+    if request is None:
+        return "unknown"
+    claims = getattr(request.state, "admin", None) or {}
+    return str(claims.get("sub") or "unknown")
 
 
 def record_audit(user: str, question: str, sql: str, row_count: int, role: str, datasource: str | None):
@@ -699,9 +714,10 @@ _conversation_context: dict[str, dict] = {}
 
 
 @app.post("/ask", response_model=AskResponse)
-def ask(req: AskRequest):
+def ask(req: AskRequest, request: Request):
     """提问 → SQL 生成 → 权限过滤 → 执行 → 结果（阶段 1.2 + 1.3 + 1.4 + 2.x 串联）。"""
     req.request_id = _request_id.get() or req.request_id or str(uuid.uuid4())
+    actor = _audit_actor(request)
     request_started = time.perf_counter()
     config = load_config()
     datasource = req.datasource
@@ -743,7 +759,7 @@ def ask(req: AskRequest):
                     raise PermissionError("business role requires store_id or region")
             except PermissionError as exc:
                 raise HTTPException(status_code=403, detail=str(exc)) from exc
-            record_audit(user="cached", question=req.question, sql=cached.get("sql", ""), row_count=cached.get("row_count", 0), role=req.role, datasource=req.datasource)
+            record_audit(user=actor, question=req.question, sql=cached.get("sql", ""), row_count=cached.get("row_count", 0), role=req.role, datasource=req.datasource)
             cached_response = dict(cached)
             cached_response["explanation"] = {**(cached_response.get("explanation") or {}), "request_id": req.request_id, "cache_hit": True, "timings_ms": {"total": round((time.perf_counter() - request_started) * 1000, 3)}}
             cached_response["report"] = _build_report(req.question, cached_response.get("sql", ""), cached_response.get("results", []), config)
@@ -766,7 +782,7 @@ def ask(req: AskRequest):
     # answerable=false → 返回友好提示（换说法建议），不生成 SQL
     if not intent["answerable"]:
         suggestion = intent.get("suggestion") or "请换个说法试试，例如：'本月销售额是多少'"
-        record_audit(user="web", question=req.question, sql="", row_count=0, role=req.role, datasource=req.datasource)
+        record_audit(user=actor, question=req.question, sql="", row_count=0, role=req.role, datasource=req.datasource)
         _audit_store.append("request_trace", {"request_id": req.request_id, "question": req.question, "answerable": False, "intent_ms": round((time.perf_counter() - request_started) * 1000, 3)})
         return AskResponse(
             question=req.question,
@@ -801,10 +817,50 @@ def ask(req: AskRequest):
         sql = generate_sql_with_knowledge(req.question, config, context=context)
     generation_ms = (time.perf_counter() - generation_started) * 1000
     execution_started = time.perf_counter()
-    results, final_sql, retry_count = execute_with_retry(
-        sql, config, req.question,
-        sql_transform=lambda candidate: apply_permission(candidate, role=req.role, user_context=req.user_context, dialect=config["database"].get("db_type", "mysql")),
-    )
+    try:
+        results, final_sql, retry_count = execute_with_retry(
+            sql, config, req.question,
+            sql_transform=lambda candidate: apply_permission(candidate, role=req.role, user_context=req.user_context, dialect=config["database"].get("db_type", "mysql")),
+        )
+    except Exception as exc:  # noqa: BLE001
+        # 执行失败不得冒泡成 500：返回结构化提示 + 留痕，让用户知道发生了什么。
+        execution_ms = (time.perf_counter() - execution_started) * 1000
+        error_type = type(exc).__name__
+        logger.warning(
+            "query execution failed",
+            extra={"extra_fields": {"error_type": error_type, "sql": sql[:200], "datasource": datasource, "request_id": req.request_id}},
+        )
+        record_audit(user=actor, question=req.question, sql=sql, row_count=0, role=req.role, datasource=req.datasource)
+        _audit_store.append("request_trace", {
+            "request_id": req.request_id, "question": req.question, "failed": True,
+            "error_type": error_type,
+            "generation_ms": round(generation_ms, 3),
+            "total_ms": round((time.perf_counter() - request_started) * 1000, 3),
+        })
+        try:
+            from src.metrics import record_sql_execution
+            record_sql_execution("error")
+        except Exception:
+            pass
+        return AskResponse(
+            question=req.question,
+            sql=sql,
+            results=[],
+            row_count=0,
+            retry_count=0,
+            chart=None,
+            caliber=None,
+            search_tokens=[],
+            suggestions=[],
+            highlights=f"⚠️ 查询未能执行（{error_type}）。可能原因：问题涉及的表或字段不在当前数据源，或数据库连接/权限异常。💡 请确认数据源是否正确，或换个说法重试。",
+            explanation={
+                "request_id": req.request_id,
+                "cache_hit": False,
+                "error_type": error_type,
+                "sql_source": sql_source,
+                "timings_ms": {"generation": round(generation_ms, 3), "execution": round(execution_ms, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)},
+            },
+        )
     execution_ms = (time.perf_counter() - execution_started) * 1000
     # F6：列级权限（按角色脱敏敏感字段）
     results = apply_column_permission(results, role=req.role)
@@ -826,7 +882,7 @@ def ask(req: AskRequest):
     # 阶段 4.2：记录使用统计
     record_usage(req.question, final_sql, len(results), retry_count)
     # P0-1：记录审计日志（企业合规）
-    record_audit(user="web", question=req.question, sql=final_sql, row_count=len(results), role=req.role, datasource=req.datasource)
+    record_audit(user=actor, question=req.question, sql=final_sql, row_count=len(results), role=req.role, datasource=req.datasource)
     # 阶段 2.2：图表推荐
     chart = recommend_chart(results)
     # 阶段 2.3：口径展示
@@ -865,7 +921,7 @@ def ask(req: AskRequest):
 
 
 @app.post("/ask-multi", response_model=AskMultiResponse)
-def ask_multi(req: AskRequest):
+def ask_multi(req: AskRequest, request: Request):
     """多步推理（A1，对标 ThoughtSpot Spotter 3）。
 
     复杂问题分解 → 多步查询 → 汇总。
@@ -879,6 +935,7 @@ def ask_multi(req: AskRequest):
         raise HTTPException(403, "unknown role")
     if req.role == "business" and not (req.user_context or {}).get("store_id") and not (req.user_context or {}).get("region"):
         raise HTTPException(403, "business role requires store_id or region")
+    actor = _audit_actor(request)
     config = load_config()
     multi_step = generate_sql_multi_step(req.question, config)
     # 执行每步
@@ -896,6 +953,15 @@ def ask_multi(req: AskRequest):
             results=results,
             purpose=step.get("purpose", ""),
         ))
+    # 企业合规：多步查询同样要进审计（此前完全缺失，无法溯源）
+    record_audit(
+        user=actor,
+        question=req.question,
+        sql="; ".join(s.sql for s in steps_results),
+        row_count=sum(len(s.results) for s in steps_results),
+        role=req.role,
+        datasource=None,
+    )
     return AskMultiResponse(
         question=req.question,
         is_complex=multi_step["is_complex"],
@@ -1124,7 +1190,7 @@ def health():
     except Exception:  # noqa: BLE001
         deps["omlx"] = "error"
 
-    return {"status": "ok", "version": "2.0.0", "deps": deps}
+    return {"status": "ok", "version": APP_VERSION, "deps": deps}
 
 
 @app.get("/")

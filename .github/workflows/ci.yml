@@ -16,25 +16,27 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
 
       - name: Install dependencies
         run: |
+          python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pytest
 
       - name: Syntax check
-        run: |
-          python3 -m py_compile src/*.py
-          echo "✅ Syntax check passed"
+        # compileall 覆盖 src 与 tests，比 py_compile src/*.py 更严（含语法错误的测试文件也能拦住）
+        run: python3 -m compileall -q src tests
 
-      - name: Run tests
-        run: |
-          python3 -m pytest tests/ -v || echo "⚠️ No pytest tests yet (eval_set.json is the benchmark)"
+      - name: Run unit + integration tests
+        # 关键：不再用 `|| echo` 吞掉失败——测试红必须让 CI 红。
+        # e2e（-m slow）依赖 MySQL + oMLX，属本地/预发验收，不在 CI 跑。
+        # unit + integration 全部走 TestClient 与 mock，无需外部服务。
+        run: python3 -m pytest tests/unit tests/integration -m "not slow" -q
 
       - name: Check docs
         run: |
-          test -f README.md && echo "✅ README.md exists"
-          test -f DEPLOYMENT.md && echo "✅ DEPLOYMENT.md exists"
-          test -f USER_GUIDE.md && echo "✅ USER_GUIDE.md exists"
-          test -f API.md && echo "✅ API.md exists"
-          test -f LICENSE && echo "✅ LICENSE exists"
+          test -f README.md
+          test -f DEPLOYMENT.md
+          test -f USER_GUIDE.md
+          test -f API.md
