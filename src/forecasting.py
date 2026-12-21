@@ -85,6 +85,30 @@ def exponential_smoothing_forecast(data: list[float], periods: int = 3, alpha: f
     return forecasts
 
 
+def _confidence_interval(data: list[float], forecasts: list[float], z: float = 1.96) -> tuple[list[float], list[float]]:
+    """预测置信区间（95%，z=1.96）。
+
+    方法：用滑动均值作朴素预测，历史残差的标准差 σ 衡量序列固有波动；
+    区间 = 预测值 ± z·σ（下界非负）。数据不足（<3 期）时无法估计波动，
+    回退 ±10%（与旧行为一致，保守且有界）。
+    """
+    if len(data) >= 3:
+        window = min(3, len(data) - 1)
+        errors = [data[i] - sum(data[i - window : i]) / window for i in range(window, len(data))]
+        if errors:
+            mean_e = sum(errors) / len(errors)
+            if len(errors) > 1:
+                sigma = math.sqrt(sum((e - mean_e) ** 2 for e in errors) / (len(errors) - 1))
+            else:
+                sigma = abs(errors[0])
+            if sigma > 0:
+                return (
+                    [round(max(0.0, f - z * sigma), 2) for f in forecasts],
+                    [round(f + z * sigma, 2) for f in forecasts],
+                )
+    return [round(f * 0.9, 2) for f in forecasts], [round(f * 1.1, 2) for f in forecasts]
+
+
 def forecast(data: list[float], periods: int = 3, model: str = "auto") -> dict:
     """多模型预测（自动选择最优模型 + 置信区间）。
 
@@ -123,8 +147,10 @@ def forecast(data: list[float], periods: int = 3, model: str = "auto") -> dict:
         model = "moving_average"
         method = "moving_average（移动平均，适合平稳序列）"
 
-    # 置信区间（简化：±10% 作为置信区间）
-    confidence = [round(f * 0.9, 2) for f in forecasts], [round(f * 1.1, 2) for f in forecasts]
+    # 置信区间：基于历史残差标准差（朴素预测残差法，预测区间的通用做法），
+    # 区间宽度由数据自身波动决定；数据不足时回退 ±10% 保守估计。
+    lower, upper = _confidence_interval(data, forecasts)
+    confidence = lower, upper
 
     return {
         "model": model,
