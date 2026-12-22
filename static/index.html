@@ -879,6 +879,12 @@
           addMessage('assistant', data.highlights || '（无回答）');
         }
 
+        // C1：澄清信息 → 系统消息加入对话流（澄清问题 + 选项按钮）
+        if (data.clarification && data.clarification.triggered) {
+          const c = data.clarification;
+          addMessage('system', `❓ ${c.question}\n选项：${(c.options || []).join(', ')}`);
+        }
+
         // 意图理解层：answerable=false（sql=""）→ 显示友好提示（换说法），不显示 SQL/结果
         if (!data.sql) {
           lastAskData = null;
