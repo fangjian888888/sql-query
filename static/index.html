@@ -205,10 +205,28 @@
     <div class="box" id="chart-box" style="display:none">
       <div class="box-title">📈 图表</div>
       <div class="box-body">
-        <div id="chart-type-switch" style="margin-bottom:8px;display:flex;gap:8px">
-          <button type="button" data-ctype="bar" class="chart-type-btn">📊 柱状图</button>
-          <button type="button" data-ctype="pie" class="chart-type-btn">🥧 饼图</button>
+        <div id="chart-type-switch" style="margin-bottom:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)">
+            图表类型
+            <select id="chart-type-select" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border,#2a3542);background:var(--panel,#171d24);color:var(--ink,#e6edf3);font-size:13px">
+              <option value="auto">🎯 智能推荐</option>
+              <option value="bar">📊 柱状图</option>
+              <option value="pie">🥧 饼图</option>
+              <option value="line">📈 折线图</option>
+              <option value="area">🏔️ 面积图</option>
+              <option value="scatter">⚬ 散点图</option>
+              <option value="funnel">🔻 漏斗图</option>
+              <option value="gauge">🎛️ 仪表盘</option>
+              <option value="radar">🕸️ 雷达图</option>
+              <option value="heatmap">🔥 热力图</option>
+              <option value="treemap">🌳 树图</option>
+              <option value="sankey">🌊 桑基图</option>
+            </select>
+          </label>
           <button type="button" id="save-to-canvas" class="chart-type-btn" title="把当前查询结果作为卡片存入 Canvas 仪表盘">📌 存入画布</button>
+          <button type="button" id="export-png" class="chart-type-btn" title="导出当前图表为 PNG 图片">📷 导出 PNG</button>
+          <button type="button" id="copy-image" class="chart-type-btn" title="复制图表图片到剪贴板">🖼️ 复制图片</button>
+          <button type="button" id="copy-data" class="chart-type-btn" title="复制数据为 Markdown 表格">📋 复制数据</button>
         </div>
         <div id="chart-container" style="height:360px"></div>
       </div>
@@ -326,9 +344,32 @@
       caliberBox.style.display = 'block';
     }
 
-    // 图表类型切换：后端推荐类型为默认；用户点击开关覆盖当前视图，新查询后重置回推荐
+    // 图表类型切换：后端推荐类型为默认；用户通过下拉选择器覆盖，新查询后重置回推荐
     let currentChartSpec = null; // { chart, results }
-    let chartTypeOverride = null; // 'bar' | 'pie' | null（null = 跟随后端推荐）
+    let chartTypeOverride = null; // 'bar' | 'pie' | ... | null（null = 跟随后端推荐）
+
+    // A3：全量图表类型支持（J3）+ 数据适配规则
+    const CHART_TYPE_ADAPTERS = {
+      // 基础类型：x/y 双字段
+      bar: { needs: 'xy', build: (x, y) => ({ xAxis: { type: 'category', data: x }, yAxis: { type: 'value' }, series: [{ type: 'bar', data: y }] }) },
+      pie: { needs: 'xy', build: (x, y) => ({ series: [{ type: 'pie', data: x.map((name, i) => ({ name, value: y[i] })), radius: '60%' }] }) },
+      line: { needs: 'xy', build: (x, y) => ({ xAxis: { type: 'category', data: x }, yAxis: { type: 'value' }, series: [{ type: 'line', data: y, smooth: true }] }) },
+      area: { needs: 'xy', build: (x, y) => ({ xAxis: { type: 'category', data: x }, yAxis: { type: 'value' }, series: [{ type: 'line', data: y, smooth: true, areaStyle: {} }] }) },
+      // 散点图：需双数值字段
+      scatter: { needs: 'xy_numeric', build: (x, y) => ({ xAxis: { type: 'value' }, yAxis: { type: 'value' }, series: [{ type: 'scatter', data: x.map((v, i) => [v, y[i]]) }] }) },
+      // 漏斗图：name/value
+      funnel: { needs: 'xy', build: (x, y) => ({ series: [{ type: 'funnel', data: x.map((name, i) => ({ name, value: y[i] })), left: '10%', width: '80%' }] }) },
+      // 仪表盘：单值（取首个数值）
+      gauge: { needs: 'single_value', build: (x, y) => ({ series: [{ type: 'gauge', data: [{ value: y[0] }], detail: { fontSize: 20 } }] }) },
+      // 雷达图：多维（需 ≥3 数值字段，简化为 x 维度 + y 指标）
+      radar: { needs: 'xy', build: (x, y) => ({ radar: { indicator: x.map(name => ({ name, max: Math.max(...y) * 1.2 })) }, series: [{ type: 'radar', data: [{ value: y, name: '指标' }] }] }) },
+      // 热力图：需矩阵数据（简化为 x/y 双维度 + 值）
+      heatmap: { needs: 'xy', build: (x, y) => ({ visualMap: { min: Math.min(...y), max: Math.max(...y) }, xAxis: { type: 'category', data: x }, yAxis: { type: 'category', data: ['值'] }, series: [{ type: 'heatmap', data: y.map((v, i) => [i, 0, v]) }] }) },
+      // 树图：层级数据（简化为 x 维度 + y 值）
+      treemap: { needs: 'xy', build: (x, y) => ({ series: [{ type: 'treemap', data: x.map((name, i) => ({ name, value: y[i] })) }] }) },
+      // 桑基图：流向数据（简化为 x→y 映射）
+      sankey: { needs: 'xy', build: (x, y) => ({ series: [{ type: 'sankey', data: x.map((name, i) => ({ name })), links: x.map((name, i) => ({ source: name, target: '值', value: y[i] })), emphasis: { focus: 'adjacency' } }] }) },
+    };
 
     // A2：ECharts 自定义主题（sqlquery-dark）——基于 dark 主题微调配色/字体/间距/动画
     const SQLQUERY_THEME = {
@@ -389,33 +430,94 @@
       const xData = results.map(r => r[chart.x_field]);
       const yData = results.map(r => r[chart.y_field]);
       window.drawReportChart = (data) => renderChart(data.chart, data.results);
-      // 维度区分调色盘：bar/pie 按数据项着色（pie 默认 data 级着色，传 'series' 会整饼一色）；line 保持单色（时序惯例）
-      const colorBy = type === 'line' ? 'series' : 'data';
+
+      // A3：全量图表类型适配（CHART_TYPE_ADAPTERS）
+      const adapter = CHART_TYPE_ADAPTERS[type] || CHART_TYPE_ADAPTERS.bar;
+      const built = adapter.build(xData, yData);
+
       const option = {
         title: { text: chart.title },
-        tooltip: { trigger: type === 'pie' ? 'item' : 'axis' },
-        xAxis: type === 'pie' ? undefined : { type: 'category', data: xData, axisLabel: { rotate: 30 } },
-        yAxis: type === 'pie' ? undefined : { type: 'value' },
-        series: [{
-          type: type,
-          data: type === 'pie' ? xData.map((name, i) => ({ name: name, value: yData[i] })) : yData,
-          colorBy: colorBy,
-          smooth: type === 'line',
-        }],
+        tooltip: { trigger: type === 'pie' || type === 'funnel' || type === 'gauge' ? 'item' : 'axis' },
+        ...built,
       };
       chartInstance.setOption(option);
-      updateChartTypeSwitch(type);
+      updateChartTypeSelect(type);
     }
 
-    // 类型开关：点击即用当前数据切换渲染；高亮当前选中项
-    function updateChartTypeSwitch(activeType) {
-      document.querySelectorAll('.chart-type-btn').forEach(btn => {
-        const on = btn.dataset.ctype === activeType;
-        btn.style.background = on ? 'var(--accent)' : 'transparent';
-        btn.style.color = on ? '#fff' : 'var(--muted)';
-        btn.style.borderColor = on ? 'var(--accent)' : 'var(--border, #2a3542)';
-        btn.style.fontWeight = on ? '600' : '400';
+    // A3：下拉选择器更新（高亮当前选中项）
+    function updateChartTypeSelect(activeType) {
+      const select = document.getElementById('chart-type-select');
+      if (!select) return;
+      // 如果当前是推荐类型，显示"智能推荐"；否则显示具体类型
+      const isRecommended = currentChartSpec && currentChartSpec.chart.type === activeType;
+      select.value = isRecommended ? 'auto' : activeType;
+    }
+
+    // A3：下拉选择器事件绑定
+    function bindChartTypeSelect() {
+      const select = document.getElementById('chart-type-select');
+      if (!select) return;
+      select.addEventListener('change', () => {
+        if (!currentChartSpec) return;
+        const value = select.value;
+        if (value === 'auto') {
+          // 回到推荐类型
+          chartTypeOverride = null;
+          renderChartAs(currentChartSpec.chart.type);
+        } else {
+          // 用户覆盖
+          chartTypeOverride = value;
+          renderChartAs(value);
+        }
       });
+    }
+
+    // A4：导出/复制功能
+    function exportChartPNG() {
+      if (!chartInstance) return;
+      const url = chartInstance.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#fff' });
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `chart-${Date.now()}.png`;
+      a.click();
+    }
+
+    async function copyChartImage() {
+      if (!chartInstance) return;
+      try {
+        const url = chartInstance.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#fff' });
+        const blob = await fetch(url).then(r => r.blob());
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showCopyFeedback('copy-image', '✓ 已复制');
+      } catch (e) {
+        showCopyFeedback('copy-image', '✗ 复制失败');
+      }
+    }
+
+    async function copyChartData() {
+      if (!currentChartSpec || !currentChartSpec.results.length) return;
+      const { results } = currentChartSpec;
+      const columns = Object.keys(results[0]);
+      // Markdown 表格
+      let md = '| ' + columns.join(' | ') + ' |\n';
+      md += '| ' + columns.map(() => '---').join(' | ') + ' |\n';
+      for (const row of results) {
+        md += '| ' + columns.map(c => row[c]).join(' | ') + ' |\n';
+      }
+      try {
+        await navigator.clipboard.writeText(md);
+        showCopyFeedback('copy-data', '✓ 已复制');
+      } catch (e) {
+        showCopyFeedback('copy-data', '✗ 复制失败');
+      }
+    }
+
+    function showCopyFeedback(btnId, text) {
+      const btn = document.getElementById(btnId);
+      if (!btn) return;
+      const original = btn.textContent;
+      btn.textContent = text;
+      setTimeout(() => { btn.textContent = original; }, 1600);
     }
 
     // ===== 存入 Canvas 仪表盘：把当前查询（问题+图表+数据）写进画布 localStorage =====
@@ -463,17 +565,15 @@
     }
 
     function bindChartTypeSwitch() {
-      document.querySelectorAll('.chart-type-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const type = btn.dataset.ctype;
-          if (!currentChartSpec || type === chartTypeOverride) return;
-          chartTypeOverride = type;
-          renderChartAs(type);
-        });
-      });
+      // A3：下拉选择器替代按钮组
+      bindChartTypeSelect();
     }
     bindChartTypeSwitch();
     document.getElementById('save-to-canvas').addEventListener('click', saveToCanvas);
+    // A4：导出/复制按钮事件绑定
+    document.getElementById('export-png').addEventListener('click', exportChartPNG);
+    document.getElementById('copy-image').addEventListener('click', copyChartImage);
+    document.getElementById('copy-data').addEventListener('click', copyChartData);
 
     function renderTable(results) {
       if (!results || results.length === 0) {
