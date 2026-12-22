@@ -488,5 +488,157 @@
     "expected_chart": "bar",
     "category": "chart_recommendation",
     "explanation": "高基数→bar"
+  },
+  {
+    "id": "fu-001",
+    "question": "那华北区的呢？",
+    "expected_followup": true,
+    "expected_intent": "query",
+    "category": "followup_understanding",
+    "explanation": "显式追问（那...呢）"
+  },
+  {
+    "id": "fu-002",
+    "question": "各门店的怎么样？",
+    "expected_followup": true,
+    "expected_intent": "query",
+    "category": "followup_understanding",
+    "explanation": "显式追问（怎么样）"
+  },
+  {
+    "id": "fu-003",
+    "question": "为什么销售额下降",
+    "expected_followup": true,
+    "expected_intent": "attribution",
+    "category": "followup_understanding",
+    "explanation": "显式追问（为什么）+ 归因意图"
+  },
+  {
+    "id": "fu-004",
+    "question": "它的销售额是多少？",
+    "expected_followup": true,
+    "expected_intent": "query",
+    "category": "followup_understanding",
+    "explanation": "代词开头追问"
+  },
+  {
+    "id": "fu-005",
+    "question": "华北区呢？",
+    "expected_followup": true,
+    "expected_intent": "query",
+    "category": "followup_understanding",
+    "explanation": "隐式追问（区域+呢）"
+  },
+  {
+    "id": "fu-006",
+    "question": "深圳南山店呢？",
+    "expected_followup": true,
+    "expected_intent": "query",
+    "category": "followup_understanding",
+    "explanation": "隐式追问（门店+呢）"
+  },
+  {
+    "id": "fu-007",
+    "question": "换成上月呢？",
+    "expected_followup": true,
+    "expected_intent": "query",
+    "category": "followup_understanding",
+    "explanation": "隐式追问（换成+呢）"
+  },
+  {
+    "id": "fu-008",
+    "question": "总销售额是多少",
+    "expected_followup": false,
+    "expected_intent": "query",
+    "category": "followup_understanding",
+    "explanation": "完整问题非追问"
+  },
+  {
+    "id": "fu-009",
+    "question": "每个月的销售额趋势",
+    "expected_followup": false,
+    "expected_intent": "trend",
+    "category": "followup_understanding",
+    "explanation": "完整问题（趋势意图）"
+  },
+  {
+    "id": "fu-010",
+    "question": "对比华北和华东的销售额",
+    "expected_followup": false,
+    "expected_intent": "compare",
+    "category": "followup_understanding",
+    "explanation": "完整问题（对比意图）"
+  },
+  {
+    "id": "fu-011",
+    "question": "比上月增长多少？",
+    "expected_followup": false,
+    "expected_intent": "compare",
+    "category": "followup_understanding",
+    "explanation": "比较级（对比意图）"
+  },
+  {
+    "id": "fu-012",
+    "question": "环比下降怎么样",
+    "expected_followup": false,
+    "expected_intent": "compare",
+    "category": "followup_understanding",
+    "explanation": "环比（对比意图）"
+  },
+  {
+    "id": "cl-001",
+    "question": "最近销售额",
+    "expected_clarify": true,
+    "category": "clarification_trigger",
+    "explanation": "模糊词（最近）+ 缺时间"
+  },
+  {
+    "id": "cl-002",
+    "question": "当前库存量",
+    "expected_clarify": true,
+    "category": "clarification_trigger",
+    "explanation": "模糊词（当前）+ 缺时间"
+  },
+  {
+    "id": "cl-003",
+    "question": "增长最快的品类",
+    "expected_clarify": true,
+    "category": "clarification_trigger",
+    "explanation": "模糊词（增长）+ 缺时间"
+  },
+  {
+    "id": "cl-004",
+    "question": "下降最多的门店",
+    "expected_clarify": true,
+    "category": "clarification_trigger",
+    "explanation": "模糊词（下降）+ 缺时间"
+  },
+  {
+    "id": "cl-005",
+    "question": "总销售额是多少",
+    "expected_clarify": false,
+    "category": "clarification_trigger",
+    "explanation": "完整问题（无模糊词）"
+  },
+  {
+    "id": "cl-006",
+    "question": "2024年各月销售额",
+    "expected_clarify": false,
+    "category": "clarification_trigger",
+    "explanation": "完整问题（明确时间）"
+  },
+  {
+    "id": "cl-007",
+    "question": "各门店的销售额",
+    "expected_clarify": false,
+    "category": "clarification_trigger",
+    "explanation": "完整问题（无模糊词）"
+  },
+  {
+    "id": "cl-008",
+    "question": "最好卖的商品",
+    "expected_clarify": true,
+    "category": "clarification_trigger",
+    "explanation": "模糊词（最好）+ 缺时间"
   }
 ]
