@@ -194,6 +194,9 @@ class AskResponse(BaseModel):
     reference_actions: list[str] = []  # 消解动作（pronoun/ellipsis/comparison）
     is_followup: bool = False  # 是否追问（A3）
     followup_intent: str | None = None  # 追问意图（compare/trend/attribution/detail/query）
+    # B1：分析步骤追踪
+    step_back_available: bool = False  # 是否可回退上一步
+    previous_step: dict | None = None  # 上一步数据 {question, sql, summary}
 
 
 class AskMultiStep(BaseModel):
@@ -1440,6 +1443,19 @@ def get_stats():
 
 # F9：多轮追问（上下文存储，conversation_id → {question, sql}）
 _conversation_context: dict[str, dict] = {}
+# B1：分析步骤栈（conversation_id → [{question, sql, summary, timestamp}, ...]）
+_step_stack: dict[str, list[dict]] = {}
+_STEP_STACK_MAX_DEFAULT = 10
+
+
+def _step_stack_max() -> int:
+    """B1：步骤栈最大深度（config.yaml conversation.max_turns，默认 10）。"""
+    try:
+        from src.config import load_config
+        cfg = load_config()
+        return int(cfg.get("conversation", {}).get("max_turns", _STEP_STACK_MAX_DEFAULT))
+    except Exception:  # noqa: BLE001
+        return _STEP_STACK_MAX_DEFAULT
 
 
 @app.post("/ask", response_model=AskResponse)
@@ -1701,6 +1717,22 @@ def ask(req: AskRequest, request: Request):
         req.question, final_sql, caliber,
         parse_query_assumptions(req.question), semantic_version(semantic_model),
     )
+    # B1：分析步骤追踪（push 当前步骤到栈；回退标志 = 栈非空）
+    step_back_available = False
+    previous_step = None
+    if req.conversation_id:
+        stack = _step_stack.get(req.conversation_id, [])
+        if stack:
+            step_back_available = True
+            last = stack[-1]
+            previous_step = {"question": last.get("question"), "sql": last.get("sql"), "summary": last.get("summary")}
+        # push 当前步骤（超深度丢弃最旧）
+        max_depth = _step_stack_max()
+        new_stack = stack + [{"question": req.question, "sql": final_sql, "summary": _extract_result_summary(results), "timestamp": time.time()}]
+        if len(new_stack) > max_depth:
+            new_stack = new_stack[-max_depth:]
+        _step_stack[req.conversation_id] = new_stack
+
     response = AskResponse(
         question=req.question,
         sql=final_sql,
@@ -1718,6 +1750,9 @@ def ask(req: AskRequest, request: Request):
         reference_actions=reference_actions,
         is_followup=is_followup,
         followup_intent=followup_intent,
+        # B1：分析步骤追踪
+        step_back_available=step_back_available,
+        previous_step=previous_step,
         explanation={**explanation, "sql_source": sql_source, "semantic_verdict": semantic_verdict, "request_id": req.request_id, "retry_count": retry_count, "timings_ms": {"generation": round(generation_ms, 3), "execution": round(execution_ms, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
     )
     # P0-2：缓存结果（语义缓存，相同问题减少 oMLX 调用）
@@ -1726,6 +1761,28 @@ def ask(req: AskRequest, request: Request):
         _bounded_put(_semantic_cache, cache_key, cache_payload, _CACHE_MAX_SIZE)
     _audit_store.append("request_trace", {"request_id": req.request_id, "question": req.question, "cache_hit": False, "answerable": True, "generation_ms": round(generation_ms, 3), "execution_ms": round(execution_ms, 3), "total_ms": round((time.perf_counter() - request_started) * 1000, 3)})
     return response
+
+
+@app.post("/ask/step-back")
+def ask_step_back(payload: dict, claims: dict = Depends(_admin_claims)):
+    """B1：回退上一步（pop 步骤栈，返回上一步数据）。"""
+    conversation_id = str(payload.get("conversation_id", "")).strip()
+    if not conversation_id:
+        raise HTTPException(400, "缺少 conversation_id")
+    stack = _step_stack.get(conversation_id, [])
+    if not stack:
+        return {"status": "ok", "step_back_available": False, "previous_step": None,
+                "message": "无步骤可回退"}
+    # pop 当前步骤，返回新的栈顶作为"上一步"
+    stack.pop()
+    if stack:
+        _step_stack[conversation_id] = stack
+        last = stack[-1]
+        return {"status": "ok", "step_back_available": True,
+                "previous_step": {"question": last.get("question"), "sql": last.get("sql"), "summary": last.get("summary")}}
+    _step_stack.pop(conversation_id, None)
+    return {"status": "ok", "step_back_available": False, "previous_step": None,
+            "message": "已回退到初始状态"}
 
 
 @app.post("/ask-multi", response_model=AskMultiResponse)

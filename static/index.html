@@ -234,6 +234,7 @@
           </div>
         </div>
         <button id="ask-btn">查询</button>
+        <button id="step-back-btn" class="compact" title="回退上一步分析" style="display:none">← 上一步</button>
       </div>
     </div>
 
@@ -877,6 +878,9 @@
         // 显示图表（阶段 2.2）
         renderChart(data.chart, data.results);
         lastAskData = data; // 供「📌 存入画布」使用
+        // B1：分析步骤追踪——显示/隐藏"← 上一步"按钮
+        const stepBackBtn = document.getElementById('step-back-btn');
+        if (stepBackBtn) stepBackBtn.style.display = data.step_back_available ? 'inline-block' : 'none';
         // P0 商业级功能：渲染洞察（搜索令牌 + 引导式追问 + AI Highlights）
         renderInsights(data);
         // A4/A5：渲染 Agentic Actions（KPI 下钻 + 行动触发）
@@ -922,6 +926,29 @@
     document.getElementById('btn-new-conversation').addEventListener('click', () => switchConversation(''));
     document.getElementById('conversation-select').addEventListener('change', e => switchConversation(e.target.value));
     loadConversations();  // 初始加载会话列表
+
+    // B1：分析步骤回退
+    document.getElementById('step-back-btn').addEventListener('click', async () => {
+      try {
+        const resp = await fetch('/ask/step-back', {
+          method: 'POST',
+          headers: { 'X-CSRF-Token': document.cookie.match(/(?:^|; *)sql_query_csrf=([^;]+)/)?.[1] || '', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversation_id: currentConversationId })
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const stepBackBtn = document.getElementById('step-back-btn');
+        if (data.step_back_available && data.previous_step) {
+          // 恢复上一步：填入问题框 + 提示
+          document.getElementById('question').value = data.previous_step.question || '';
+          stepBackBtn.style.display = 'inline-block';
+          setStatus(`已回退到上一步：${data.previous_step.question || ''}`, 'ok');
+        } else {
+          stepBackBtn.style.display = 'none';
+          setStatus('已回退到初始状态', 'ok');
+        }
+      } catch (e) { /* ignore */ }
+    });
 
     // 动态加载已启用的数据源；管理界面新增后无需修改 HTML。
     // 只读下拉框：点击展开显示所有可用数据源（不可选择）
