@@ -16,6 +16,63 @@ import re
 from src.sql_generation import call_omlx, parse_llm_json
 
 
+def detect_followup(question: str) -> bool:
+    """A3：追问检测（显式 + 隐式）。
+
+    显式追问："那...呢？"/"...怎么样？"/"为什么..."/"...如何？"
+    隐式追问："华北区呢？"（无"那"字）/"换成上月呢？"（无问号）
+
+    泛化性：正则模式覆盖常见追问形态，而非枚举具体问句。
+    """
+    q = question.strip()
+    # 显式追问模式
+    explicit_patterns = (
+        r"^那.+呢[？?]?$",           # "那华北区的呢？"
+        r"^.+怎么样[？?]?$",          # "各门店的怎么样？"
+        r"^.+如何[？?]?$",            # "各门店的如何？"
+        r"^为什么.+",                 # "为什么销售额下降"
+        r"^(?:它|这个|那个|上述|该|此).+",  # "它的销售额是多少？"
+    )
+    for pattern in explicit_patterns:
+        if re.match(pattern, q):
+            return True
+    # 隐式追问模式：区域/门店/品类词 + "呢"（无"那"字）
+    implicit_patterns = (
+        r"^(?:华北|华东|华南|华中|西北|西南|东北)区?.+呢[？?]?$",  # "华北区呢？"
+        r"^.+(?:店|门店|专卖店|体验店)呢[？?]?$",                  # "深圳南山店呢？"（店后缀直接接呢）
+        r"^换成.+呢[？?]?$",                                     # "换成上月呢？"
+    )
+    for pattern in implicit_patterns:
+        if re.match(pattern, q):
+            return True
+    return False
+
+
+def classify_followup_intent(question: str) -> str:
+    """A3：追问意图分类（对比/趋势/归因/明细）。
+
+    分类规则：关键词匹配，**优先级：归因 > 对比 > 趋势 > 明细 > 查询**。
+    泛化性：关键词覆盖常见意图词；优先级避免"为什么销售额下降"被"降"误判为趋势。
+    """
+    q = question.lower()
+    # 归因意图（最高优先级："为什么/原因"明确指向归因）
+    if any(kw in q for kw in ("为什么", "原因", "归因", "导致", "因为")):
+        return "attribution"
+    # 对比意图（"比"字需排除"比如/例如"等误判）
+    if any(kw in q for kw in ("对比", "比较", "vs", "差异", "差距", "环比", "同比")):
+        return "compare"
+    if re.search(r"比(?!(?:如|方|例|赛|较))", q):  # "比"后不接如/方/例/赛/较
+        return "compare"
+    # 趋势意图
+    if any(kw in q for kw in ("趋势", "走势", "变化", "增长", "下降", "随时间", "按月", "按日", "每月", "每日")):
+        return "trend"
+    # 明细意图
+    if any(kw in q for kw in ("明细", "列表", "所有订单", "详细", "清单")):
+        return "detail"
+    # 默认查询
+    return "query"
+
+
 def understand_intent(question: str, config: dict) -> dict:
     """意图理解层（显式语义判定）。
 

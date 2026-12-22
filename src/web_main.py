@@ -189,6 +189,11 @@ class AskResponse(BaseModel):
     highlights: str = ""  # AI Highlights（ThoughtSpot SpotterViz）：解释什么动了为何
     explanation: dict | None = None
     report: dict | None = None
+    # A2/A3：多轮对话增强
+    resolved_question: str | None = None  # 指代消解后的问题（A2）
+    reference_actions: list[str] = []  # 消解动作（pronoun/ellipsis/comparison）
+    is_followup: bool = False  # 是否追问（A3）
+    followup_intent: str | None = None  # 追问意图（compare/trend/attribution/detail/query）
 
 
 class AskMultiStep(BaseModel):
@@ -1533,6 +1538,11 @@ def ask(req: AskRequest, request: Request):
     if context:
         from src.coreference import resolve_reference
         resolved_question, reference_actions = resolve_reference(req.question, context)
+
+    # A3：追问意图识别（显式 + 隐式；意图分类触发不同处理策略）
+    from src.intent_understanding import detect_followup, classify_followup_intent
+    is_followup = detect_followup(req.question)
+    followup_intent = classify_followup_intent(req.question) if is_followup else None
     generation_started = time.perf_counter()
 
     # ===== 跨库查询检测与路由（Cross-Database Query Detection & Routing）=====
@@ -1696,6 +1706,11 @@ def ask(req: AskRequest, request: Request):
         suggestions=insights.get("suggestions", []),
         highlights=insights.get("highlights", ""),
         report=_build_report(req.question, final_sql, results, config),
+        # A2/A3：多轮对话增强
+        resolved_question=resolved_question if resolved_question != req.question else None,
+        reference_actions=reference_actions,
+        is_followup=is_followup,
+        followup_intent=followup_intent,
         explanation={**explanation, "sql_source": sql_source, "semantic_verdict": semantic_verdict, "request_id": req.request_id, "retry_count": retry_count, "timings_ms": {"generation": round(generation_ms, 3), "execution": round(execution_ms, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
     )
     # P0-2：缓存结果（语义缓存，相同问题减少 oMLX 调用）
