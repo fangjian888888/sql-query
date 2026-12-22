@@ -329,7 +329,49 @@
     // 图表类型切换：后端推荐类型为默认；用户点击开关覆盖当前视图，新查询后重置回推荐
     let currentChartSpec = null; // { chart, results }
     let chartTypeOverride = null; // 'bar' | 'pie' | null（null = 跟随后端推荐）
-    const CHART_PALETTE = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6'];
+
+    // A2：ECharts 自定义主题（sqlquery-dark）——基于 dark 主题微调配色/字体/间距/动画
+    const SQLQUERY_THEME = {
+      color: ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6'],
+      backgroundColor: 'transparent',
+      textStyle: {
+        fontFamily: 'system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
+        fontSize: 12,
+        fontWeight: 400,
+      },
+      title: {
+        textStyle: { color: '#e6edf3', fontSize: 14, fontWeight: 600 },
+        subtextStyle: { color: '#8b98a5', fontSize: 12 },
+      },
+      legend: {
+        textStyle: { color: '#8b98a5', fontSize: 12 },
+        itemWidth: 14, itemHeight: 8,
+      },
+      grid: {
+        left: '3%', right: '4%', bottom: '3%', top: '15%',
+        containLabel: true,
+      },
+      categoryAxis: {
+        axisLine: { lineStyle: { color: '#2a3542' } },
+        axisTick: { lineStyle: { color: '#2a3542' } },
+        axisLabel: { color: '#8b98a5', fontSize: 11 },
+        splitLine: { lineStyle: { color: '#2a3542', type: 'dashed' } },
+      },
+      valueAxis: {
+        axisLine: { lineStyle: { color: '#2a3542' } },
+        axisTick: { lineStyle: { color: '#2a3542' } },
+        axisLabel: { color: '#8b98a5', fontSize: 11 },
+        splitLine: { lineStyle: { color: '#2a3542', type: 'dashed' } },
+      },
+      tooltip: {
+        backgroundColor: 'rgba(23, 29, 36, 0.95)',
+        borderColor: '#2a3542',
+        textStyle: { color: '#e6edf3', fontSize: 12 },
+      },
+      animationDuration: 800,
+      animationEasing: 'cubicOut',
+    };
+    echarts.registerTheme('sqlquery-dark', SQLQUERY_THEME);
 
     function renderChart(chart, results) {
       if (!chart || !results || results.length < 2) { chartBox.style.display = 'none'; return; }
@@ -343,25 +385,23 @@
       if (!currentChartSpec) return;
       const { chart, results } = currentChartSpec;
       if (chartInstance) { chartInstance.dispose(); }
-      chartInstance = echarts.init(chartContainer, 'dark');
+      chartInstance = echarts.init(chartContainer, 'sqlquery-dark');  // A2：使用自定义主题
       const xData = results.map(r => r[chart.x_field]);
       const yData = results.map(r => r[chart.y_field]);
       window.drawReportChart = (data) => renderChart(data.chart, data.results);
       // 维度区分调色盘：bar/pie 按数据项着色（pie 默认 data 级着色，传 'series' 会整饼一色）；line 保持单色（时序惯例）
       const colorBy = type === 'line' ? 'series' : 'data';
       const option = {
-        color: CHART_PALETTE,
-        title: { text: chart.title, textStyle: { color: '#e6edf3', fontSize: 14 } },
+        title: { text: chart.title },
         tooltip: { trigger: type === 'pie' ? 'item' : 'axis' },
-        xAxis: type === 'pie' ? undefined : { type: 'category', data: xData, axisLabel: { color: '#8b98a5', rotate: 30 } },
-        yAxis: type === 'pie' ? undefined : { type: 'value', axisLabel: { color: '#8b98a5' } },
+        xAxis: type === 'pie' ? undefined : { type: 'category', data: xData, axisLabel: { rotate: 30 } },
+        yAxis: type === 'pie' ? undefined : { type: 'value' },
         series: [{
           type: type,
           data: type === 'pie' ? xData.map((name, i) => ({ name: name, value: yData[i] })) : yData,
           colorBy: colorBy,
           smooth: type === 'line',
         }],
-        backgroundColor: 'transparent',
       };
       chartInstance.setOption(option);
       updateChartTypeSwitch(type);

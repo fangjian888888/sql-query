@@ -196,6 +196,18 @@ def _map_intent_to_chart(question: str | None) -> str | None:
     return None
 
 
+def _field_display_name(field: str, results: list[dict]) -> str:
+    """字段显示名：优先用中文注释/别名，否则用字段名本身。
+
+    从结果集首行的键推断（SQL 别名通常是中文如 'store'/'sales_amount'，
+    但语义模型可能有 display_name；这里简化为：如果字段名是英文且结果集
+    有对应中文值，尝试从数据推断；否则直接用字段名）。
+    """
+    # 简化实现：字段名本身（SQL 别名通常已是业务语言如 'store'/'sales_amount'）
+    # 未来可接入语义模型的 display_name 映射
+    return field
+
+
 def _pick_fields(features: dict[str, Any]) -> tuple[str | None, str | None]:
     """从数据特征中选取 x_field / y_field（形态驱动）。
 
@@ -318,15 +330,17 @@ def recommend_chart(results: list[dict], question: str | None = None) -> dict | 
         final_chart = data_chart or "bar"
         reason = data_reason or "默认柱状图"
 
-    # 生成标题
+    # 生成标题（用字段显示名而非原始字段名）
+    x_label = _field_display_name(x_field, results)
+    y_label = _field_display_name(y_field, results)
     if final_chart == "line":
-        title = f"{y_field} 随 {x_field} 变化"
+        title = f"{y_label} 随 {x_label} 变化"
     elif final_chart == "pie":
-        title = f"{y_field} 占比"
+        title = f"{y_label} 占比"
     elif final_chart == "bar":
-        title = f"{x_field} vs {y_field}"
+        title = f"{x_label} vs {y_label}"
     else:
-        title = f"{y_field} 分析"
+        title = f"{y_label} 分析"
 
     return {
         "type": final_chart,
