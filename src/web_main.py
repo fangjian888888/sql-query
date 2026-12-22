@@ -1526,6 +1526,13 @@ def ask(req: AskRequest, request: Request):
     context = None
     if req.conversation_id and req.conversation_id in _conversation_context:
         context = _conversation_context[req.conversation_id]  # list[dict]（N 轮历史）
+
+    # A2：指代消解（代词 + 省略句 + 比较级；消解失败降级为原问题）
+    resolved_question = req.question
+    reference_actions = []
+    if context:
+        from src.coreference import resolve_reference
+        resolved_question, reference_actions = resolve_reference(req.question, context)
     generation_started = time.perf_counter()
 
     # ===== 跨库查询检测与路由（Cross-Database Query Detection & Routing）=====
@@ -1572,12 +1579,13 @@ def ask(req: AskRequest, request: Request):
     except Exception:  # noqa: BLE001 — 门禁故障不阻断服务。
         pass
     semantic_blocked = semantic_verdict == "blocked"
-    governed = None if semantic_blocked else try_governed_sql(req.question, datasource, config, conversation_context=context)
+    # A2：指代消解后的问题用于 SQL 生成（消解失败降级为原问题）
+    governed = None if semantic_blocked else try_governed_sql(resolved_question, datasource, config, conversation_context=context)
     sql_source = "governed" if governed else "llm"
     if governed:
         sql = governed["sql"]
     else:
-        sql = generate_sql_with_knowledge(req.question, config, context=context)
+        sql = generate_sql_with_knowledge(resolved_question, config, context=context)
     generation_ms = (time.perf_counter() - generation_started) * 1000
     execution_started = time.perf_counter()
     try:
