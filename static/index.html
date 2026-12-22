@@ -49,6 +49,39 @@
     .pill.bad .dot { background: var(--red); }
     main { max-width: 960px; margin: 0 auto; padding: 24px; }
     .input-area { display: flex; gap: 10px; margin-bottom: 20px; }
+
+    /* C2：对话流 UI 样式 */
+    .conversation-header { margin-bottom: 12px; }
+    .conversation-stream {
+      display: flex; flex-direction: column; gap: 12px;
+      max-height: 60vh; overflow-y: auto; padding: 8px 0;
+      margin-bottom: 16px;
+    }
+    .message {
+      display: flex; gap: 10px; max-width: 85%;
+      padding: 10px 14px; border-radius: 12px;
+      font-size: 13px; line-height: 1.6;
+    }
+    .message.user {
+      align-self: flex-end; background: var(--accent, #3b82f6); color: #fff;
+      border-bottom-right-radius: 4px;
+    }
+    .message.assistant {
+      align-self: flex-start; background: var(--panel-2, #1d252e);
+      border: 1px solid var(--border, #2a3542); color: var(--ink, #e6edf3);
+      border-bottom-left-radius: 4px;
+    }
+    .message.system {
+      align-self: center; background: transparent;
+      border: 1px dashed var(--border, #2a3542); color: var(--muted, #8b98a5);
+      font-size: 12px; padding: 6px 12px;
+    }
+    .message .role {
+      font-size: 11px; font-weight: 600; opacity: 0.7;
+      margin-bottom: 4px; text-transform: uppercase;
+    }
+    .message .content { white-space: pre-wrap; word-break: break-word; }
+    .message .time { font-size: 10px; opacity: 0.5; margin-top: 4px; }
     .input-area input {
       flex: 1; padding: 12px 16px;
       background: var(--panel); border: 1px solid var(--border);
@@ -169,6 +202,20 @@
     </div>
   </header>
   <main>
+    <!-- C2：对话流 UI（消息列表 + 会话切换） -->
+    <div class="conversation-header" id="conversation-header" style="display:none">
+      <div class="row spread">
+        <div class="row">
+          <select id="conversation-select" title="选择会话" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border,#2a3542);background:var(--panel,#171d24);color:var(--ink,#e6edf3);font-size:13px">
+            <option value="">（新对话）</option>
+          </select>
+          <button id="btn-new-conversation" class="compact" title="开始新对话">＋ 新对话</button>
+        </div>
+        <span id="conversation-status" class="muted" style="font-size:12px"></span>
+      </div>
+    </div>
+    <div class="conversation-stream" id="conversation-stream" style="display:none"></div>
+
     <div class="input-area">
       <input type="text" id="question" placeholder="输入你的问题，例如：总销售额是多少" autocomplete="off">
       <div class="controls">
@@ -285,6 +332,71 @@
     let currentSql = '';
     // F9：多轮追问（conversation_id，页面加载时生成）
     const conversationId = 'conv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+
+    // C2：对话流 UI 管理
+    let currentConversationId = conversationId;
+    let conversationMessages = [];  // [{role, content, time}]
+
+    function renderConversationStream() {
+      const stream = document.getElementById('conversation-stream');
+      const header = document.getElementById('conversation-header');
+      if (!stream || !header) return;
+      if (!conversationMessages.length) {
+        stream.style.display = 'none';
+        header.style.display = 'none';
+        return;
+      }
+      stream.style.display = 'flex';
+      header.style.display = 'block';
+      stream.innerHTML = conversationMessages.map(m => {
+        const time = m.time ? new Date(m.time).toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}) : '';
+        return `<div class="message ${m.role}">
+          <div>
+            <div class="role">${m.role === 'user' ? '你' : m.role === 'assistant' ? '助手' : '系统'}</div>
+            <div class="content">${escapeHtml(m.content)}</div>
+            ${time ? `<div class="time">${time}</div>` : ''}
+          </div>
+        </div>`;
+      }).join('');
+      stream.scrollTop = stream.scrollHeight;  // 滚动到底部
+    }
+
+    function addMessage(role, content) {
+      conversationMessages.push({ role, content, time: new Date().toISOString() });
+      renderConversationStream();
+    }
+
+    async function loadConversations() {
+      try {
+        const resp = await fetch('/admin/conversations');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const select = document.getElementById('conversation-select');
+        if (!select) return;
+        select.innerHTML = '<option value="">（新对话）</option>' +
+          (data.conversations || []).map(c =>
+            `<option value="${escapeHtml(c.conversation_id)}">${escapeHtml(c.conversation_id.slice(-8))}（${c.msg_count} 条）</option>`
+          ).join('');
+      } catch (e) { /* ignore */ }
+    }
+
+    async function switchConversation(cid) {
+      if (!cid) {
+        // 新对话
+        currentConversationId = 'conv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        conversationMessages = [];
+        renderConversationStream();
+        return;
+      }
+      currentConversationId = cid;
+      try {
+        const resp = await fetch('/admin/conversations/' + encodeURIComponent(cid) + '/messages');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        conversationMessages = (data.messages || []).map(m => ({ role: m.role, content: m.content, time: m.timestamp }));
+        renderConversationStream();
+      } catch (e) { /* ignore */ }
+    }
 
     function submitFeedback(feedback) {
       fetch('/feedback', {
@@ -724,17 +836,28 @@
       askBtn.disabled = true;
       setStatus('查询中...', '');
 
+      // C2：用户消息加入对话流
+      addMessage('user', question);
+
       try {
         const resp = await fetch('/ask', {
           method: 'POST',
           headers: { 'X-CSRF-Token': document.cookie.match(/(?:^|; *)sql_query_csrf=([^;]+)/)?.[1] || '', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question: question, role: document.getElementById('role-select').value, conversation_id: conversationId })
+          body: JSON.stringify({ question: question, role: document.getElementById('role-select').value, conversation_id: currentConversationId })
         });
         if (!resp.ok) {
           const err = await resp.text();
           throw new Error('HTTP ' + resp.status + ': ' + err);
         }
         const data = await resp.json();
+
+        // C2：助手消息加入对话流（SQL + 结果摘要）
+        if (data.sql) {
+          const summary = data.row_count ? `${data.row_count} 行结果` : '无结果';
+          addMessage('assistant', `SQL: ${data.sql.slice(0, 200)}${data.sql.length > 200 ? '...' : ''}\n${summary}`);
+        } else {
+          addMessage('assistant', data.highlights || '（无回答）');
+        }
 
         // 意图理解层：answerable=false（sql=""）→ 显示友好提示（换说法），不显示 SQL/结果
         if (!data.sql) {
@@ -794,6 +917,11 @@
     questionInput.addEventListener('keydown', e => {
       if (e.key === 'Enter') ask();
     });
+
+    // C2：对话流事件绑定
+    document.getElementById('btn-new-conversation').addEventListener('click', () => switchConversation(''));
+    document.getElementById('conversation-select').addEventListener('change', e => switchConversation(e.target.value));
+    loadConversations();  // 初始加载会话列表
 
     // 动态加载已启用的数据源；管理界面新增后无需修改 HTML。
     // 只读下拉框：点击展开显示所有可用数据源（不可选择）

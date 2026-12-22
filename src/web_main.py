@@ -1679,6 +1679,13 @@ def ask(req: AskRequest, request: Request):
     record_usage(req.question, final_sql, len(results), retry_count)
     # P0-1：记录审计日志（企业合规）
     record_audit(user=actor, question=req.question, sql=final_sql, row_count=len(results), role=req.role, datasource=req.datasource)
+    # C2：对话历史持久化（用户消息 + 助手消息）
+    if req.conversation_id:
+        try:
+            _save_conversation_message(req.conversation_id, "user", req.question)
+            _save_conversation_message(req.conversation_id, "assistant", f"SQL: {final_sql}\n结果: {_extract_result_summary(results)}")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("conversation persistence failed", extra={"extra_fields": {"error": str(exc)}})
     # 阶段 2.2：图表推荐（A1 改进：传入问题文本支持 H2 意图映射）
     chart = recommend_chart(results, question=req.question)
     # 阶段 2.3：口径展示
@@ -2056,7 +2063,55 @@ def _canvas_conn():
             updated_at TEXT NOT NULL
         )
     """)
+    # C2：对话历史表（conversation_id/role/content/timestamp）
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS conversations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+            content TEXT NOT NULL,
+            timestamp TEXT NOT NULL
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_conversations_cid ON conversations(conversation_id)")
     return conn
+
+
+# ================= C2：对话历史持久化（conversation_id → 消息列表） =================
+
+
+def _save_conversation_message(conversation_id: str, role: str, content: str) -> None:
+    """保存一条对话消息（user/assistant/system）。"""
+    now = datetime.now(timezone.utc).isoformat()
+    with closing(_canvas_conn()) as conn:
+        conn.execute(
+            "INSERT INTO conversations (conversation_id, role, content, timestamp) VALUES (?, ?, ?, ?)",
+            (conversation_id, role, content, now),
+        )
+        conn.commit()
+
+
+@app.get("/admin/conversations")
+def admin_list_conversations(claims: dict = Depends(_admin_claims)):
+    """C2：列出所有会话（conversation_id + 消息数 + 最后时间）。"""
+    with closing(_canvas_conn()) as conn:
+        rows = conn.execute(
+            "SELECT conversation_id, COUNT(*) as msg_count, MAX(timestamp) as last_time "
+            "FROM conversations GROUP BY conversation_id ORDER BY last_time DESC"
+        ).fetchall()
+    return {"status": "ok", "conversations": [dict(row) for row in rows]}
+
+
+@app.get("/admin/conversations/{conversation_id}/messages")
+def admin_get_conversation_messages(conversation_id: str, claims: dict = Depends(_admin_claims)):
+    """C2：获取指定会话的消息列表。"""
+    with closing(_canvas_conn()) as conn:
+        rows = conn.execute(
+            "SELECT role, content, timestamp FROM conversations "
+            "WHERE conversation_id = ? ORDER BY timestamp",
+            (conversation_id,),
+        ).fetchall()
+    return {"status": "ok", "conversation_id": conversation_id, "messages": [dict(row) for row in rows]}
 
 
 @app.get("/admin/canvas-dashboards")
