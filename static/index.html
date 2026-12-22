@@ -351,15 +351,34 @@
       header.style.display = 'block';
       stream.innerHTML = conversationMessages.map(m => {
         const time = m.time ? new Date(m.time).toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}) : '';
+        // C1：澄清系统消息渲染选项按钮
+        let optionsHtml = '';
+        if (m.role === 'system' && m.content.includes('选项：')) {
+          const optionsPart = m.content.split('选项：')[1];
+          if (optionsPart) {
+            const options = optionsPart.split(',').map(s => s.trim()).filter(Boolean);
+            optionsHtml = '<div class="clarify-options" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' +
+              options.map(opt => `<button class="clarify-option-btn compact" data-opt="${escapeHtml(opt)}" style="padding:4px 10px;border-radius:6px;border:1px solid var(--accent,#3b82f6);background:transparent;color:var(--accent,#3b82f6);cursor:pointer;font-size:12px">${escapeHtml(opt)}</button>`).join('') +
+              '</div>';
+          }
+        }
         return `<div class="message ${m.role}">
           <div>
             <div class="role">${m.role === 'user' ? '你' : m.role === 'assistant' ? '助手' : '系统'}</div>
-            <div class="content">${escapeHtml(m.content)}</div>
+            <div class="content">${escapeHtml(m.content.split('\n选项：')[0])}</div>
+            ${optionsHtml}
             ${time ? `<div class="time">${time}</div>` : ''}
           </div>
         </div>`;
       }).join('');
       stream.scrollTop = stream.scrollHeight;  // 滚动到底部
+      // C1：绑定澄清选项按钮点击事件
+      stream.querySelectorAll('.clarify-option-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.getElementById('question').value = btn.dataset.opt;
+          ask();
+        });
+      });
     }
 
     function addMessage(role, content) {

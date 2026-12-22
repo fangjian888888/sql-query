@@ -194,6 +194,8 @@ class AskResponse(BaseModel):
     reference_actions: list[str] = []  # 消解动作（pronoun/ellipsis/comparison）
     is_followup: bool = False  # 是否追问（A3）
     followup_intent: str | None = None  # 追问意图（compare/trend/attribution/detail/query）
+    # C1：澄清信息（触发时返回澄清问题+选项）
+    clarification: dict | None = None
     # B1：分析步骤追踪
     step_back_available: bool = False  # 是否可回退上一步
     previous_step: dict | None = None  # 上一步数据 {question, sql, summary}
@@ -1444,7 +1446,7 @@ def get_stats():
 # F9：多轮追问（上下文存储，conversation_id → {question, sql}）
 _conversation_context: dict[str, dict] = {}
 # B1：分析步骤栈（conversation_id → [{question, sql, summary, timestamp}, ...]）
-_step_stack: dict[str, list[dict]] = {}
+# 缺口 3 修复：持久化到 SQLite（data/canvas.sqlite3 step_stack 表），重启不丢失
 _STEP_STACK_MAX_DEFAULT = 10
 
 
@@ -1456,6 +1458,36 @@ def _step_stack_max() -> int:
         return int(cfg.get("conversation", {}).get("max_turns", _STEP_STACK_MAX_DEFAULT))
     except Exception:  # noqa: BLE001
         return _STEP_STACK_MAX_DEFAULT
+
+
+def _load_step_stack(conversation_id: str) -> list[dict]:
+    """B1：从 SQLite 加载步骤栈（缺口 3：持久化）。"""
+    import json
+    try:
+        with closing(_canvas_conn()) as conn:
+            row = conn.execute(
+                "SELECT stack FROM step_stack WHERE conversation_id = ?", (conversation_id,)
+            ).fetchone()
+            if row:
+                return json.loads(row["stack"])
+    except Exception:  # noqa: BLE001
+        pass
+    return []
+
+
+def _save_step_stack(conversation_id: str, stack: list[dict]) -> None:
+    """B1：保存步骤栈到 SQLite（缺口 3：持久化）。"""
+    import json
+    try:
+        with closing(_canvas_conn()) as conn:
+            conn.execute(
+                "INSERT INTO step_stack (conversation_id, stack, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(conversation_id) DO UPDATE SET stack = excluded.stack, updated_at = excluded.updated_at",
+                (conversation_id, json.dumps(stack, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
+            )
+            conn.commit()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 @app.post("/ask", response_model=AskResponse)
@@ -1542,6 +1574,45 @@ def ask(req: AskRequest, request: Request):
             highlights=f"⚠️ 这个问题暂时无法回答（{intent['reason']}）。💡 {suggestion}",
             explanation={"request_id": req.request_id, "cache_hit": False, "timings_ms": {"intent": round((time.perf_counter() - request_started) * 1000, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
         )
+
+    # C1/K2：澄清触发检测（显式模糊词 OR 缺少关键实体）→ 启动澄清状态机 + 返回澄清问题
+    from src.clarification import detect_clarification_trigger
+    from src.clarification_state import get_clarification_state_machine
+    clarification_trigger = detect_clarification_trigger(req.question)
+    clarification_info = None
+    if clarification_trigger["triggered"] and req.conversation_id:
+        sm = get_clarification_state_machine()
+        # 中断恢复：已有 pending 澄清时不重复启动（用户回头回答）
+        if not sm.is_pending(req.conversation_id):
+            # 同步上下文启动异步任务（FastAPI 同步端点内）
+            import asyncio
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop and loop.is_running():
+                # 已在事件循环中：创建任务不等待
+                loop.create_task(sm.start(req.conversation_id,
+                                          clarification_trigger["clarification_question"],
+                                          clarification_trigger["options"]))
+            else:
+                asyncio.run(sm.start(req.conversation_id,
+                                     clarification_trigger["clarification_question"],
+                                     clarification_trigger["options"]))
+        state = sm.get_state(req.conversation_id) or {}
+        clarification_info = {
+            "triggered": True,
+            "question": clarification_trigger["clarification_question"],
+            "options": clarification_trigger["options"],
+            "reason": clarification_trigger["reason"],
+            "status": state.get("status", "pending"),
+        }
+        # C2：澄清问题作为系统消息嵌入对话流
+        try:
+            _save_conversation_message(req.conversation_id, "system",
+                                        f"❓ {clarification_trigger['clarification_question']}\n选项：{', '.join(clarification_trigger['options'])}")
+        except Exception:  # noqa: BLE001
+            pass
 
     # F9：多轮追问（A1：取 N 轮历史上下文）
     context = None
@@ -1721,7 +1792,8 @@ def ask(req: AskRequest, request: Request):
     step_back_available = False
     previous_step = None
     if req.conversation_id:
-        stack = _step_stack.get(req.conversation_id, [])
+        # B1 缺口 3：从 SQLite 加载步骤栈（持久化，重启不丢失）
+        stack = _load_step_stack(req.conversation_id)
         if stack:
             step_back_available = True
             last = stack[-1]
@@ -1731,7 +1803,7 @@ def ask(req: AskRequest, request: Request):
         new_stack = stack + [{"question": req.question, "sql": final_sql, "summary": _extract_result_summary(results), "timestamp": time.time()}]
         if len(new_stack) > max_depth:
             new_stack = new_stack[-max_depth:]
-        _step_stack[req.conversation_id] = new_stack
+        _save_step_stack(req.conversation_id, new_stack)
 
     response = AskResponse(
         question=req.question,
@@ -1753,6 +1825,8 @@ def ask(req: AskRequest, request: Request):
         # B1：分析步骤追踪
         step_back_available=step_back_available,
         previous_step=previous_step,
+        # C1：澄清信息
+        clarification=clarification_info,
         explanation={**explanation, "sql_source": sql_source, "semantic_verdict": semantic_verdict, "request_id": req.request_id, "retry_count": retry_count, "timings_ms": {"generation": round(generation_ms, 3), "execution": round(execution_ms, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
     )
     # P0-2：缓存结果（语义缓存，相同问题减少 oMLX 调用）
@@ -1769,18 +1843,25 @@ def ask_step_back(payload: dict, claims: dict = Depends(_admin_claims)):
     conversation_id = str(payload.get("conversation_id", "")).strip()
     if not conversation_id:
         raise HTTPException(400, "缺少 conversation_id")
-    stack = _step_stack.get(conversation_id, [])
+    # B1 缺口 3：从 SQLite 加载步骤栈（持久化）
+    stack = _load_step_stack(conversation_id)
     if not stack:
         return {"status": "ok", "step_back_available": False, "previous_step": None,
                 "message": "无步骤可回退"}
     # pop 当前步骤，返回新的栈顶作为"上一步"
     stack.pop()
     if stack:
-        _step_stack[conversation_id] = stack
+        _save_step_stack(conversation_id, stack)
         last = stack[-1]
         return {"status": "ok", "step_back_available": True,
                 "previous_step": {"question": last.get("question"), "sql": last.get("sql"), "summary": last.get("summary")}}
-    _step_stack.pop(conversation_id, None)
+    # 栈空：删除记录
+    try:
+        with closing(_canvas_conn()) as conn:
+            conn.execute("DELETE FROM step_stack WHERE conversation_id = ?", (conversation_id,))
+            conn.commit()
+    except Exception:  # noqa: BLE001
+        pass
     return {"status": "ok", "step_back_available": False, "previous_step": None,
             "message": "已回退到初始状态"}
 
@@ -2131,6 +2212,14 @@ def _canvas_conn():
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_conversations_cid ON conversations(conversation_id)")
+    # B1 缺口 3：步骤栈持久化表（conversation_id → stack JSON）
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS step_stack (
+            conversation_id TEXT PRIMARY KEY,
+            stack TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
     return conn
 
 
