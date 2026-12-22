@@ -178,6 +178,14 @@
     .metric-body .value { font-size: 34px; font-weight: 700; color: var(--accent); font-family: var(--mono); }
     .metric-body .label { font-size: 12px; color: var(--muted); }
     .metric-body .src { font-size: 10px; color: var(--muted); opacity: 0.7; }
+    /* C2：KPI 卡趋势样式 */
+    .metric-body .trend {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 13px; font-weight: 600; margin: 4px 0;
+    }
+    .metric-body .trend-icon { font-size: 16px; }
+    .metric-body .trend-value { font-family: var(--mono); }
+    .metric-body .trend-text { font-size: 11px; font-weight: 400; opacity: 0.8; }
     .card-status {
       position: absolute; right: 10px; bottom: 6px; font-size: 10px;
       color: var(--muted); pointer-events: none;
@@ -738,8 +746,12 @@
           value = rows[0][vKey];
           if (lKey) label = rows[0][lKey];
         }
+        // C2：KPI 卡增强——趋势箭头 + 环比
+        const trend = card.trend || computeTrend(rows, card);
+        const trendHtml = trend ? renderTrend(trend) : '';
         bodyEl.innerHTML = '<div class="metric-body">' +
           '<div class="value">' + escapeHtml(formatNumber(value)) + '</div>' +
+          trendHtml +
           '<div class="label">' + escapeHtml(label) + '</div>' +
           '<div class="src">' + (isMock ? '示例数据' : '实时查询') + '</div></div>';
       } else {
@@ -761,6 +773,52 @@
         return v.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
       }
       return v;
+    }
+
+    /* ================= C2：KPI 卡趋势计算与渲染 ================= */
+
+    /**
+     * 从结果集自动计算趋势（环比）。
+     * 规则：如果结果集有时间字段（≥2 行），取最近两期计算环比；
+     * 否则返回 null（无趋势）。
+     */
+    function computeTrend(rows, card) {
+      if (!rows || rows.length < 2) return null;
+      // 找时间字段（关键词匹配）
+      const timeKeywords = ['date', 'time', 'month', 'year', 'day', 'week', '日期', '时间', '月', '年', '周'];
+      const keys = Object.keys(rows[0]);
+      const timeKey = keys.find(k => timeKeywords.some(kw => k.toLowerCase().includes(kw)));
+      if (!timeKey) return null;
+      // 找数值字段
+      const valueKey = keys.find(k => typeof rows[0][k] === 'number' && k !== timeKey);
+      if (!valueKey) return null;
+      // 按时间排序（简化：假设数据已按时间排序或可字符串排序）
+      const sorted = [...rows].sort((a, b) => String(a[timeKey]).localeCompare(String(b[timeKey])));
+      const latest = sorted[sorted.length - 1][valueKey];
+      const previous = sorted[sorted.length - 2][valueKey];
+      if (typeof latest !== 'number' || typeof previous !== 'number' || previous === 0) return null;
+      const change = ((latest - previous) / Math.abs(previous)) * 100;
+      const direction = change > 0.5 ? 'up' : change < -0.5 ? 'down' : 'flat';
+      return {
+        value: Math.abs(change).toFixed(1),
+        direction,
+        compare_text: `环比${direction === 'up' ? '上升' : direction === 'down' ? '下降' : '持平'} ${Math.abs(change).toFixed(1)}%`,
+      };
+    }
+
+    /**
+     * 渲染趋势 HTML（箭头 + 环比 + 颜色编码）。
+     */
+    function renderTrend(trend) {
+      if (!trend) return '';
+      const icons = { up: '↑', down: '↓', flat: '→' };
+      const colors = { up: 'var(--green)', down: 'var(--red)', flat: 'var(--muted)' };
+      const icon = icons[trend.direction] || '→';
+      const color = colors[trend.direction] || 'var(--muted)';
+      return '<div class="trend" style="color:' + color + '">' +
+        '<span class="trend-icon">' + icon + '</span>' +
+        '<span class="trend-value">' + escapeHtml(trend.value) + '%</span>' +
+        '<span class="trend-text">' + escapeHtml(trend.compare_text) + '</span></div>';
     }
 
     function renderTable(results) {
