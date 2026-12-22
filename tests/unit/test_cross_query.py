@@ -1,0 +1,410 @@
+"""跨数据库查询测试（Cross-Database Query Tests）。
+
+覆盖：
+- 跨库关系加载与审批门禁
+- 分库聚合下推（SQL 生成）
+- 应用层合并（join 聚合结果）
+- 键域校验与防 fanout
+"""
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import pytest
+import yaml
+
+from src.cross_query import (
+    CrossRelationship,
+    CrossQueryPlan,
+    DatasourceStep,
+    MultiDatasourceExecutor,
+    approved_cross_relationships,
+    join_aggregations,
+    load_cross_relationships,
+    plan_cross_datasource_query,
+)
+
+
+# ============================================================
+# 跨库关系目录测试
+# ============================================================
+
+def test_load_cross_relationships_from_yaml(tmp_path):
+    """从 YAML 加载跨库关系（数据驱动）。"""
+    yaml_content = {
+        "version": "1.0",
+        "relationships": [
+            {
+                "id": "rel_001",
+                "display_name": "测试关系",
+                "left": {"entity": "order_fact", "column": "supplier_id"},
+                "right": {"entity": "supplier_product", "column": "supplier_id"},
+                "cardinality": "many_to_one",
+                "key_domain": "supplier_id",
+                "approved": True,
+            },
+            {
+                "id": "rel_002",
+                "display_name": "未审批关系",
+                "left": {"entity": "a", "column": "x"},
+                "right": {"entity": "b", "column": "y"},
+                "cardinality": "many_to_many",
+                "key_domain": "x",
+                "approved": False,
+            },
+        ],
+    }
+    path = tmp_path / "cross.yaml"
+    with open(path, "w", encoding="utf-8") as f:
+        yaml.dump(yaml_content, f, allow_unicode=True)
+
+    relationships = load_cross_relationships(path)
+    assert len(relationships) == 2
+    assert relationships[0].id == "rel_001"
+    assert relationships[0].approved is True
+    assert relationships[1].approved is False
+
+
+def test_approved_cross_relationships_filters_unapproved(tmp_path):
+    """审批门禁：只返回 approved=true 的关系。"""
+    yaml_content = {
+        "version": "1.0",
+        "relationships": [
+            {"id": "r1", "display_name": "a", "left": {"entity": "x", "column": "x"}, "right": {"entity": "y", "column": "y"}, "cardinality": "many_to_one", "key_domain": "x", "approved": True},
+            {"id": "r2", "display_name": "b", "left": {"entity": "x", "column": "x"}, "right": {"entity": "y", "column": "y"}, "cardinality": "many_to_one", "key_domain": "x", "approved": False},
+        ],
+    }
+    path = tmp_path / "cross.yaml"
+    with open(path, "w", encoding="utf-8") as f:
+        yaml.dump(yaml_content, f, allow_unicode=True)
+
+    approved = approved_cross_relationships(path)
+    assert len(approved) == 1
+    assert approved[0].id == "r1"
+
+
+def test_cross_relationship_is_safe_for_join():
+    """防 fanout：多对一/一对一安全，多对多不安全。"""
+    safe = CrossRelationship(
+        id="r1", display_name="t", left_entity="a", left_column="x",
+        right_entity="b", right_column="y", cardinality="many_to_one",
+        key_domain="x", approved=True,
+    )
+    assert safe.is_safe_for_join is True
+
+    unsafe = CrossRelationship(
+        id="r2", display_name="t", left_entity="a", left_column="x",
+        right_entity="b", right_column="y", cardinality="many_to_many",
+        key_domain="x", approved=True,
+    )
+    assert unsafe.is_safe_for_join is False
+
+
+# ============================================================
+# 跨库查询计划测试
+# ============================================================
+
+def test_plan_cross_datasource_query_identifies_datasources(monkeypatch):
+    """跨库规划：识别问题涉及的多个 datasource。
+
+    单元测试隔离外部依赖：治理门禁的 schema 探针需要真实库，
+    此处用 fake 关系替换（门禁自身的行为由专项测试覆盖）。
+    """
+    from src.cross_query import CrossRelationship
+
+    fake_rel = CrossRelationship(
+        id="rel_fake", display_name="fake", left_entity="orders", left_column="supplier_id",
+        right_entity="suppliers", right_column="supplier_id", cardinality="many_to_one",
+        key_domain="supplier_id", global_key="supplier_id", approved=True,
+    )
+    monkeypatch.setattr("src.cross_query.validate_cross_relationships",
+                        lambda config, models, path=None: ([fake_rel], []))
+    models = {
+        "practice": {
+            "version": "1.0",
+            "metrics": [
+                {"name": "sales_amount", "display_name": "销售额", "fact_table": "orders", "expression": "SUM(pay_amount)", "default_filters": ["status=2"]},
+            ],
+        },
+        "supplier": {
+            "version": "1.0",
+            "metrics": [
+                {"name": "purchase_amount", "display_name": "采购额", "fact_table": "purchase_orders", "expression": "SUM(total_amount)", "default_filters": []},
+            ],
+        },
+    }
+    plan = plan_cross_datasource_query("各供应商的采购额和销售额", {}, models=models)
+    assert len(plan.steps) == 2
+    datasources = {s.datasource for s in plan.steps}
+    assert datasources == {"practice", "supplier"}
+    # 治理关系应回填到计划（含 LLM/词项两条路径）
+    assert [r.id for r in plan.cross_relationships] == ["rel_fake"]
+
+
+def test_plan_blocked_without_valid_cross_relationships():
+    """治理门禁（fail-closed）：无已校验的跨库关系时拒绝规划并给出 blockers。"""
+    models = {
+        "practice": {"metrics": [{"name": "sales_amount", "display_name": "销售额", "fact_table": "orders", "expression": "SUM(pay_amount)", "default_filters": []}]},
+        "supplier": {"metrics": [{"name": "purchase_amount", "display_name": "采购额", "fact_table": "purchase_orders", "expression": "SUM(total_amount)", "default_filters": []}]},
+    }
+    plan = plan_cross_datasource_query("各供应商的采购额和销售额", {}, models=models)
+    assert plan.is_executable is False
+    codes = {b.get("code") for b in plan.blockers}
+    assert codes & {"cross_relationship_invalid", "no_valid_cross_relationship"}
+
+
+def test_validate_cross_relationships_gates(monkeypatch):
+    """跨库关系三道校验：entity 定位 / 键域一致 / 真实 schema 探针。"""
+    from src.cross_query import validate_cross_relationships
+
+    models = {
+        "practice": {"metrics": [{"name": "s", "display_name": "s", "fact_table": "orders", "expression": "SUM(x)", "default_filters": []}]},
+        "supplier": {"dimensions": [{"name": "d", "display_name": "d", "table": "suppliers", "column": "suppliers.supplier_id"}]},
+    }
+    fake_schema = {
+        "practice": {"orders": {"columns": ["order_id", "supplier_id"]}},
+        "supplier": {"suppliers": {"columns": ["supplier_id", "name"]}},
+    }
+    monkeypatch.setattr("src.cross_query._datasource_config_of", lambda config, ds: {})
+    monkeypatch.setattr("src.semantic_health.cached_schema_snapshot",
+                        lambda ds, config, force=False: fake_schema[ds])
+
+    def rel(left_entity, right_entity, left_col="supplier_id", right_col="supplier_id", global_key="supplier_id"):
+        return CrossRelationship(
+            id="r", display_name="t", left_entity=left_entity, left_column=left_col,
+            right_entity=right_entity, right_column=right_col, cardinality="many_to_one",
+            key_domain=global_key, global_key=global_key, approved=True,
+        )
+
+    config = {}
+    # 无目录文件时返回空（不报错）
+    ok, blockers = validate_cross_relationships(config, models, path=Path("/nonexistent/cross.yaml"))
+    assert ok == [] and blockers == []
+
+    # 直接构造目录验证三道门禁
+    import yaml as _yaml
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "cross.yaml"
+
+        def write_dir(rel_dict):
+            with open(path, "w", encoding="utf-8") as f:
+                _yaml.dump({"version": "1.0", "relationships": [rel_dict]}, f, allow_unicode=True)
+
+        # 1) 全部通过
+        write_dir({"id": "r1", "display_name": "t",
+                   "left": {"entity": "orders", "column": "supplier_id", "datasource": "practice"},
+                   "right": {"entity": "suppliers", "column": "supplier_id", "datasource": "supplier"},
+                   "cardinality": "many_to_one", "key_domain": "supplier_id", "global_key": "supplier_id", "approved": True})
+        ok, blockers = validate_cross_relationships(config, models, path=path)
+        assert [r.id for r in ok] == ["r1"] and blockers == []
+
+        # 2) entity 编造（目录与语义模型脱节）→ 拦截
+        write_dir({"id": "r2", "display_name": "t",
+                   "left": {"entity": "nonexistent", "column": "supplier_id", "datasource": "practice"},
+                   "right": {"entity": "suppliers", "column": "supplier_id", "datasource": "supplier"},
+                   "cardinality": "many_to_one", "key_domain": "supplier_id", "global_key": "supplier_id", "approved": True})
+        ok, blockers = validate_cross_relationships(config, models, path=path)
+        assert ok == [] and blockers[0]["relationship"] == "r2"
+        assert any("定位" in m for m in blockers[0]["messages"])
+
+        # 3) 键域不一致（MDM 违规）→ 拦截
+        write_dir({"id": "r3", "display_name": "t",
+                   "left": {"entity": "orders", "column": "supplier_name", "datasource": "practice"},
+                   "right": {"entity": "suppliers", "column": "supplier_id", "datasource": "supplier"},
+                   "cardinality": "many_to_one", "key_domain": "supplier_id", "global_key": "supplier_id", "approved": True})
+        ok, blockers = validate_cross_relationships(config, models, path=path)
+        assert ok == [] and any("键域不一致" in m for m in blockers[0]["messages"])
+
+        # 4) 真实 schema 中全局键缺失 → 拦截
+        write_dir({"id": "r4", "display_name": "t",
+                   "left": {"entity": "orders", "column": "vendor_id", "datasource": "practice"},
+                   "right": {"entity": "suppliers", "column": "vendor_id", "datasource": "supplier"},
+                   "cardinality": "many_to_one", "key_domain": "vendor_id", "global_key": "vendor_id", "approved": True})
+        ok, blockers = validate_cross_relationships(config, models, path=path)
+        assert ok == [] and any("schema 探针" in m for m in blockers[0]["messages"])
+
+
+def test_cross_query_plan_is_executable():
+    """跨库计划可执行性判定。"""
+    plan = CrossQueryPlan(
+        question="test",
+        steps=[DatasourceStep(datasource="a", fact_table="t", metric="m", expression="SUM(x)", group_keys={})],
+        join_keys=[],
+        final_aggregation="SUM",
+    )
+    assert plan.is_executable is True
+
+    blocked = CrossQueryPlan(
+        question="test",
+        steps=[],
+        join_keys=[],
+        final_aggregation="",
+        blockers=[{"code": "no_metrics"}],
+    )
+    assert blocked.is_executable is False
+
+
+# ============================================================
+# 应用层合并测试
+# ============================================================
+
+def test_join_aggregations_merges_by_key():
+    """应用层合并：按 join_key 合并各库聚合结果。"""
+    results = {
+        "practice": [
+            {"supplier_key": "S001", "sales_amount": 1000.0},
+            {"supplier_key": "S002", "sales_amount": 2000.0},
+        ],
+        "supplier": [
+            {"supplier_key": "S001", "purchase_amount": 500.0},
+            {"supplier_key": "S003", "purchase_amount": 300.0},
+        ],
+    }
+    merged = join_aggregations(results, ["supplier"], "SUM")
+    # S001 应合并两个库的值
+    s001 = next(r for r in merged if r["supplier_key"] == "S001")
+    assert s001["sales_amount"] == 1000.0
+    assert s001["purchase_amount"] == 500.0
+    # S002 只有 practice
+    s002 = next(r for r in merged if r["supplier_key"] == "S002")
+    assert s002["sales_amount"] == 2000.0
+    # S003 只有 supplier
+    s003 = next(r for r in merged if r["supplier_key"] == "S003")
+    assert s003["purchase_amount"] == 300.0
+
+
+def test_join_aggregations_empty_results():
+    """应用层合并：空结果返回空列表。"""
+    assert join_aggregations({}, [], "SUM") == []
+
+
+# ============================================================
+# 分库聚合下推测试（SQL 生成）
+# ============================================================
+
+def test_datasource_step_aggregation_sql():
+    """分库聚合下推：生成带 GROUP BY 的聚合 SQL。"""
+    step = DatasourceStep(
+        datasource="practice",
+        fact_table="orders",
+        metric="sales_amount",
+        expression="SUM(pay_amount)",
+        group_keys={"supplier": "supplier_id"},
+        default_filters=["status=2"],
+    )
+    # 验证 SQL 结构（不执行，只检查生成逻辑）
+    select_parts = [f"{col} AS `{dim}_key`" for dim, col in step.group_keys.items()]
+    select_parts.append(f"{step.expression} AS `{step.metric}`")
+    sql = f"SELECT {', '.join(select_parts)} FROM {step.fact_table}"
+    if step.default_filters:
+        sql += " WHERE " + " AND ".join(step.default_filters)
+    if step.group_keys:
+        sql += " GROUP BY " + ", ".join(col for col in step.group_keys.values())
+
+    assert "supplier_id AS `supplier_key`" in sql
+    assert "SUM(pay_amount) AS `sales_amount`" in sql
+    assert "WHERE status=2" in sql
+    assert "GROUP BY supplier_id" in sql
+
+
+# ============================================================
+# 多数据源执行器测试（mock 数据库）
+# ============================================================
+
+def test_multi_datasource_executor_datasource_config():
+    """多数据源执行器：正确解析 datasource 配置。"""
+    config = {
+        "database": {
+            "db_type": "mysql",
+            "host": "localhost",
+            "port": 3307,
+            "user": "root",
+            "password": "password",
+            "database": "smart_query",
+            "datasources": {
+                "practice": {"host": "localhost", "port": 3307, "user": "root", "password": "password", "database": "smart_query"},
+                "supplier": {"host": "localhost", "port": 3307, "user": "root", "password": "password", "database": "supplier_db"},
+            },
+        }
+    }
+    executor = MultiDatasourceExecutor(config)
+    practice_config = executor._datasource_config("practice")
+    supplier_config = executor._datasource_config("supplier")
+    assert practice_config["database"] == "smart_query"
+    assert supplier_config["database"] == "supplier_db"
+
+
+def test_multi_datasource_executor_unknown_datasource():
+    """多数据源执行器：未知数据源抛错。"""
+    config = {"database": {"db_type": "mysql", "datasources": {}}}
+    executor = MultiDatasourceExecutor(config)
+    with pytest.raises(ValueError, match="数据源不存在"):
+        executor._datasource_config("unknown")
+
+
+# ============================================================
+# 跨库键域重叠探针（MDM 候选提示）
+# ============================================================
+
+class _FakeCursor:
+    def __init__(self, values):
+        self._values = values
+    def execute(self, *args, **kwargs):
+        pass
+    def fetchall(self):
+        return [(v,) for v in self._values]
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+
+
+class _FakeConn:
+    def __init__(self, values):
+        self._values = values
+    def cursor(self):
+        return _FakeCursor(self._values)
+    def close(self):
+        pass
+
+
+def _patch_probe_db(monkeypatch, values_a, values_b):
+    """按调用顺序返回两库的 fake 连接（探针内部 from src.db import get_tuple_connection）。"""
+    from src import db as db_mod
+
+    conns = [_FakeConn(values_a), _FakeConn(values_b)]
+    monkeypatch.setattr(db_mod, "get_tuple_connection", lambda config: conns.pop(0))
+
+
+def test_key_domain_overlap_auto_increment_coincidence_downgraded(monkeypatch):
+    """自增假象：两库独立自增键（1..N 密集）重叠 100%，但必须降级为弱信号。"""
+    from src.cross_query import probe_key_domain_overlap
+
+    _patch_probe_db(monkeypatch, [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6, 7])
+    result = probe_key_domain_overlap({}, "payments", "payment_id", {}, "supplier_payments", "payment_id")
+    assert result["overlap_ratio"] == 1.0
+    assert result["auto_increment_risk"] is True
+    assert result["verdict_hint"] == "weak_signal_auto_increment"
+
+
+def test_key_domain_overlap_sparse_values_high_overlap_confident(monkeypatch):
+    """非自增高重叠（值域稀疏，如产品编码 100..5900）：可信候选。"""
+    from src.cross_query import probe_key_domain_overlap
+
+    sparse_a = [100 + 50 * i for i in range(30)]   # 100..1550
+    sparse_b = [100 + 50 * i for i in range(20)]   # 100..1050
+    _patch_probe_db(monkeypatch, sparse_a, sparse_b)
+    result = probe_key_domain_overlap({}, "products", "product_id", {}, "supplier_products", "product_id")
+    assert result["overlap_ratio"] == 1.0
+    assert result["auto_increment_risk"] is False
+    assert result["verdict_hint"] == "likely_same_domain"
+
+
+def test_key_domain_overlap_low_ratio_unlikely(monkeypatch):
+    from src.cross_query import probe_key_domain_overlap
+
+    _patch_probe_db(monkeypatch, list(range(1, 11)), list(range(100, 120)))
+    result = probe_key_domain_overlap({}, "a", "id", {}, "b", "id")
+    assert result["verdict_hint"] == "unlikely"

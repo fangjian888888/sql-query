@@ -1,0 +1,486 @@
+semantic_model:
+  version: 0.1.0
+  datasource: supplier
+  status: draft
+  owner: semantic-bootstrap(LLM 草稿，待人工审批)
+  updated_at: '2026-12-22'
+  effective_from: null
+  effective_to: null
+  verification_status: draft
+  metrics:
+  - name: total_purchase_amount
+    display_name: 采购总金额
+    fact_table: purchase_orders
+    expression: SUM(purchase_orders.total_amount)
+    grain: purchase_order_id
+    description: 采购订单总金额
+    unit: 元
+  - name: total_item_amount
+    display_name: 明细金额合计
+    fact_table: purchase_order_items
+    expression: SUM(purchase_order_items.amount)
+    grain: item_id
+    description: 采购明细行金额
+    unit: 元
+  - name: total_quantity
+    display_name: 采购数量合计
+    fact_table: purchase_order_items
+    expression: SUM(purchase_order_items.quantity)
+    grain: item_id
+    description: 采购商品数量
+    unit: 件
+  - name: total_received_quantity
+    display_name: 已收货数量合计
+    fact_table: purchase_order_items
+    expression: SUM(purchase_order_items.received_quantity)
+    grain: item_id
+    description: 已收货商品数量
+    unit: 件
+  - name: avg_unit_price
+    display_name: 平均单价
+    fact_table: purchase_order_items
+    expression: AVG(purchase_order_items.unit_price)
+    grain: item_id
+    description: 采购明细平均单价
+    unit: 元
+  - name: order_count
+    display_name: 采购订单数
+    fact_table: purchase_orders
+    expression: COUNT(purchase_orders.purchase_order_id)
+    grain: purchase_order_id
+    description: 采购订单总数
+    unit: 笔
+  - name: payment_amount
+    display_name: 付款总金额
+    fact_table: supplier_payments
+    expression: SUM(supplier_payments.amount)
+    grain: payment_id
+    description: 供应商付款金额合计
+    unit: 元
+  - name: payment_count
+    display_name: 付款笔数
+    fact_table: supplier_payments
+    expression: COUNT(supplier_payments.payment_id)
+    grain: payment_id
+    description: 付款记录总数
+    unit: 笔
+  - name: avg_quality_score
+    display_name: 平均质量评分
+    fact_table: supplier_evaluations
+    expression: AVG(supplier_evaluations.quality_score)
+    grain: evaluation_id
+    description: 供应商质量平均评分
+    unit: 分
+  - name: avg_delivery_score
+    display_name: 平均交货评分
+    fact_table: supplier_evaluations
+    expression: AVG(supplier_evaluations.delivery_score)
+    grain: evaluation_id
+    description: 供应商交货平均评分
+    unit: 分
+  - name: avg_price_score
+    display_name: 平均价格评分
+    fact_table: supplier_evaluations
+    expression: AVG(supplier_evaluations.price_score)
+    grain: evaluation_id
+    description: 供应商价格平均评分
+    unit: 分
+  - name: avg_service_score
+    display_name: 平均服务评分
+    fact_table: supplier_evaluations
+    expression: AVG(supplier_evaluations.service_score)
+    grain: evaluation_id
+    description: 供应商服务平均评分
+    unit: 分
+  - name: avg_total_score
+    display_name: 平均综合评分
+    fact_table: supplier_evaluations
+    expression: AVG(supplier_evaluations.total_score)
+    grain: evaluation_id
+    description: 供应商综合平均评分
+    unit: 分
+  - name: evaluation_count
+    display_name: 评估次数
+    fact_table: supplier_evaluations
+    expression: COUNT(supplier_evaluations.evaluation_id)
+    grain: evaluation_id
+    description: 供应商评估记录总数
+    unit: 次
+  - name: avg_supply_price
+    display_name: 平均供货价
+    fact_table: supplier_products
+    expression: AVG(supplier_products.supply_price)
+    grain: id
+    description: 供应商商品平均供货价
+    unit: 元
+  - name: avg_market_price
+    display_name: 平均市场价
+    fact_table: supplier_products
+    expression: AVG(supplier_products.market_price)
+    grain: id
+    description: 供应商商品平均市场价
+    unit: 元
+  - name: avg_lead_time_days
+    display_name: 平均交货周期
+    fact_table: supplier_products
+    expression: AVG(supplier_products.lead_time_days)
+    grain: id
+    description: 供应商商品平均交货天数
+    unit: 天
+  - name: supplier_count
+    display_name: 供应商数量
+    fact_table: suppliers
+    expression: COUNT(suppliers.supplier_id)
+    grain: supplier_id
+    description: 供应商总数
+    unit: 家
+  - name: product_count
+    display_name: 供货商品数
+    fact_table: supplier_products
+    expression: COUNT(supplier_products.id)
+    grain: id
+    description: 供应商供货商品总数
+    unit: 个
+  dimensions:
+  - name: supplier_id
+    display_name: 供应商
+    table: suppliers
+    column: suppliers.supplier_id
+    description: 供应商维度
+  - name: supplier_name
+    display_name: 供应商名称
+    table: suppliers
+    column: suppliers.name
+    description: 供应商名称
+  - name: supplier_category
+    display_name: 供应商类别
+    table: suppliers
+    column: suppliers.category
+    description: 原材料/包装/物流/服务
+  - name: supplier_level
+    display_name: 供应商级别
+    table: suppliers
+    column: suppliers.level
+    description: 战略/优选/合格/候选
+  - name: supplier_region
+    display_name: 供应商大区
+    table: suppliers
+    column: suppliers.region
+    description: 华东/华北/华南等
+  - name: supplier_city
+    display_name: 供应商城市
+    table: suppliers
+    column: suppliers.city
+    description: 供应商所在城市
+  - name: supplier_status
+    display_name: 供应商状态
+    table: suppliers
+    column: suppliers.status
+    description: 1合作中0停止
+  - name: order_status
+    display_name: 订单状态
+    table: purchase_orders
+    column: purchase_orders.status
+    description: 1待确认-5关闭
+  - name: payment_status
+    display_name: 付款状态
+    table: purchase_orders
+    column: purchase_orders.payment_status
+    description: 1未付-3已付
+  - name: order_date
+    display_name: 订单日期
+    table: purchase_orders
+    column: purchase_orders.order_date
+    description: 采购订单日期
+  - name: order_month
+    display_name: 订单月份
+    table: purchase_orders
+    column: DATE_FORMAT(purchase_orders.order_date,'%Y-%m')
+    description: 订单月份粒度
+  - name: order_quarter
+    display_name: 订单季度
+    table: purchase_orders
+    column: DATE_FORMAT(purchase_orders.order_date,'%Y-Q')
+    description: 订单季度粒度
+  - name: expected_delivery_date
+    display_name: 预期交货日期
+    table: purchase_orders
+    column: purchase_orders.expected_delivery_date
+    description: 预期交货日
+  - name: actual_delivery_date
+    display_name: 实际交货日期
+    table: purchase_orders
+    column: purchase_orders.actual_delivery_date
+    description: 实际交货日
+  - name: product_id
+    display_name: 商品ID
+    table: purchase_order_items
+    column: purchase_order_items.product_id
+    description: 采购商品维度
+  - name: product_name
+    display_name: 商品名称
+    table: purchase_order_items
+    column: purchase_order_items.product_name
+    description: 采购商品名称
+  - name: product_category
+    display_name: 商品类别
+    table: supplier_products
+    column: supplier_products.category
+    description: 供货商品类别
+  - name: product_status
+    display_name: 供货状态
+    table: supplier_products
+    column: supplier_products.status
+    description: 1合作中0停止
+  - name: payment_method
+    display_name: 付款方式
+    table: supplier_payments
+    column: supplier_payments.payment_method
+    description: 1银行转账2支票3承兑
+  - name: payment_date
+    display_name: 付款日期
+    table: supplier_payments
+    column: supplier_payments.payment_date
+    description: 付款发生日期
+  - name: payment_month
+    display_name: 付款月份
+    table: supplier_payments
+    column: DATE_FORMAT(supplier_payments.payment_date,'%Y-%m')
+    description: 付款月份粒度
+  - name: payment_record_status
+    display_name: 付款记录状态
+    table: supplier_payments
+    column: supplier_payments.status
+    description: 1已付0未付
+  - name: evaluation_date
+    display_name: 评估日期
+    table: supplier_evaluations
+    column: supplier_evaluations.evaluation_date
+    description: 供应商评估日期
+  - name: evaluation_month
+    display_name: 评估月份
+    table: supplier_evaluations
+    column: DATE_FORMAT(supplier_evaluations.evaluation_date,'%Y-%m')
+    description: 评估月份粒度
+  - name: evaluator
+    display_name: 评估人
+    table: supplier_evaluations
+    column: supplier_evaluations.evaluator
+    description: 评估执行人
+  - name: register_date
+    display_name: 注册日期
+    table: suppliers
+    column: suppliers.register_date
+    description: 供应商注册日期
+  - name: register_month
+    display_name: 注册月份
+    table: suppliers
+    column: DATE_FORMAT(suppliers.register_date,'%Y-%m')
+    description: 注册月份粒度
+  relationships:
+  - name: purchase_order_items_to_purchase_orders
+    from: purchase_order_items.purchase_order_id
+    to: purchase_orders.purchase_order_id
+    type: many_to_one
+    join_sql: purchase_order_items.purchase_order_id = purchase_orders.purchase_order_id
+    evidence:
+      source: declared_fk
+      constraint: purchase_order_items_ibfk_1
+      observed: many_to_one
+      left_rows: 1000
+      left_distinct: 323
+      left_nulls: 0
+      right_rows: 500
+      right_distinct: 500
+      right_nulls: 0
+      joined_distinct: 323
+      coverage: 1.0
+      sample_limit: 1000
+  - name: purchase_orders_to_suppliers
+    from: purchase_orders.supplier_id
+    to: suppliers.supplier_id
+    type: many_to_one
+    join_sql: purchase_orders.supplier_id = suppliers.supplier_id
+    evidence:
+      source: declared_fk
+      constraint: purchase_orders_ibfk_1
+      observed: many_to_one
+      left_rows: 500
+      left_distinct: 50
+      left_nulls: 0
+      right_rows: 50
+      right_distinct: 50
+      right_nulls: 0
+      joined_distinct: 50
+      coverage: 1.0
+      sample_limit: 1000
+  - name: supplier_evaluations_to_suppliers
+    from: supplier_evaluations.supplier_id
+    to: suppliers.supplier_id
+    type: many_to_one
+    join_sql: supplier_evaluations.supplier_id = suppliers.supplier_id
+    evidence:
+      source: declared_fk
+      constraint: supplier_evaluations_ibfk_1
+      observed: many_to_one
+      left_rows: 189
+      left_distinct: 50
+      left_nulls: 0
+      right_rows: 50
+      right_distinct: 50
+      right_nulls: 0
+      joined_distinct: 50
+      coverage: 1.0
+      sample_limit: 1000
+  - name: supplier_payments_to_suppliers
+    from: supplier_payments.supplier_id
+    to: suppliers.supplier_id
+    type: many_to_one
+    join_sql: supplier_payments.supplier_id = suppliers.supplier_id
+    evidence:
+      source: declared_fk
+      constraint: supplier_payments_ibfk_1
+      observed: many_to_one
+      left_rows: 500
+      left_distinct: 50
+      left_nulls: 0
+      right_rows: 50
+      right_distinct: 50
+      right_nulls: 0
+      joined_distinct: 50
+      coverage: 1.0
+      sample_limit: 1000
+  - name: supplier_payments_to_purchase_orders
+    from: supplier_payments.purchase_order_id
+    to: purchase_orders.purchase_order_id
+    type: many_to_one
+    join_sql: supplier_payments.purchase_order_id = purchase_orders.purchase_order_id
+    evidence:
+      source: declared_fk
+      constraint: supplier_payments_ibfk_2
+      observed: many_to_one
+      left_rows: 500
+      left_distinct: 323
+      left_nulls: 0
+      right_rows: 500
+      right_distinct: 500
+      right_nulls: 0
+      joined_distinct: 323
+      coverage: 1.0
+      sample_limit: 1000
+  - name: supplier_products_to_suppliers
+    from: supplier_products.supplier_id
+    to: suppliers.supplier_id
+    type: many_to_one
+    join_sql: supplier_products.supplier_id = suppliers.supplier_id
+    evidence:
+      source: declared_fk
+      constraint: supplier_products_ibfk_1
+      observed: many_to_one
+      left_rows: 200
+      left_distinct: 32
+      left_nulls: 0
+      right_rows: 50
+      right_distinct: 50
+      right_nulls: 0
+      joined_distinct: 32
+      coverage: 1.0
+      sample_limit: 1000
+  - name: purchase_order_items_to_suppliers_via_orders
+    from: purchase_order_items.product_id
+    to: suppliers.supplier_id
+    type: many_to_one
+    join_sql: SELECT purchase_order_items.item_id, suppliers.supplier_id FROM purchase_order_items
+      JOIN purchase_orders ON purchase_order_items.purchase_order_id = purchase_orders.purchase_order_id
+      JOIN suppliers ON purchase_orders.supplier_id = suppliers.supplier_id
+    evidence:
+      source: llm_probe
+      observed: many_to_one
+      left_rows: 1000
+      left_distinct: 100
+      left_nulls: 0
+      right_rows: 50
+      right_distinct: 50
+      right_nulls: 0
+      joined_distinct: 50
+      coverage: 0.5
+      sample_limit: 1000
+  - name: supplier_products_to_suppliers_via_product_id
+    from: supplier_products.product_id
+    to: suppliers.supplier_id
+    type: many_to_one
+    join_sql: SELECT supplier_products.id, suppliers.supplier_id FROM supplier_products
+      JOIN suppliers ON supplier_products.supplier_id = suppliers.supplier_id
+    evidence:
+      source: llm_probe
+      observed: many_to_one
+      left_rows: 200
+      left_distinct: 89
+      left_nulls: 0
+      right_rows: 50
+      right_distinct: 50
+      right_nulls: 0
+      joined_distinct: 45
+      coverage: 0.5056
+      sample_limit: 1000
+  - name: purchase_order_items_to_supplier_products_via_supplier_and_product
+    from: purchase_order_items.product_id
+    to: supplier_products.product_id
+    type: many_to_one
+    join_sql: SELECT purchase_order_items.item_id, supplier_products.id FROM purchase_order_items
+      JOIN purchase_orders ON purchase_order_items.purchase_order_id = purchase_orders.purchase_order_id
+      JOIN supplier_products ON purchase_orders.supplier_id = supplier_products.supplier_id
+      AND purchase_order_items.product_id = supplier_products.product_id
+    evidence:
+      source: llm_probe
+      observed: many_to_many
+      left_rows: 1000
+      left_distinct: 100
+      left_nulls: 0
+      right_rows: 200
+      right_distinct: 89
+      right_nulls: 0
+      joined_distinct: 60
+      coverage: 0.6
+      sample_limit: 1000
+  synonyms:
+    采购总金额:
+    - 采购额
+    - 采购总额
+    采购数量合计:
+    - 采购量
+    - 采购件数
+    已收货数量合计:
+    - 收货量
+    - 到货数量
+    付款总金额:
+    - 付款额
+    - 已付金额
+    供应商数量:
+    - 供应商数
+    - 商家数
+    平均质量评分:
+    - 质量分
+    - 质量得分
+    平均交货评分:
+    - 交货分
+    - 交期评分
+    平均综合评分:
+    - 综合评分
+    - 总分均值
+    订单状态:
+    - 采购状态
+    付款状态:
+    - 支付状态
+    供应商级别:
+    - 供应商等级
+    - 级别
+  default_filters:
+  - name: active_suppliers
+    display_name: 仅合作中供应商
+    description: 过滤status=1
+    filter_sql: suppliers.status = 1
+  - name: paid_orders
+    display_name: 仅已付款订单
+    description: 过滤payment_status=3
+    filter_sql: purchase_orders.payment_status = 3

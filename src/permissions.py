@@ -18,9 +18,18 @@ class PermissionError(ValueError):
     """请求无法被安全授权。"""
 
 
-def apply_permission(sql: str, role: str = ROLE_ADMIN, user_context: dict | None = None, dialect: str = "mysql") -> str:
+def apply_permission(sql: str, role: str = ROLE_ADMIN, user_context: dict | None = None, dialect: str = "mysql", cross_database: bool = False) -> str:
+    """应用行级权限。
+
+    Args:
+        sql: 待校验的 SQL
+        role: 角色（admin/business/management）
+        user_context: 用户上下文（store_id/region）
+        dialect: SQL 方言
+        cross_database: 是否跨库查询（跨库时允许带库名前缀的表引用）
+    """
     try:
-        sql = enforce_row_limit(sql, {"database": {"db_type": dialect}})
+        sql = enforce_row_limit(sql, {"database": {"db_type": dialect}, "cross_database": cross_database})
     except SQLPolicyError as exc:
         raise PermissionError(str(exc)) from exc
     if role not in VALID_ROLES:
@@ -52,10 +61,15 @@ def apply_permission(sql: str, role: str = ROLE_ADMIN, user_context: dict | None
 
     # Conservative first implementation: require one physical table. Multi-table
     # queries need explicit per-table policy rather than an ambiguous global WHERE.
+    # 跨库查询例外：允许带库名前缀的表引用（cross_database=True 时）
     tables = [t for t in tree.find_all(exp.Table) if not t.name.startswith("__")]
     physical = [t for t in tables if not any(cte.alias_or_name == t.name for cte in tree.find_all(exp.CTE))]
     if len(physical) != 1:
-        raise PermissionError("Business row policy currently requires exactly one physical table")
+        # 跨库查询：检查是否所有表都带库名前缀（受控跨库）
+        if cross_database and all(t.db for t in physical):
+            pass  # 跨库查询允许带库名前缀的多表
+        else:
+            raise PermissionError("Business row policy currently requires exactly one physical table")
 
     predicate = conditions[0]
     for condition in conditions[1:]:

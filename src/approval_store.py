@@ -96,6 +96,19 @@ class ApprovalStore:
             latest[row["metric"]] = row["decision"]
         return {metric for metric, decision in latest.items() if decision == "approved"}
 
+    def metric_records(self, datasource: str) -> list[dict]:
+        """每指标最新一条审批记录（UI 展示：谁批的、依据什么、哪个版本）。"""
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT metric, model_version, decided_by, decision, evidence, created_at "
+                "FROM metric_approvals WHERE datasource = ? ORDER BY id",
+                (datasource,),
+            ).fetchall()
+        latest: dict[str, dict] = {}
+        for row in rows:
+            latest[row["metric"]] = dict(row)
+        return list(latest.values())
+
     def record_join_choice(
         self,
         datasource: str,

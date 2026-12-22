@@ -96,7 +96,7 @@ class MetricsMiddleware(BaseHTTPMiddleware):
         token = _request_id.set(request_id)
         try:
             path = request.url.path.rstrip("/") or "/"
-            if path in {"/", "/admin", "/health", "/auth/login", "/auth/me", "/canvas", "/metrics"} or path.startswith("/static/"):
+            if path in {"/", "/admin", "/health", "/auth/login", "/auth/me", "/canvas", "/metrics", "/datasources"} or path.startswith("/static/"):
                 response = await call_next(request)
             else:
                 try:
@@ -596,6 +596,527 @@ def get_semantic_model(claims: dict = Depends(_admin_claims)):
     return {"version": semantic_version(model), "model": model}
 
 
+@app.get("/admin/semantic-health")
+def admin_semantic_health(claims: dict = Depends(_admin_claims), with_data_probe: bool = False):
+    """语义模型运行时体检（治理安全网）：语义模型 vs 真实数据库 schema。
+
+    verdict 含义：
+    - blocked: 物理映射与真实库不符，治理链路不得信任该模型生成 SQL；
+    - no_model: 无语义模型，仅 LLM+schema 路径可用；
+    - needs_data_review: 结构通过，但真实数据基数与声明不一致，需人工确认；
+    - ready_for_review: 可提交人工审批；
+    - schema_error: 真实库连不上/快照拉取失败。
+    """
+    from src.semantic_health import runtime_semantic_health
+
+    config = load_config()
+    reports = {}
+    for name, ds_config in _configured_sources().items():
+        if name == "default":
+            name = config["database"].get("datasources", {}).get("default", "default")
+            name = "default" if name == "default" else str(name)
+        reports[name] = runtime_semantic_health(name, ds_config, with_data_probe=with_data_probe)
+    # 注册表数据源也纳入体检
+    for item in _datasource_registry.list(include_disabled=False):
+        if item["name"] not in reports:
+            reports[item["name"]] = runtime_semantic_health(item["name"], item["config"], with_data_probe=with_data_probe)
+    overall = "blocked" if any(r.get("verdict") == "blocked" for r in reports.values()) else \
+        "no_model" if all(r.get("verdict") == "no_model" for r in reports.values()) else "ok"
+    return {"status": "ok", "overall": overall,
+            "hint": "verdict=blocked 的数据源：治理链路已自动停用，仅 LLM+真实 schema 路径可用；请修复语义模型后重试。",
+            "datasources": reports}
+
+
+@app.post("/admin/semantic-bootstrap")
+def admin_semantic_bootstrap(payload: dict, claims: dict = Depends(_admin_claims)):
+    """语义模型自动发现：新数据源 → 真实 schema → LLM 草稿（status=draft，待人工审批）。
+
+    payload: {"datasource": "name", "force": false}
+    草稿不进治理链路；人工确认口径并把 status 改为 approved 后才生效。
+    """
+    from src.semantic_bootstrap import bootstrap_semantic_draft
+
+    name = str(payload.get("datasource", "")).strip()
+    if not name:
+        return {"status": "error", "message": "缺少 datasource 参数。"}
+    force = bool(payload.get("force", False))
+    try:
+        ds_config = _datasource_config_of_web(name)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": f"数据源不可用：{exc}"}
+    result = bootstrap_semantic_draft(name, ds_config, force=force)
+    _audit_store.append("semantic_bootstrap", {"datasource": name, **{k: v for k, v in result.items() if k != "path"}, "operator": claims.get("sub", "")})
+    return result
+
+
+def _datasource_config_of_web(name: str) -> dict:
+    """web 层数据源配置解析（config 优先，注册表兑底）。"""
+    from src.config import get_datasource
+
+    config = load_config()
+    db = config["database"]
+    if name in db.get("datasources", {}):
+        return get_datasource(config, name)
+    stored = _datasource_registry.get(name)
+    if stored:
+        return {**db, **stored}
+    raise ValueError(f"数据源不存在: {name}")
+
+
+@app.get("/admin/semantic-approvals")
+def admin_list_semantic_approvals(claims: dict = Depends(_admin_claims)):
+    """查看指标审批状态（治理闭环：发现 → 体检 → 审批 → 治理放行）。"""
+    from src.approval_store import ApprovalStore
+
+    store = ApprovalStore()
+    approved = {}
+    for name in _configured_sources():
+        approved[name] = sorted(store.approved_metrics(name))
+    return {"status": "ok", "approved_metrics": approved,
+            "hint": "审批写入 POST /admin/semantic-approvals；治理链路只放行全指标已审批的查询。"}
+
+
+def _suggest_metric_evidence(metric: dict) -> str:
+    """审批依据自动生成：口径定义 + 表达式 + 关联口径规则。
+
+    设计原则：口径是系统知识（definition/description/caliber 指向 calibers.yaml），
+    审批是人的确认动作——依据应该自动生成供管理员核对，而不是让管理员手写。
+    """
+    from src.knowledge_retrieval import load_calibers
+
+    parts = []
+    definition = str(metric.get("definition") or "").strip()
+    description = str(metric.get("description") or "").strip()
+    expression = str(metric.get("expression") or "").strip()
+    if definition:
+        parts.append(f"口径定义：{definition}")
+    if description and description != definition:
+        parts.append(f"说明：{description}")
+    if expression:
+        parts.append(f"表达式：{expression}")
+    # 关联口径规则（caliber id 或 keywords 匹配）
+    caliber_id = str(metric.get("caliber") or "").strip()
+    try:
+        calibers = load_calibers()
+    except Exception:  # noqa: BLE001
+        calibers = []
+    matched = next((c for c in calibers if c.get("id") == caliber_id), None)
+    if matched:
+        parts.append(f"口径规则：{matched.get('rule', '')}")
+    elif caliber_id:
+        parts.append(f"口径规则：{caliber_id}")
+    return "；".join(parts) if parts else "（无口径定义，请人工补充）"
+
+
+@app.get("/admin/semantic-metrics")
+def admin_list_semantic_metrics(datasource: str, claims: dict = Depends(_admin_claims)):
+    """指标治理清单：每个指标的表达式、审批状态、可用性（UI 查看与确认入口）。
+
+    返回三类指标：
+    - usable：体检可用（表达式已确认，可审批）；
+    - unresolved：UNVERIFIED 占位表达式（待业务确认口径）；
+    - blocked：存在物理映射问题（需先修模型）。
+    每个指标带 approved 标记与审批记录（谁批的、依据什么）。
+    """
+    from src.approval_store import ApprovalStore
+    from src.knowledge_retrieval import load_semantic_layer
+    from src.semantic_health import runtime_semantic_health
+
+    name = str(datasource).strip()
+    if not name:
+        raise HTTPException(400, "缺少 datasource 参数")
+    model = load_semantic_layer(name)
+    if model.get("status") == "missing" or not model.get("metrics"):
+        return {"status": "no_model", "datasource": name,
+                "message": "该数据源还没有语义模型；点「生成语义模型」自动发现草稿。"}
+
+    health = runtime_semantic_health(name, _datasource_config_of_web(name))
+    usable = set(health.get("usable_metrics", []))
+    unresolved_names = set(health.get("unresolved_metrics", []))
+    blocked_names = {m["name"] for m in health.get("per_metric", []) if m.get("blocking_count")}
+
+    store = ApprovalStore()
+    approved_set = set(store.approved_metrics(name))
+    records = {r["metric"]: r for r in store.metric_records(name)} if hasattr(store, "metric_records") else {}
+
+    metrics = []
+    for m in model.get("metrics", []):
+        metric_name = str(m.get("name", ""))
+        expression = str(m.get("expression", ""))
+        if metric_name in blocked_names:
+            state = "blocked"
+        elif metric_name in usable:
+            state = "usable"
+        elif metric_name in unresolved_names or expression.strip().upper().startswith("UNVERIFIED"):
+            state = "unresolved"
+        else:
+            state = "usable"  # 体检未覆盖到的指标按可用处理（与 health 口径一致）
+        record = records.get(metric_name) or {}
+        metrics.append({
+            "name": metric_name,
+            "display_name": m.get("display_name", ""),
+            "fact_table": m.get("fact_table", ""),
+            "expression": expression,
+            "state": state,
+            "approved": metric_name in approved_set,
+            "approval": {"decided_by": record.get("decided_by"), "evidence": record.get("evidence"),
+                         "model_version": record.get("model_version")} if record else None,
+            # 编辑弹窗需要的完整字段（治理工作台：修改而非确认）
+            "grain": m.get("grain", ""),
+            "definition": m.get("definition", ""),
+            "description": m.get("description", ""),
+            "unit": m.get("unit", ""),
+            "caliber": m.get("caliber", ""),
+            "default_filters": m.get("default_filters", []),
+            "allowed_dimensions": m.get("allowed_dimensions", []),
+            "aliases": m.get("aliases", []),
+            # 审批依据自动生成：口径定义 + 表达式 + 关联口径规则（管理员只需确认，不需撰写）
+            "suggested_evidence": _suggest_metric_evidence(m),
+        })
+    return {"status": "ok", "datasource": name, "model_version": model.get("version"),
+            "verdict": health.get("verdict"), "metrics": metrics,
+            "counts": {"usable": len(usable), "unresolved": len(unresolved_names),
+                       "approved": len(approved_set)}}
+
+
+@app.post("/admin/semantic-relationships")
+def admin_update_semantic_relationship(payload: dict, claims: dict = Depends(_admin_claims)):
+    """编辑关系（语义模型治理工作台：关系也可修改）。
+
+    可编辑字段：from / to / type / description / join_sql / name。
+    保存后失效健康缓存并写审计。name 可改（关系无审批记录关联）。
+    """
+    from src.semantic_health import invalidate_runtime_health_cache
+
+    datasource = str(payload.get("datasource", "")).strip()
+    rel_name = str(payload.get("relationship", "")).strip()
+    if not datasource or not rel_name:
+        return JSONResponse({"status": "error", "message": "需要 datasource、relationship。"}, status_code=400)
+
+    from src.semantic_bootstrap import _KNOWLEDGE_DIR
+    path = _KNOWLEDGE_DIR / f"{datasource}_semantic.yaml"
+    if not path.exists():
+        return JSONResponse({"status": "error", "message": f"数据源 {datasource} 没有语义模型文件。"}, status_code=404)
+
+    import yaml as _yaml
+    data = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    model = data.get("semantic_model") or data.get("semantic_layer") or {}
+    target = next((r for r in model.get("relationships", []) if r.get("name") == rel_name), None)
+    if target is None:
+        return JSONResponse({"status": "error", "message": f"关系 {rel_name} 不存在。"}, status_code=404)
+
+    editable = {"name", "from", "to", "type", "description", "join_sql"}
+    changes = {}
+    for key, value in payload.items():
+        if key in ("datasource", "relationship") or key not in editable:
+            continue
+        old = target.get(key)
+        if old == value:
+            continue
+        target[key] = value
+        changes[key] = {"old": old, "new": value}
+    if not changes:
+        return JSONResponse({"status": "ok", "message": "无变更。", "changes": {}})
+
+    target["updated_by"] = str(claims.get("sub") or "unknown")
+    model["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    data["semantic_model"] = model
+    path.write_text(_yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    invalidate_runtime_health_cache(datasource)
+    _audit_store.append("semantic_relationship_update", {"datasource": datasource, "relationship": rel_name,
+                                                          "changes": changes,
+                                                          "updated_by": str(claims.get("sub") or "unknown")})
+    return {"status": "ok", "datasource": datasource, "relationship": rel_name,
+            "changes": changes, "message": f"关系 {rel_name} 已保存。"}
+
+
+@app.post("/admin/semantic-metrics")
+def admin_update_semantic_metric(payload: dict, claims: dict = Depends(_admin_claims)):
+    """编辑指标（语义模型治理工作台的保存动作）。
+
+    可编辑字段：expression / definition / description / unit / caliber /
+    default_filters / allowed_dimensions / aliases / display_name / fact_table / grain。
+    name 不可改（审批记录按 name 关联）。保存后自动失效健康缓存并写审计。
+    """
+    from src.semantic_health import invalidate_runtime_health_cache
+
+    datasource = str(payload.get("datasource", "")).strip()
+    metric_name = str(payload.get("metric", "")).strip()
+    if not datasource or not metric_name:
+        return JSONResponse({"status": "error", "message": "需要 datasource、metric。"}, status_code=400)
+
+    from src.semantic_bootstrap import _KNOWLEDGE_DIR
+    path = _KNOWLEDGE_DIR / f"{datasource}_semantic.yaml"
+    if not path.exists():
+        return JSONResponse({"status": "error", "message": f"数据源 {datasource} 没有语义模型文件。"}, status_code=404)
+
+    import yaml as _yaml
+    data = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    model = data.get("semantic_model") or data.get("semantic_layer") or {}
+    target = next((m for m in model.get("metrics", []) if m.get("name") == metric_name), None)
+    if target is None:
+        return JSONResponse({"status": "error", "message": f"指标 {metric_name} 不存在。"}, status_code=404)
+
+    editable = {"expression", "definition", "description", "unit", "caliber",
+                "default_filters", "allowed_dimensions", "aliases", "display_name",
+                "fact_table", "grain"}
+    changes = {}
+    for key, value in payload.items():
+        if key in ("datasource", "metric") or key not in editable:
+            continue
+        old = target.get(key)
+        if old == value:
+            continue
+        target[key] = value
+        changes[key] = {"old": old, "new": value}
+    if not changes:
+        return JSONResponse({"status": "ok", "message": "无变更。", "changes": {}})
+
+    target["updated_by"] = str(claims.get("sub") or "unknown")
+    model["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    data["semantic_model"] = model
+    path.write_text(_yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    invalidate_runtime_health_cache(datasource)
+    _audit_store.append("semantic_metric_update", {"datasource": datasource, "metric": metric_name,
+                                                    "changes": changes,
+                                                    "updated_by": str(claims.get("sub") or "unknown")})
+    return {"status": "ok", "datasource": datasource, "metric": metric_name,
+            "changes": changes, "message": f"指标 {metric_name} 已保存，体检缓存已失效。"}
+
+
+@app.post("/admin/semantic-metrics/confirm")
+def admin_confirm_metric_expression(payload: dict, claims: dict = Depends(_admin_claims)):
+    """确认 UNVERIFIED 指标口径：去掉表达式 UNVERIFIED 前缀，写回模型文件。
+
+    这是"待业务确认 → 可用"的治理动作：业务方确认口径后，管理员把确认后的
+    表达式（含 WHERE 过滤等业务规则）提交，指标从 unresolved 变 usable，
+    随即可审批。只改表达式与 updated_at，不动其他字段。
+    """
+    from src.semantic_health import invalidate_runtime_health_cache
+
+    datasource = str(payload.get("datasource", "")).strip()
+    metric = str(payload.get("metric", "")).strip()
+    expression = str(payload.get("expression", "")).strip()
+    evidence = str(payload.get("evidence", "")).strip()
+    if not datasource or not metric or not expression:
+        return JSONResponse({"status": "error", "message": "需要 datasource、metric、expression。"}, status_code=400)
+    if not evidence:
+        return JSONResponse({"status": "error", "message": "必须填写口径依据（谁确认的、确认了什么）。"}, status_code=400)
+
+    from src.semantic_bootstrap import _KNOWLEDGE_DIR
+    path = _KNOWLEDGE_DIR / f"{datasource}_semantic.yaml"
+    if not path.exists():
+        return JSONResponse({"status": "error", "message": f"数据源 {datasource} 没有语义模型文件。"}, status_code=404)
+
+    import yaml as _yaml
+    data = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    model = data.get("semantic_model") or data.get("semantic_layer") or {}
+    target = next((m for m in model.get("metrics", []) if m.get("name") == metric), None)
+    if target is None:
+        return JSONResponse({"status": "error", "message": f"指标 {metric} 不存在。"}, status_code=404)
+
+    old_expression = str(target.get("expression", ""))
+    target["expression"] = expression
+    target["caliber_confirmed_by"] = str(claims.get("sub") or "unknown")
+    target["caliber_confirmed_evidence"] = evidence
+    model["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    data["semantic_model"] = model
+    path.write_text(_yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    invalidate_runtime_health_cache(datasource)
+    _audit_store.append("semantic_metric_confirm", {"datasource": datasource, "metric": metric,
+                                                     "old_expression": old_expression,
+                                                     "new_expression": expression,
+                                                     "evidence": evidence,
+                                                     "confirmed_by": str(claims.get("sub") or "unknown")})
+    return {"status": "ok", "datasource": datasource, "metric": metric,
+            "old_expression": old_expression, "new_expression": expression,
+            "message": f"指标 {metric} 口径已确认，现在可以审批了。"}
+
+
+@app.get("/admin/semantic-relationships")
+def admin_list_semantic_relationships(datasource: str, claims: dict = Depends(_admin_claims)):
+    """关系清单（只读 + 证据）：管理员审核草稿/模型时看关系来源与基数。"""
+    from src.knowledge_retrieval import load_semantic_layer
+
+    name = str(datasource).strip()
+    if not name:
+        raise HTTPException(400, "缺少 datasource 参数")
+    model = load_semantic_layer(name)
+    rels = []
+    for r in model.get("relationships", []):
+        ev = r.get("evidence", {}) or {}
+        rels.append({
+            "name": r.get("name", ""),
+            "from": r.get("from", ""),
+            "to": r.get("to", ""),
+            "type": r.get("type", ""),
+            "source": ev.get("source", "manual"),
+            "coverage": ev.get("coverage"),
+            "constraint": ev.get("constraint"),
+            # 编辑弹窗需要的完整字段
+            "description": r.get("description", ""),
+            "join_sql": r.get("join_sql", ""),
+        })
+    return {"status": "ok", "datasource": name, "relationships": rels,
+            "counts": {"total": len(rels),
+                       "declared_fk": sum(1 for r in rels if r["source"] == "declared_fk"),
+                       "probe_verified": sum(1 for r in rels if r["source"] in ("name_inference_probe", "llm_probe"))}}
+
+
+@app.post("/admin/semantic-approvals")
+def admin_record_semantic_approval(payload: dict, claims: dict = Depends(_admin_claims)):
+    """记录指标审批决定（approved/revoked）。
+
+    审批门禁：体检 verdict 必须是 ready_for_review / needs_data_review；
+    blocked（物理映射错误）/ no_model / schema_error 的数据源不得审批——
+    体检不过，审批无效，这就是 semantic_health 的设计意图落地。
+    """
+    from src.approval_store import ApprovalStore, recipe_signature
+    from src.semantic_health import runtime_semantic_health, invalidate_runtime_health_cache
+
+    datasource = str(payload.get("datasource", "")).strip()
+    metric = str(payload.get("metric", "")).strip()
+    decision = str(payload.get("decision", "")).strip()
+    evidence = payload.get("evidence")
+    if not datasource or not metric or decision not in {"approved", "revoked"}:
+        return JSONResponse({"status": "error",
+                             "message": "需要 datasource、metric、decision（approved/revoked）。"}, status_code=400)
+
+    if decision == "approved":
+        try:
+            health = runtime_semantic_health(datasource, _datasource_config_of_web(datasource), force=True)
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"status": "error", "message": f"体检失败，拒绝审批：{exc}"}, status_code=409)
+        verdict = health.get("verdict")
+        if verdict not in {"ready_for_review", "needs_data_review"}:
+            return JSONResponse({"status": "error", "verdict": verdict,
+                                 "message": f"体检 verdict={verdict}，不允许审批。先修复语义模型（见 blocking 明细）。"}, status_code=409)
+        if metric not in health.get("usable_metrics", []):
+            return JSONResponse({"status": "error",
+                                 "message": f"指标 {metric} 不可用（未确认或存在 blocking 问题），不允许审批。"}, status_code=409)
+
+    from src.semantic_model import load_semantic_model, semantic_version
+    model_version = semantic_version(load_semantic_model())
+    store = ApprovalStore()
+    decided_by = str(claims.get("sub") or "unknown")
+    store.record_metric_decision(datasource, metric, model_version, decided_by, decision, evidence=evidence)
+    invalidate_runtime_health_cache(datasource)
+    _audit_store.append("semantic_approval", {"datasource": datasource, "metric": metric,
+                                              "decision": decision, "decided_by": decided_by,
+                                              "model_version": model_version})
+    return {"status": "ok", "datasource": datasource, "metric": metric,
+            "decision": decision, "decided_by": decided_by, "model_version": model_version}
+
+
+@app.get("/admin/cross-domain-candidates")
+def admin_cross_domain_candidates(claims: dict = Depends(_admin_claims)):
+    """跨库键域重叠探针：数据源两两配对 × 同名键列，返回 MDM 候选提示。
+
+    只给证据和候选，不做决定——"两键是否同一业务实体域"是业务判断。
+    确认后由人工写入 knowledge/cross_ds_relationships.yaml 并标记 approved=true，
+    才会进入 plan_cross_datasource_query 的三道校验（validate_cross_relationships）。
+    """
+    from src.config import get_datasource
+    from src.db import fetch_schema_rows
+    from src.cross_query import probe_key_domain_overlap
+
+    config = load_config()
+    db = config["database"]
+    sources: dict[str, dict] = {}
+    for name in db.get("datasources", {}):
+        sources[name] = {"database": get_datasource(config, name)}
+    for item in _datasource_registry.list(include_disabled=False):
+        name = item["name"]
+        if name not in sources:
+            stored = _datasource_registry.get(name)  # 解密后的完整连接配置
+            if stored:
+                sources[name] = {"database": {**db, **stored}}
+
+    if len(sources) < 2:
+        return {"status": "ok", "candidates": [],
+                "message": f"可用数据源 {list(sources)}，不足两对，无需跨库键域探测。"}
+
+    # 每库 schema → 键列清单（*_id / id）
+    schemas: dict[str, dict[str, set]] = {}
+    for name, ds_config in sources.items():
+        try:
+            _, columns = fetch_schema_rows(ds_config)
+        except Exception:  # noqa: BLE001
+            continue
+        tables: dict[str, set] = {}
+        for table, column, *_ in columns:
+            col = str(column)
+            if col == "id" or col.endswith("_id"):
+                tables.setdefault(str(table), set()).add(col)
+        schemas[name] = tables
+
+    names = sorted(schemas)
+    candidates = []
+    max_pairs_per_source_pair = 24  # 成本护栏：每对数据源最多探测的组合数
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            a, b = names[i], names[j]
+            combos: list[tuple[str, str, str, str]] = []
+            for col in sorted({c for cols in schemas[a].values() for c in cols}
+                              & {c for cols in schemas[b].values() for c in cols}):
+                for ta in sorted(t for t, cols in schemas[a].items() if col in cols):
+                    for tb in sorted(t for t, cols in schemas[b].items() if col in cols):
+                        combos.append((ta, col, tb, col))
+            for ta, ca, tb, cb in combos[:max_pairs_per_source_pair]:
+                try:
+                    probe = probe_key_domain_overlap(sources[a], ta, ca, sources[b], tb, cb)
+                except Exception as exc:  # noqa: BLE001
+                    probe = {"a_table": ta, "a_column": ca, "b_table": tb, "b_column": cb,
+                             "verdict_hint": "probe_error", "error": f"{type(exc).__name__}: {exc}"}
+                if probe.get("overlap_ratio", 0) >= 0.5 or probe.get("verdict_hint") == "probe_error":
+                    probe["datasource_a"], probe["datasource_b"] = a, b
+                    candidates.append(probe)
+    candidates.sort(key=lambda c: (-c.get("overlap_ratio", 0), c.get("verdict_hint") == "weak_signal_auto_increment"))
+    # 按键列名分组摘要：同名列的组合聚合为一条域级候选（代表 = 组内最高重叠率），
+    # 自增假象组合自动降级为弱信号，避免淹没真正有价值的 MDM 候选。
+    summary: dict[str, dict] = {}
+    for c in candidates:
+        if c.get("verdict_hint") == "probe_error":
+            continue
+        col = c["a_column"]
+        entry = summary.setdefault(col, {
+            "key_column": col, "best_overlap_ratio": 0, "verdict_hint": "unlikely",
+            "combinations": 0, "weak_auto_increment": 0,
+            "example": None, "representative_tables": [],
+        })
+        entry["combinations"] += 1
+        if c.get("verdict_hint") == "weak_signal_auto_increment":
+            entry["weak_auto_increment"] += 1
+            continue
+        if c["overlap_ratio"] > entry["best_overlap_ratio"]:
+            entry.update({
+                "best_overlap_ratio": c["overlap_ratio"],
+                "verdict_hint": c["verdict_hint"],
+                "example": f"{c['datasource_a']}.{c['a_table']}.{c['a_column']} ↔ {c['datasource_b']}.{c['b_table']}.{c['b_column']}",
+            })
+        entry["representative_tables"] = sorted({f"{c['datasource_a']}.{c['a_table']}", f"{c['datasource_b']}.{c['b_table']}"})
+    for entry in summary.values():
+        if entry["combinations"] == entry["weak_auto_increment"]:
+            # 该键列的全部组合都是自增假象 → 明确标记无跨库关联价值。
+            entry["verdict_hint"] = "all_weak_auto_increment"
+            entry["example"] = None
+    grouped = sorted(summary.values(), key=lambda e: (-(1 if e["verdict_hint"] == "likely_same_domain" else 0), -e["best_overlap_ratio"]))
+    return {
+        "status": "ok",
+        "sources": names,
+        "summary": grouped,
+        "candidates": candidates,
+        "next_steps": [
+            "1. 人工确认候选键域是否同一业务实体（MDM 决策，机器只给证据）；",
+            "2. 确认后写入 knowledge/cross_ds_relationships.yaml：两侧 entity 列 supplier_id、global_key、approved: true；",
+            "3. 重启后 validate_cross_relationships 三道校验（entity/键域/真实 schema 探针）会再次把关。",
+        ],
+    }
+
+
 @app.get("/admin/datasources")
 def admin_list_datasources(claims: dict = Depends(_admin_claims)):
     configured = _configured_sources()
@@ -880,13 +1401,52 @@ def ask(req: AskRequest, request: Request):
     if req.conversation_id and req.conversation_id in _conversation_context:
         context = _conversation_context[req.conversation_id]
     generation_started = time.perf_counter()
+
+    # ===== 跨库查询检测与路由（Cross-Database Query Detection & Routing）=====
+    # 检测问题是否涉及多个 datasource（通过语义模型匹配），是则路由到跨库执行器
+    from src.cross_query import execute_cross_query, plan_cross_datasource_query
+
+    cross_plan = plan_cross_datasource_query(req.question, config)
+    if cross_plan.is_executable and len({s.datasource for s in cross_plan.steps}) > 1:
+        # 跨库查询：分库聚合下推 + 应用层合并
+        cross_result = execute_cross_query(req.question, config, role=req.role, user_context=req.user_context)
+        if cross_result["status"] == "ok":
+            # 跨库查询成功：返回合并结果（简化响应，复用 AskResponse 结构）
+            merged = cross_result["merged"]
+            record_audit(user=actor, question=req.question, sql="CROSS_DB", row_count=len(merged), role=req.role, datasource="cross")
+            _audit_store.append("request_trace", {"request_id": req.request_id, "question": req.question, "cross_database": True, "total_ms": round((time.perf_counter() - request_started) * 1000, 3)})
+            return AskResponse(
+                question=req.question,
+                sql="CROSS_DB_QUERY",  # 跨库查询无单一 SQL
+                results=merged,
+                row_count=len(merged),
+                retry_count=0,
+                chart=None,
+                caliber=None,
+                search_tokens=[],
+                suggestions=[],
+                highlights=f"跨库组合查询：涉及 {len(cross_result['plan']['steps'])} 个数据源",
+                explanation={"request_id": req.request_id, "cache_hit": False, "cross_database": True, "plan": cross_result["plan"]},
+            )
+        # 跨库查询失败：回退到单库路径（不阻断）
+
     # VQR 暂不在在线路径复用：当前条目没有经数据源/业务口径独立审核，
     # 且简单词项匹配无法证明问题语义等价。待治理与评测完成后再启用。
     # 分级放量：先尝试语义治理链路（计划→蓝图→编译→审批门禁），
     # 任一门未过则回退 LLM 生成；治理 SQL 仍走完整执行控制。
+    # 运行时语义门禁：语义模型与真实库 schema 不符（blocked）时，
+    # 治理链路（基于语义模型编译）不得出 SQL——自动降级为 LLM+真实 schema 路径，
+    # 并在 explanation 中显式暴露 verdict，让"规则失效"立刻可见而非静默出错。
     from src.governed_answer import try_governed_sql
+    from src.semantic_health import runtime_semantic_health
 
-    governed = try_governed_sql(req.question, datasource, config, conversation_context=context)
+    semantic_verdict = "unknown"
+    try:
+        semantic_verdict = runtime_semantic_health(datasource, config).get("verdict", "unknown")
+    except Exception:  # noqa: BLE001 — 门禁故障不阻断服务。
+        pass
+    semantic_blocked = semantic_verdict == "blocked"
+    governed = None if semantic_blocked else try_governed_sql(req.question, datasource, config, conversation_context=context)
     sql_source = "governed" if governed else "llm"
     if governed:
         sql = governed["sql"]
@@ -987,7 +1547,7 @@ def ask(req: AskRequest, request: Request):
         suggestions=insights.get("suggestions", []),
         highlights=insights.get("highlights", ""),
         report=_build_report(req.question, final_sql, results, config),
-        explanation={**explanation, "sql_source": sql_source, "request_id": req.request_id, "retry_count": retry_count, "timings_ms": {"generation": round(generation_ms, 3), "execution": round(execution_ms, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
+        explanation={**explanation, "sql_source": sql_source, "semantic_verdict": semantic_verdict, "request_id": req.request_id, "retry_count": retry_count, "timings_ms": {"generation": round(generation_ms, 3), "execution": round(execution_ms, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
     )
     # P0-2：缓存结果（语义缓存，相同问题减少 oMLX 调用）
     cache_payload = response.model_dump()
@@ -1200,7 +1760,7 @@ def generate_dashboard(req: GenerateDashboardRequest):
 
     topic → LLM 生成仪表盘配置（cards：图表 + 指标卡）。
     """
-    from src.sql_generation import call_omlx
+    from src.sql_generation import call_omlx, parse_llm_json
 
     config = load_config()
     prompt = f"""为以下主题生成一个仪表盘配置。
@@ -1223,10 +1783,7 @@ def generate_dashboard(req: GenerateDashboardRequest):
 }}"""
     try:
         response = call_omlx(prompt, config)
-        response = response.strip()
-        if response.startswith("```"):
-            response = re.sub(r"^```(?:json)?\s*|\s*```$", "", response, flags=re.DOTALL)
-        dashboard = json.loads(response)
+        dashboard = parse_llm_json(response)
         return {"status": "ok", "dashboard": dashboard}
     except Exception as e:  # noqa: BLE001
         # 失败降级（返回默认仪表盘配置）

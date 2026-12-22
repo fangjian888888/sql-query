@@ -1,0 +1,609 @@
+semantic_model:
+  version: 0.1.0
+  datasource: practice
+  status: draft
+  owner: semantic-bootstrap(LLM 草稿，待人工审批)
+  updated_at: '2026-12-22'
+  effective_from: null
+  effective_to: null
+  verification_status: draft
+  metrics:
+  - name: total_sales_amount
+    display_name: 总销售额
+    fact_table: orders
+    expression: SUM(orders.pay_amount)
+    grain: order
+    description: 已支付订单实付金额合计
+    unit: 元
+  - name: total_discount_amount
+    display_name: 总优惠金额
+    fact_table: orders
+    expression: SUM(orders.discount_amount)
+    grain: order
+    description: 订单优惠金额合计
+    unit: 元
+  - name: order_count
+    display_name: 订单数
+    fact_table: orders
+    expression: COUNT(DISTINCT orders.order_id)
+    grain: order
+    description: 订单总量
+    unit: 个
+  - name: paid_order_count
+    display_name: 已支付订单数
+    fact_table: orders
+    expression: COUNT(DISTINCT orders.order_id)
+    grain: order
+    description: status=2的订单数
+    unit: 个
+  - name: avg_order_amount
+    display_name: 客单价
+    fact_table: orders
+    expression: AVG(orders.pay_amount)
+    grain: order
+    description: 已支付订单平均金额
+    unit: 元
+  - name: total_quantity_sold
+    display_name: 总销售数量
+    fact_table: order_items
+    expression: SUM(order_items.quantity)
+    grain: order_item
+    description: 商品销售件数合计
+    unit: 件
+  - name: total_item_amount
+    display_name: 明细行金额
+    fact_table: order_items
+    expression: SUM(order_items.quantity*order_items.unit_price)
+    grain: order_item
+    description: 明细行成交金额
+    unit: 元
+  - name: total_refund_amount
+    display_name: 总退款金额
+    fact_table: refunds
+    expression: SUM(refunds.refund_amount)
+    grain: refund
+    description: 退款金额合计
+    unit: 元
+  - name: refund_count
+    display_name: 退款笔数
+    fact_table: refunds
+    expression: COUNT(DISTINCT refunds.refund_id)
+    grain: refund
+    description: 退款订单数
+    unit: 笔
+  - name: total_payment_amount
+    display_name: 总支付金额
+    fact_table: payments
+    expression: SUM(payments.payment_amount)
+    grain: payment
+    description: 成功支付金额合计
+    unit: 元
+  - name: payment_count
+    display_name: 支付笔数
+    fact_table: payments
+    expression: COUNT(DISTINCT payments.payment_id)
+    grain: payment
+    description: 支付交易笔数
+    unit: 笔
+  - name: total_stock_quantity
+    display_name: 总库存量
+    fact_table: inventory
+    expression: SUM(inventory.stock_quantity)
+    grain: inventory
+    description: 各门店库存合计
+    unit: 件
+  - name: avg_rating
+    display_name: 平均评分
+    fact_table: reviews
+    expression: AVG(reviews.rating)
+    grain: review
+    description: 商品平均评分
+    unit: 分
+  - name: review_count
+    display_name: 评价数
+    fact_table: reviews
+    expression: COUNT(DISTINCT reviews.review_id)
+    grain: review
+    description: 评价总条数
+    unit: 条
+  - name: employee_count
+    display_name: 员工数
+    fact_table: employees
+    expression: COUNT(DISTINCT employees.employee_id)
+    grain: employee
+    description: 员工人数
+    unit: 人
+  - name: total_salary
+    display_name: 薪资总额
+    fact_table: employees
+    expression: SUM(employees.salary)
+    grain: employee
+    description: 在职员工薪资合计
+    unit: 元
+  - name: avg_salary
+    display_name: 平均薪资
+    fact_table: employees
+    expression: AVG(employees.salary)
+    grain: employee
+    description: 员工平均薪资
+    unit: 元
+  - name: customer_count
+    display_name: 客户数
+    fact_table: customers
+    expression: COUNT(DISTINCT customers.customer_id)
+    grain: customer
+    description: 注册客户总数
+    unit: 人
+  - name: product_count
+    display_name: 商品数
+    fact_table: products
+    expression: COUNT(DISTINCT products.product_id)
+    grain: product
+    description: 在售商品总数
+    unit: 个
+  - name: store_count
+    display_name: 门店数
+    fact_table: stores
+    expression: COUNT(DISTINCT stores.store_id)
+    grain: store
+    description: 门店总数
+    unit: 家
+  - name: supplier_count
+    display_name: 供应商数
+    fact_table: suppliers
+    expression: COUNT(DISTINCT suppliers.supplier_id)
+    grain: supplier
+    description: 合作供应商总数
+    unit: 家
+  dimensions:
+  - name: order_status
+    display_name: 订单状态
+    table: orders
+    column: orders.status
+    description: 订单状态1-4
+  - name: payment_method
+    display_name: 支付方式
+    table: payments
+    column: payments.payment_method
+    description: 支付渠道
+  - name: payment_status
+    display_name: 支付状态
+    table: payments
+    column: payments.status
+    description: 成功/失败
+  - name: discount_type
+    display_name: 折扣类型
+    table: coupons
+    column: coupons.discount_type
+    description: 满减/折扣/立减
+  - name: product_category
+    display_name: 商品品类
+    table: products
+    column: products.category
+    description: 商品分类
+  - name: product_status
+    display_name: 商品状态
+    table: products
+    column: products.status
+    description: 在售/下架
+  - name: customer_city
+    display_name: 客户城市
+    table: customers
+    column: customers.city
+    description: 客户所在城市
+  - name: customer_gender
+    display_name: 客户性别
+    table: customers
+    column: customers.gender
+    description: 性别
+  - name: store_city
+    display_name: 门店城市
+    table: stores
+    column: stores.city
+    description: 门店所在城市
+  - name: store_region
+    display_name: 门店大区
+    table: stores
+    column: stores.region
+    description: 华东/华北等
+  - name: employee_position
+    display_name: 员工职位
+    table: employees
+    column: employees.position
+    description: 岗位
+  - name: employee_status
+    display_name: 员工状态
+    table: employees
+    column: employees.status
+    description: 在职/离职
+  - name: logistics_company
+    display_name: 物流公司
+    table: logistics
+    column: logistics.logistics_company
+    description: 承运商
+  - name: logistics_status
+    display_name: 物流状态
+    table: logistics
+    column: logistics.status
+    description: 发货/运输/送达/异常
+  - name: supplier_status
+    display_name: 供应商状态
+    table: suppliers
+    column: suppliers.status
+    description: 合作中/停止
+  - name: category_name
+    display_name: 分类名称
+    table: categories
+    column: categories.name
+    description: 商品分类名
+  - name: order_date_day
+    display_name: 下单日期
+    table: orders
+    column: DATE_FORMAT(orders.order_date,'%Y-%m-%d')
+    description: 按天
+  - name: order_date_month
+    display_name: 下单月份
+    table: orders
+    column: DATE_FORMAT(orders.order_date,'%Y-%m')
+    description: 按月
+  - name: order_date_quarter
+    display_name: 下单季度
+    table: orders
+    column: DATE_FORMAT(orders.order_date,'%Y-Q%q')
+    description: 按季度
+  - name: register_date_month
+    display_name: 注册月份
+    table: customers
+    column: DATE_FORMAT(customers.register_date,'%Y-%m')
+    description: 客户注册月
+  - name: payment_date_month
+    display_name: 支付月份
+    table: payments
+    column: DATE_FORMAT(payments.payment_date,'%Y-%m')
+    description: 支付月
+  - name: refund_date_month
+    display_name: 退款月份
+    table: refunds
+    column: DATE_FORMAT(refunds.refund_date,'%Y-%m')
+    description: 退款月
+  - name: review_date_month
+    display_name: 评价月份
+    table: reviews
+    column: DATE_FORMAT(reviews.review_date,'%Y-%m')
+    description: 评价月
+  - name: coupon_valid_month
+    display_name: 优惠券生效月
+    table: coupons
+    column: DATE_FORMAT(coupons.valid_from,'%Y-%m')
+    description: 券生效月
+  - name: rating
+    display_name: 评分
+    table: reviews
+    column: reviews.rating
+    description: 1-5星
+  relationships:
+  - name: product_suppliers_to_products
+    from: product_suppliers.product_id
+    to: products.product_id
+    type: many_to_one
+    join_sql: product_suppliers.product_id = products.product_id
+    evidence:
+      source: declared_fk
+      constraint: product_suppliers_ibfk_1
+      observed: many_to_one
+      left_rows: 414
+      left_distinct: 100
+      left_nulls: 0
+      right_rows: 100
+      right_distinct: 100
+      right_nulls: 0
+      joined_distinct: 100
+      coverage: 1.0
+      sample_limit: 1000
+  - name: product_suppliers_to_suppliers
+    from: product_suppliers.supplier_id
+    to: suppliers.supplier_id
+    type: many_to_one
+    join_sql: product_suppliers.supplier_id = suppliers.supplier_id
+    evidence:
+      source: declared_fk
+      constraint: product_suppliers_ibfk_2
+      observed: many_to_one
+      left_rows: 414
+      left_distinct: 15
+      left_nulls: 0
+      right_rows: 20
+      right_distinct: 20
+      right_nulls: 0
+      joined_distinct: 15
+      coverage: 1.0
+      sample_limit: 1000
+  - name: products_to_suppliers
+    from: products.supplier_id
+    to: suppliers.supplier_id
+    type: many_to_one
+    join_sql: products.supplier_id = suppliers.supplier_id
+    evidence:
+      source: declared_fk
+      constraint: fk_products_supplier
+      observed: many_to_one
+      left_rows: 100
+      left_distinct: 10
+      left_nulls: 0
+      right_rows: 20
+      right_distinct: 20
+      right_nulls: 0
+      joined_distinct: 10
+      coverage: 1.0
+      sample_limit: 1000
+  - name: employees_to_stores
+    from: employees.store_id
+    to: stores.store_id
+    type: many_to_one
+    join_sql: employees.store_id = stores.store_id
+    evidence:
+      source: name_inference_probe
+      observed: many_to_one
+      left_rows: 100
+      left_distinct: 30
+      left_nulls: 0
+      right_rows: 30
+      right_distinct: 30
+      right_nulls: 0
+      joined_distinct: 30
+      coverage: 1.0
+      sample_limit: 1000
+  - name: inventory_to_stores
+    from: inventory.store_id
+    to: stores.store_id
+    type: many_to_one
+    join_sql: inventory.store_id = stores.store_id
+    evidence:
+      source: name_inference_probe
+      observed: many_to_one
+      left_rows: 900
+      left_distinct: 30
+      left_nulls: 0
+      right_rows: 30
+      right_distinct: 30
+      right_nulls: 0
+      joined_distinct: 30
+      coverage: 1.0
+      sample_limit: 1000
+  - name: inventory_to_products
+    from: inventory.product_id
+    to: products.product_id
+    type: many_to_one
+    join_sql: inventory.product_id = products.product_id
+    evidence:
+      source: name_inference_probe
+      observed: many_to_one
+      left_rows: 900
+      left_distinct: 30
+      left_nulls: 0
+      right_rows: 100
+      right_distinct: 100
+      right_nulls: 0
+      joined_distinct: 30
+      coverage: 1.0
+      sample_limit: 1000
+  - name: logistics_to_orders
+    from: logistics.order_id
+    to: orders.order_id
+    type: one_to_one
+    join_sql: logistics.order_id = orders.order_id
+    evidence:
+      source: name_inference_probe
+      observed: one_to_one
+      left_rows: 1000
+      left_distinct: 1000
+      left_nulls: 0
+      right_rows: 1000
+      right_distinct: 1000
+      right_nulls: 0
+      joined_distinct: 1000
+      coverage: 1.0
+      sample_limit: 1000
+  - name: order_items_to_orders
+    from: order_items.order_id
+    to: orders.order_id
+    type: many_to_one
+    join_sql: order_items.order_id = orders.order_id
+    evidence:
+      source: name_inference_probe
+      observed: many_to_one
+      left_rows: 1000
+      left_distinct: 429
+      left_nulls: 0
+      right_rows: 1000
+      right_distinct: 1000
+      right_nulls: 0
+      joined_distinct: 429
+      coverage: 1.0
+      sample_limit: 1000
+  - name: order_items_to_products
+    from: order_items.product_id
+    to: products.product_id
+    type: many_to_one
+    join_sql: order_items.product_id = products.product_id
+    evidence:
+      source: name_inference_probe
+      observed: many_to_one
+      left_rows: 1000
+      left_distinct: 98
+      left_nulls: 0
+      right_rows: 100
+      right_distinct: 100
+      right_nulls: 0
+      joined_distinct: 98
+      coverage: 1.0
+      sample_limit: 1000
+  - name: orders_to_customers
+    from: orders.customer_id
+    to: customers.customer_id
+    type: many_to_one
+    join_sql: orders.customer_id = customers.customer_id
+    evidence:
+      source: name_inference_probe
+      observed: many_to_one
+      left_rows: 1000
+      left_distinct: 198
+      left_nulls: 0
+      right_rows: 200
+      right_distinct: 200
+      right_nulls: 0
+      joined_distinct: 198
+      coverage: 1.0
+      sample_limit: 1000
+  - name: orders_to_stores
+    from: orders.store_id
+    to: stores.store_id
+    type: many_to_one
+    join_sql: orders.store_id = stores.store_id
+    evidence:
+      source: name_inference_probe
+      observed: many_to_one
+      left_rows: 1000
+      left_distinct: 30
+      left_nulls: 0
+      right_rows: 30
+      right_distinct: 30
+      right_nulls: 0
+      joined_distinct: 30
+      coverage: 1.0
+      sample_limit: 1000
+  - name: payments_to_orders
+    from: payments.order_id
+    to: orders.order_id
+    type: one_to_one
+    join_sql: payments.order_id = orders.order_id
+    evidence:
+      source: name_inference_probe
+      observed: one_to_one
+      left_rows: 1000
+      left_distinct: 1000
+      left_nulls: 0
+      right_rows: 1000
+      right_distinct: 1000
+      right_nulls: 0
+      joined_distinct: 1000
+      coverage: 1.0
+      sample_limit: 1000
+  - name: reviews_to_products
+    from: reviews.product_id
+    to: products.product_id
+    type: many_to_one
+    join_sql: reviews.product_id = products.product_id
+    evidence:
+      source: name_inference_probe
+      observed: many_to_one
+      left_rows: 1000
+      left_distinct: 100
+      left_nulls: 0
+      right_rows: 100
+      right_distinct: 100
+      right_nulls: 0
+      joined_distinct: 100
+      coverage: 1.0
+      sample_limit: 1000
+  - name: reviews_to_customers
+    from: reviews.customer_id
+    to: customers.customer_id
+    type: many_to_one
+    join_sql: reviews.customer_id = customers.customer_id
+    evidence:
+      source: name_inference_probe
+      observed: many_to_one
+      left_rows: 1000
+      left_distinct: 200
+      left_nulls: 0
+      right_rows: 200
+      right_distinct: 200
+      right_nulls: 0
+      joined_distinct: 200
+      coverage: 1.0
+      sample_limit: 1000
+  - name: employees_to_customers_via_orders
+    from: employees.employee_id
+    to: customers.customer_id
+    type: many_to_many
+    join_sql: SELECT 1 FROM employees e JOIN orders o ON e.store_id = o.store_id JOIN
+      customers c ON o.customer_id = c.customer_id
+    evidence:
+      source: llm_probe
+      observed: one_to_one
+      left_rows: 100
+      left_distinct: 100
+      left_nulls: 0
+      right_rows: 200
+      right_distinct: 200
+      right_nulls: 0
+      joined_distinct: 100
+      coverage: 1.0
+      sample_limit: 1000
+  - name: coupons_to_orders_via_amount
+    from: coupons.coupon_id
+    to: orders.order_id
+    type: many_to_many
+    join_sql: SELECT 1 FROM coupons c JOIN orders o ON o.discount_amount > 0 AND o.discount_amount
+      >= c.discount_value AND o.order_date >= c.valid_from AND o.order_date <= c.valid_to
+    evidence:
+      source: llm_probe
+      observed: one_to_one
+      left_rows: 50
+      left_distinct: 50
+      left_nulls: 0
+      right_rows: 1000
+      right_distinct: 1000
+      right_nulls: 0
+      joined_distinct: 50
+      coverage: 1.0
+      sample_limit: 1000
+  synonyms:
+    total_sales_amount:
+    - 销售额
+    - 营收
+    - GMV
+    order_count:
+    - 订单量
+    - 单量
+    avg_order_amount:
+    - 客单价
+    - 平均订单金额
+    total_refund_amount:
+    - 退款额
+    - 退款金额
+    customer_count:
+    - 客户数
+    - 用户数
+    product_count:
+    - 商品数
+    - SKU数
+    store_count:
+    - 门店数
+    - 店铺数
+    total_stock_quantity:
+    - 库存量
+    - 库存
+    avg_rating:
+    - 平均评分
+    - 均分
+    review_count:
+    - 评价数
+    - 评论数
+  default_filters:
+  - name: paid_orders_only
+    description: 销售额只算已支付订单
+    filter: orders.status=2
+  - name: active_products
+    description: 在售商品
+    filter: products.status=1
+  - name: active_employees
+    description: 在职员工
+    filter: employees.status=1
+  - name: successful_payments
+    description: 成功支付
+    filter: payments.status=1
+  - name: visible_reviews
+    description: 显示评价
+    filter: reviews.status=1

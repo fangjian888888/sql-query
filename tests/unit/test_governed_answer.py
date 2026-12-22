@@ -103,10 +103,22 @@ def test_missing_catalog_bypasses(tmp_path, monkeypatch):
     assert try_governed_sql("各供应商采购额", "unknown_ds", load_config()) is None
 
 
-def test_real_approval_store_is_empty_so_real_path_bypasses(tmp_path):
-    # 治理接线必须依赖真实审批库状态：库为空 → 全部旁路，行为零变化。
-    store = ApprovalStore()
+def test_real_approval_store_unapproved_metrics_bypass(tmp_path, monkeypatch):
+    """治理门禁：未审批指标全部旁路（用隔离的临时审批库，不依赖共享环境状态）。"""
+    store = ApprovalStore(path=tmp_path / "approvals.sqlite3")
     assert store.approved_metrics("practice") == set()
     assert store.approved_metrics("supplier") == set()
     result = try_governed_sql("各门店销售额", "practice", load_config(), store=store)
     assert result is None
+
+
+def test_approved_metric_releases_governed_sql(tmp_path, monkeypatch):
+    """治理闭环放行：审批后，同问题由 LLM 路径转为治理编译 SQL。"""
+    from src.semantic_model import load_semantic_model, semantic_version
+
+    store = ApprovalStore(path=tmp_path / "approvals.sqlite3")
+    store.record_metric_decision("practice", "sales_amount", semantic_version(load_semantic_model()),
+                                 "tester", "approved", evidence="unit-test")
+    result = try_governed_sql("各门店销售额", "practice", load_config(), store=store)
+    assert result is not None
+    assert result.get("sql", "").upper().startswith("WITH")  # 治理编译器结构

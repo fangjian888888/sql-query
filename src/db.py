@@ -166,6 +166,57 @@ def fetch_schema_rows(config: dict, allowed_tables: list[str] | None = None):
     return tables, columns
 
 
+def fetch_declared_foreign_keys(config: dict) -> list[dict[str, str]]:
+    """读取数据库声明的外键约束（关系发现的最可信来源）。
+
+    MySQL 生产库普遍不建 FK（性能考虑），此时返回空列表，
+    调用方应回退到命名推断 + 数据验证。
+
+    Returns:
+        [{from_table, from_column, to_table, to_column, constraint_name}]
+    """
+    db = config.get("database", config)
+    if not isinstance(db, dict):
+        return []
+    db_type = db.get("db_type", "mysql")
+    conn = get_tuple_connection({"database": db})
+    try:
+        with conn.cursor() as cur:
+            if db_type == "postgres":
+                cur.execute(
+                    "SELECT con.conname, c.relname, a.attname, frel.relname, fa.attname "
+                    "FROM pg_constraint con "
+                    "JOIN pg_class c ON c.oid = con.conrelid "
+                    "JOIN pg_class frel ON frel.oid = con.confrelid "
+                    "JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey) "
+                    "JOIN pg_attribute fa ON fa.attrelid = con.confrelid AND fa.attnum = ANY(con.confkey) "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE con.contype = 'f' AND n.nspname = 'public'"
+                )
+            else:
+                cur.execute(
+                    "SELECT kcu.CONSTRAINT_NAME, kcu.TABLE_NAME, kcu.COLUMN_NAME, "
+                    "kcu.REFERENCED_TABLE_NAME, kcu.REFERENCED_COLUMN_NAME "
+                    "FROM information_schema.KEY_COLUMN_USAGE kcu "
+                    "WHERE kcu.TABLE_SCHEMA = %s AND kcu.REFERENCED_TABLE_NAME IS NOT NULL",
+                    (db.get("database"),),
+                )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+    keys = []
+    for row in rows:
+        values = tuple(row.values()) if isinstance(row, dict) else tuple(row)
+        if len(values) != 5:
+            continue
+        keys.append({
+            "constraint_name": str(values[0]),
+            "from_table": str(values[1]), "from_column": str(values[2]),
+            "to_table": str(values[3]), "to_column": str(values[4]),
+        })
+    return keys
+
+
 def get_table_structure_text(config: dict) -> str:
     """读取表结构文本（MySQL/PostgreSQL 通用）。
 

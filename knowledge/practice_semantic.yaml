@@ -3,7 +3,7 @@ semantic_model:
   datasource: practice
   status: draft
   owner: 数据团队
-  updated_at: '2026-12-21'
+  updated_at: '2026-12-22'
   effective_from: '2026-12-21'
   effective_to: null
   synonyms: {}
@@ -57,6 +57,7 @@ semantic_model:
     aliases:
     - 订单数
     - 订单数量
+    updated_by: admin
   - name: net_sales
     display_name: 净销售额
     datasource: practice
@@ -255,6 +256,17 @@ semantic_model:
     table: customers
     description: 性别维度（1=男 2=女）
     owner: 数据团队
+  - name: supplier
+    display_name: 供应商
+    column: suppliers.name
+    datasource: practice
+    table: suppliers
+    key: suppliers.supplier_id
+    description: 供应商维度（全局唯一 ID：supplier_id，跨库关联键）
+    owner: 数据团队
+    aliases:
+    - 供应商
+    - 供货商
   - name: month
     display_name: 月份
     column: DATE_FORMAT(order_date, '%Y-%m')
@@ -274,7 +286,8 @@ semantic_model:
     column: CONCAT(YEAR(order_date), '-Q', QUARTER(order_date))
     datasource: practice
     table: orders
-    description: 季度维度（时序），标签格式 YYYY-Qn；MySQL DATE_FORMAT 没有 %q/%Q 季度说明符，必须用 YEAR+QUARTER 拼接
+    description: 季度维度（时序），标签格式 YYYY-Qn；MySQL DATE_FORMAT 没有 %q/%Q 季度说明符，必须用 YEAR+QUARTER
+      拼接
     owner: 数据团队
   - name: day
     display_name: 日
@@ -327,6 +340,24 @@ semantic_model:
     type: many_to_one
     description: 订单 → 门店（多对一）
     join_sql: orders o JOIN stores s ON o.store_id = s.store_id
+    updated_by: admin
+  - name: order_items_to_suppliers
+    datasource: practice
+    from: order_items.product_id
+    to: suppliers.supplier_id
+    type: many_to_many
+    description: 订单明细 → 供应商（多对多；通过 product_suppliers 中间表关联）
+    join_sql: order_items oi JOIN products p ON oi.product_id = p.product_id JOIN
+      product_suppliers ps ON p.product_id = ps.product_id JOIN suppliers s ON ps.supplier_id
+      = s.supplier_id
+  - name: products_to_suppliers
+    datasource: practice
+    from: products.product_id
+    to: suppliers.supplier_id
+    type: many_to_many
+    description: 商品 → 供应商（多对多；通过 product_suppliers 中间表关联）
+    join_sql: products p JOIN product_suppliers ps ON p.product_id = ps.product_id
+      JOIN suppliers s ON ps.supplier_id = s.supplier_id
   - name: orders_to_customers
     datasource: practice
     from: orders.customer_id

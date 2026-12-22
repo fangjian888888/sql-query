@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 
-from src.sql_generation import call_omlx
+from src.sql_generation import call_omlx, parse_llm_json
 
 
 def understand_intent(question: str, config: dict) -> dict:
@@ -71,10 +71,7 @@ def understand_intent(question: str, config: dict) -> dict:
 }}"""
     try:
         response = call_omlx(prompt, config)
-        response = response.strip()
-        if response.startswith("```"):
-            response = re.sub(r"^```(?:json)?\s*|\s*```$", "", response, flags=re.DOTALL)
-        data = json.loads(response)
+        data = parse_llm_json(response)
         return {
             "intent_type": data.get("intent_type", "query"),
             "answerable": bool(data.get("answerable", True)),

@@ -1,13 +1,13 @@
 {
-  "created_at": "2026-12-21T11:12:24.945819+00:00",
+  "created_at": "2026-12-22T01:16:25.321494+00:00",
   "versions": {
     "semantic_model": "1.1.0",
     "sql_policy": "readonly-v1",
     "eval_set": "eval_set.json"
   },
   "total": 50,
-  "correct": 50,
-  "accuracy": 1.0,
+  "correct": 48,
+  "accuracy": 0.96,
   "categories": {
     "simple_aggregation": {
       "total": 5,
@@ -81,8 +81,8 @@
     },
     "multi_aggregation": {
       "total": 1,
-      "correct": 1,
-      "accuracy": 1.0
+      "correct": 0,
+      "accuracy": 0.0
     },
     "join_time_series": {
       "total": 1,
@@ -91,8 +91,8 @@
     },
     "multi_join_aggregation": {
       "total": 1,
-      "correct": 1,
-      "accuracy": 1.0
+      "correct": 0,
+      "accuracy": 0.0
     },
     "join_left": {
       "total": 1,
@@ -277,7 +277,7 @@
       "question": "今年的销售额",
       "category": "time_filter",
       "correct": true,
-      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND order_date >= DATE_FORMAT(CURDATE(), '%Y-01-01') AND order_date < DATE_FORMAT(CURDATE() + INTERVAL 1 YEAR, '%Y-01-01')"
+      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND order_date >= MAKEDATE(YEAR(CURDATE()), 1) AND order_date < MAKEDATE(YEAR(CURDATE()) + 1, 1)"
     },
     {
       "id": "eval-025",
@@ -312,7 +312,7 @@
       "question": "各性别的订单数",
       "category": "join_group",
       "correct": true,
-      "generated_sql": "SELECT c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.gender"
+      "generated_sql": "SELECT c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.gender ORDER BY order_count DESC"
     },
     {
       "id": "eval-030",
@@ -326,7 +326,7 @@
       "question": "本季度的销售额是多少",
       "category": "time_filter",
       "correct": true,
-      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH\n  AND order_date < MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH + INTERVAL 3 MONTH"
+      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH\n  AND order_date < MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL QUARTER(CURDATE()) * 3 MONTH"
     },
     {
       "id": "eval-032",
@@ -340,7 +340,7 @@
       "question": "最近7天的销售额是多少",
       "category": "time_filter",
       "correct": true,
-      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= CURDATE() - INTERVAL 7 DAY"
+      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)"
     },
     {
       "id": "eval-034",
@@ -361,7 +361,7 @@
       "question": "销售额高于平均水平的门店有哪些",
       "category": "subquery_having",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.name\nHAVING sales_amount > (\n    SELECT AVG(store_sales) FROM (\n        SELECT SUM(pay_amount) AS store_sales\n        FROM orders\n        WHERE status = 2\n        GROUP BY store_id\n    ) t\n)\nORDER BY sales_amount DESC"
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name\nHAVING sales_amount > (\n    SELECT AVG(sub.total)\n    FROM (\n        SELECT SUM(o2.pay_amount) AS total\n        FROM orders o2\n        WHERE o2.status = 2\n        GROUP BY o2.store_id\n    ) sub\n)\nORDER BY sales_amount DESC"
     },
     {
       "id": "eval-037",
@@ -403,14 +403,14 @@
       "question": "订单数超过10笔的客户有哪些",
       "category": "having",
       "correct": true,
-      "generated_sql": "SELECT c.name AS customer_name, COUNT(*) AS order_count\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nGROUP BY c.customer_id, c.name\nHAVING order_count > 10"
+      "generated_sql": "SELECT c.name AS customer_name, COUNT(*) AS order_count\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nGROUP BY c.customer_id, c.name\nHAVING COUNT(*) > 10"
     },
     {
       "id": "eval-043",
       "question": "总销售额、总订单数、平均订单金额分别是多少",
       "category": "multi_aggregation",
-      "correct": true,
-      "generated_sql": "SELECT\n  SUM(CASE WHEN status = 2 THEN pay_amount ELSE 0 END) AS total_sales,\n  COUNT(*) AS total_orders,\n  AVG(CASE WHEN status = 2 THEN pay_amount END) AS avg_order_amount\nFROM orders"
+      "correct": false,
+      "generated_sql": "SELECT\n  SUM(pay_amount) AS total_sales,\n  COUNT(*) AS total_orders,\n  AVG(pay_amount) AS avg_order_amount\nFROM orders;"
     },
     {
       "id": "eval-044",
@@ -423,8 +423,8 @@
       "id": "eval-045",
       "question": "各品类的平均订单金额",
       "category": "multi_join_aggregation",
-      "correct": true,
-      "generated_sql": "SELECT p.category, AVG(o.pay_amount) AS avg_order_amount\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\nGROUP BY p.category\nORDER BY avg_order_amount DESC"
+      "correct": false,
+      "generated_sql": "SELECT p.category, AVG(oi.quantity * oi.unit_price) AS avg_order_amount\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\nGROUP BY p.category\nORDER BY avg_order_amount DESC"
     },
     {
       "id": "eval-046",
@@ -438,7 +438,7 @@
       "question": "各门店的退款总额",
       "category": "join_left",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nJOIN refunds r ON r.order_id = o.order_id\nGROUP BY s.store_id, s.name\nORDER BY total_refund_amount DESC"
+      "generated_sql": "SELECT s.name AS store_name, COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount\nFROM stores s\nLEFT JOIN orders o ON s.store_id = o.store_id\nLEFT JOIN refunds r ON o.order_id = r.order_id\nGROUP BY s.store_id, s.name"
     },
     {
       "id": "eval-048",

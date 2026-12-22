@@ -45,6 +45,28 @@
 - **A4 KPI 下钻**（KPI 下钻到行级）
 - **A5 行动触发**（notify/approve/writeback）
 
+### 跨库组合查询（Cross-Database Query）
+
+- **分库聚合下推**：每个库先 GROUP BY 聚合到维度粒度，只返回聚合行（小数据集），千万级数据不 OOM
+- **应用层合并**：按关联键 join 各库聚合结果，执行最终 SUM（异构数据库兼容）
+- **语义层关系建模**：跨库关系绑定语义实体（entity），物理映射在 semantic_model（泛化）
+- **全局唯一 ID 关联**：基于主数据管理（MDM）的全局唯一 ID（如 supplier_id）跨库关联，即使别名不一致
+- **治理门禁**：跨库关系需审批（approved=true）才生效；且运行时三道校验（entity 定位 / 键域一致 / 真实 schema 探针）全部通过才放行，fail-closed
+- **优雅降级**：维度路径不一致时回退到全量聚合（不报错），并明确提示哪些库支持维度分组
+
+### 语义治理闭环（Semantic Governance Loop）
+
+规则文件不是"调试期手写的遗产"，而是"发现 → 校验 → 审批 → 放行"闭环产出的治理产物——接上真实数据库后规则失效会立刻暴露，而非静默生成错误 SQL：
+
+- **发现入口（UI + API）**：数据源管理页（`/admin`）每个数据源详情面板有「生成语义模型」按钮（含 loading 提示、结果弹窗展示发现过程/剔除明细/下一步），等价于 API 调用；页面同时显示语义模型体检状态
+- **治理操作入口（UI）**：「语义模型」按钮打开指标治理工作台——每个指标显示表达式/状态（可用/待确认/阻塞）/审批标记；「编辑」按钮打开完整编辑弹窗（表达式/口径定义/说明/单位/口径规则/默认过滤/允许维度/别名，保存后自动失效体检缓存）；「审批」按钮口径依据系统自动生成（口径定义+说明+表达式+calibers.yaml 规则），管理员只核对不撰写；「确认口径」按钮把 UNVERIFIED 占位指标转为可用。关系清单显示每条关系的来源（声明FK/命名推断+探针/LLM+探针/人工）与覆盖率，关系也可编辑（name/from/to/type/description/join_sql）。配套 API：`GET /admin/semantic-metrics`、`POST /admin/semantic-metrics`（编辑）、`POST /admin/semantic-metrics/confirm`、`GET /admin/semantic-relationships`、`POST /admin/semantic-relationships`（编辑）
+- **发现（含关系管线）**：`POST /admin/semantic-bootstrap`——新数据源自动读真实 schema，**关系发现管线**先于 LLM 运行：①声明外键（information_schema/pg_constraint）直接采信 + 探针确认基数；②命名约定推断（`*_id` → 目标表）生成候选，**基数探针裁决**（观测 1:1/1:N/N:N + 值域覆盖率 ≥ 0.5）；③LLM 只做增量补充且同样必须过探针——**杜绝"LLM 猜 join 进生产"**，每条关系带数据证据（来源/覆盖率/约束名）。草稿写独立文件 `*_semantic_draft.yaml`，**绝不覆盖生产模型**，人工审核后晋级
+- **体检**：`GET /admin/semantic-health`——语义模型 vs 真实库 schema 的运行时校验（结构 → 物理映射 → 基数探针），返回分级 verdict：`blocked`（物理映射错误，治理链路自动停用）/ `needs_data_review` / `ready_for_review` / `no_model` / `schema_error`
+- **跨库键域探针**：`GET /admin/cross-domain-candidates`——数据源两两配对 × 同名键列，采样值域算重叠率；**自增假象检测**（两库独立自增键 1..N 必然高重叠但非同域）自动降级为弱信号；只给证据和候选，MDM 决策由人做
+- **审批**：`POST /admin/semantic-approvals`——人工审批指标（approved/revoked，审计留痕）；体检不过（blocked）或指标 UNVERIFIED 则拒绝审批（409）
+- **放行**：治理链路只使用已审批指标；`/ask` 响应带 `semantic_verdict`，verdict=blocked 时自动降级为 LLM+真实 schema 路径
+- **分层语义**：物理映射错误 → 停用整个模型；未确认指标（UNVERIFIED）→ 仅该指标不可用，不停用模型
+
 ### 意图理解层（对标 nadeem4/nl2sql control-plane）
 
 - **意图识别**（query/compare/trend/attribution/forecast/detail/out_of_scope）
@@ -111,10 +133,12 @@ sql-query/
 ├── knowledge/
 │   ├── calibers.yaml            # 口径规则（版本化 effective_from/to）
 │   ├── terms.yaml               # 业务术语
+│   ├── cross_ds_relationships.yaml  # 跨库关系定义（语义实体绑定 + 审批门禁）
 │   └── samples/                 # Chroma 向量库（12 条样例）
 ├── src/
 │   ├── config.py                # 配置加载 + get_datasource
 │   ├── sql_generation.py        # SQL 生成（知识驱动 + 多步推理 + 洞察）
+│   ├── cross_query.py           # 跨库组合查询（分库聚合下推 + 应用层合并）
 │   ├── execution.py             # 执行 + 自纠错重试
 │   ├── knowledge_retrieval.py   # 知识检索（精确匹配 + 向量相似度 + 表选择）
 │   ├── vector_store.py          # Chroma 封装（samples + tables）

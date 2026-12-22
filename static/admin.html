@@ -35,6 +35,8 @@ input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:var(--accent)
 #tables{overflow:auto;max-height:46vh}.tableRow{padding:13px 22px;border-bottom:1px solid #2a3542;align-items:baseline;overflow-wrap:anywhere}.tableRow:hover{background:#1c232b}.tableRow span{min-width:0}.tableRow small{display:block;font-weight:400;white-space:pre-wrap;margin-top:3px}.tableRow b{font:600 14px/1.6 ui-monospace,monospace}
 footer{border-top:1px solid var(--line)}#indexStatus{margin-top:10px;overflow-wrap:anywhere}
 dialog{width:min(560px,94%);padding:24px;color:var(--ink);box-shadow:0 24px 80px #00000066}dialog::backdrop{background:#000000a3}.fields{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0}.wide{grid-column:1/-1}.end{justify-content:flex-end;margin-top:20px}
+dialog.wide{width:min(760px,94%)}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;line-height:1.7;white-space:pre-wrap;word-break:break-all;background:var(--bg,#f6f7f9);border-radius:8px;padding:12px 14px;margin:8px 0}.lists h3{margin:14px 0 6px;font-size:13px;color:var(--muted,#6b7280)}
+.secTitle{margin:16px 0 8px;font-size:14px;color:var(--muted)}.caliberBox{margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:var(--panel-2)}.caliberBox .mono{margin:8px 0 0;background:var(--bg,#0d1117);max-height:140px;overflow:auto}.metricRow,.relRow{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;margin:6px 0;flex-wrap:wrap}.metricRow b{font:600 13px/1.5 ui-monospace,monospace}.metricRow .expr{flex:1;min-width:200px;font:12px/1.5 ui-monospace,monospace;color:var(--muted);overflow-wrap:anywhere}.metricRow .badge{font-size:11px;padding:2px 8px}.stUsable{background:var(--mint);color:#00685b}.stUnresolved{background:#3d2c1c;color:#e3b341}.stBlocked{background:#fff0f1;color:var(--red)}.stApproved{background:#1c2d3d;color:#79c0ff}.relRow b{font:600 13px/1.5 ui-monospace,monospace}.relRow small{color:var(--muted)}
 @media(max-width:780px){main{width:94%;margin-top:20px}.workspace{grid-template-columns:1fr;gap:14px}#sources{max-height:235px}.pad,.auth,dialog{padding:17px}.toolbar,.tableRow{padding:12px 17px}.brand span{display:none}h1{font-size:22px}.fields{grid-template-columns:1fr}.identity{font-size:13px}}
 </style>
 </head>
@@ -76,7 +78,8 @@ dialog{width:min(560px,94%);padding:24px;color:var(--ink);box-shadow:0 24px 80px
           <div class="pad divider">
             <div class="spread"><div class="row"><h2 id="sourceName"></h2><span id="state" class="badge"></span></div><button id="toggle"></button></div>
             <p id="connection"></p>
-            <div class="row actions"><button id="test">测试连接</button><button id="edit">编辑连接</button><button id="delete" class="danger">删除</button></div>
+            <p id="semanticStatus" role="status"></p>
+            <div class="row actions"><button id="test">测试连接</button><button id="edit">编辑连接</button><button id="bootstrap">生成语义模型</button><button id="semanticMetrics" class="primary">语义模型</button><button id="delete" class="danger">删除</button></div>
           </div>
           <div class="pad spread"><div><h2>允许查询的表</h2><p id="hint"></p></div><button id="readTables" class="compact">重新读取表</button></div>
           <div class="toolbar spread divider"><label><input type="checkbox" id="all">全选当前结果</label><input type="search" id="search" placeholder="搜索表名" aria-label="搜索表名"></div>
@@ -108,6 +111,83 @@ dialog{width:min(560px,94%);padding:24px;color:var(--ink);box-shadow:0 24px 80px
     <div id="editorMessage" role="alert" class="notice"></div>
     <div class="row end"><button type="button" id="cancel">取消</button><button class="primary">验证并保存</button></div>
   </form>
+</dialog>
+<dialog id="bootstrapDialog" class="wide" aria-labelledby="bootstrapTitle">
+  <h2 id="bootstrapTitle">语义模型发现结果</h2>
+  <p id="bootstrapSummary"></p>
+  <div class="lists">
+    <h3>关系发现过程</h3><div class="mono" id="bootstrapNotes"></div>
+    <h3>自动剔除项（含探针裁决）</h3><div class="mono" id="bootstrapRemoved"></div>
+    <h3>下一步</h3><div class="mono" id="bootstrapNext"></div>
+  </div>
+  <div class="row end"><button id="bootstrapClose">关闭</button></div>
+</dialog>
+<dialog id="semanticDialog" class="wide" aria-labelledby="semanticDialogTitle">
+  <div class="spread"><h2 id="semanticDialogTitle">语义模型</h2><button id="semanticReload" class="compact">刷新</button></div>
+  <p id="semanticDialogSummary" class="muted"></p>
+  <h3 class="secTitle">指标（<span id="metricCount">0</span>）</h3>
+  <div id="metricList"></div>
+  <h3 class="secTitle">关系（<span id="relCount">0</span>）</h3>
+  <div id="relList"></div>
+  <div class="row end"><button id="semanticClose">关闭</button></div>
+</dialog>
+<dialog id="editRelDialog" aria-labelledby="editRelTitle">
+  <h2 id="editRelTitle">编辑关系</h2>
+  <p id="editRelState" class="muted"></p>
+  <div class="fields">
+    <label>关系名 name<input id="erName"></label>
+    <label>类型 type<select id="erType">
+      <option value="many_to_one">many_to_one（多对一）</option>
+      <option value="one_to_many">one_to_many（一对多）</option>
+      <option value="one_to_one">one_to_one（一对一）</option>
+      <option value="many_to_many">many_to_many（多对多）</option>
+    </select></label>
+    <label class="wide">from（table.column）<input id="erFrom" placeholder="如 orders.store_id"></label>
+    <label class="wide">to（table.column）<input id="erTo" placeholder="如 stores.store_id"></label>
+    <label class="wide">说明 description<input id="erDescription"></label>
+    <label class="wide">join_sql<input id="erJoinSql" placeholder="如 orders o JOIN stores s ON o.store_id = s.store_id"></label>
+  </div>
+  <p id="editRelMessage" role="alert" class="notice"></p>
+  <div class="row end"><button type="button" id="editRelCancel">取消</button><button class="primary" id="editRelSave">保存</button></div>
+</dialog>
+<dialog id="editMetricDialog" class="wide" aria-labelledby="editMetricTitle">
+  <h2 id="editMetricTitle">编辑指标</h2>
+  <p id="editMetricState" class="muted"></p>
+  <div class="fields">
+    <label>指标名（不可改）<input id="emName" readonly></label>
+    <label>显示名<input id="emDisplayName"></label>
+    <label>事实表<input id="emFactTable"></label>
+    <label>粒度 grain<input id="emGrain"></label>
+    <label class="wide">表达式 expression（SQL 聚合）<input id="emExpression"></label>
+    <label class="wide">口径定义 definition<input id="emDefinition"></label>
+    <label class="wide">说明 description<input id="emDescription"></label>
+    <label>单位 unit<input id="emUnit"></label>
+    <label>口径规则 caliber<input id="emCaliber" placeholder="如 sales_caliber"></label>
+    <label class="wide">默认过滤 default_filters（逗号分隔）<input id="emFilters" placeholder="如 orders.status = 2"></label>
+    <label class="wide">允许维度 allowed_dimensions（逗号分隔）<input id="emDimensions"></label>
+    <label class="wide">别名 aliases（逗号分隔）<input id="emAliases"></label>
+  </div>
+  <p id="editMetricMessage" role="alert" class="notice"></p>
+  <div class="row end"><button type="button" id="editMetricCancel">取消</button><button class="primary" id="editMetricSave">保存并重新体检</button></div>
+</dialog>
+<dialog id="approveDialog" aria-labelledby="approveDialogTitle">
+  <h2 id="approveDialogTitle">审批指标</h2>
+  <p id="approveDialogMetric" class="muted"></p>
+  <div class="caliberBox">
+    <div class="spread"><strong>口径依据（系统自动生成，请核对）</strong><button type="button" id="approveRegen" class="compact">重新生成</button></div>
+    <div id="approveEvidencePreview" class="mono"></div>
+  </div>
+  <label>补充说明（可选，有则追加）<input id="approveEvidence" placeholder="如：业务方额外确认了某边界情况"></label>
+  <p id="approveDialogMessage" role="alert" class="notice"></p>
+  <div class="row end"><button type="button" id="approveCancel">取消</button><button class="primary" id="approveSubmit">确认审批</button></div>
+</dialog>
+<dialog id="confirmDialog" aria-labelledby="confirmDialogTitle">
+  <h2 id="confirmDialogTitle">确认指标口径</h2>
+  <p id="confirmDialogMetric" class="muted"></p>
+  <label>确认后的表达式（SQL，含业务过滤规则）<input id="confirmExpression" placeholder="如：SUM(orders.pay_amount) WHERE status=2"></label>
+  <label>口径依据（必填）<input id="confirmEvidence" placeholder="如：业务方 12-22 确认净销售额=已支付-退款"></label>
+  <p id="confirmDialogMessage" role="alert" class="notice"></p>
+  <div class="row end"><button type="button" id="confirmCancel">取消</button><button class="primary" id="confirmSubmit">确认口径</button></div>
 </dialog>
 <script>
 'use strict';
@@ -260,6 +340,7 @@ async function selectSource(source) {
   current = source;
   tables = []; loaded = false;
   $('search').value = ''; $('indexStatus').textContent = '';
+  loadSemanticStatus();
   renderSources(); renderTables();
   if (!source) return;
   try {
@@ -278,6 +359,319 @@ $('test').onclick = () => run('正在测试连接…', async () => {
   const result = await api(path() + '/test','POST',{});
   return result.status === 'ok' ? `${current.name} 连接成功。` : `连接测试：${result.status}`;
 });
+
+// —— 语义模型发现（治理闭环入口：发现 → 校验 → 审批 → 放行）——
+async function loadSemanticStatus() {
+  const box = $('semanticStatus');
+  if (!current) { box.textContent = ''; return; }
+  try {
+    const data = await api('/admin/semantic-health');
+    const r = (data.datasources || {})[current.name];
+    if (!r || r.verdict === 'no_model') {
+      box.textContent = '语义模型：未建模 —— 点上方"生成语义模型"自动发现指标/维度/关系（草稿，不影响生产）';
+      return;
+    }
+    const verdictText = {
+      ready_for_review: '体检通过，待人工审核审批',
+      needs_data_review: '体检通过，部分指标需数据复核',
+      blocked: `体检未通过（${(r.blocking || []).length} 个阻塞问题，治理链路已停用）`,
+      schema_error: 'schema 校验出错',
+    }[r.verdict] || r.verdict;
+    box.textContent = `语义模型：${verdictText}；可用指标 ${((r.usable_metrics) || []).length} 个` +
+      (((r.unresolved_metrics) || []).length ? `，待业务确认 ${r.unresolved_metrics.length} 个` : '');
+  } catch (err) {
+    box.textContent = '语义模型：状态查询失败';
+  }
+}
+
+function renderBootstrapResult(result) {
+  const dialog = $('bootstrapDialog');
+  const ok = result.status === 'ok';
+  const counts = result.counts || {};
+  $('bootstrapSummary').textContent = ok
+    ? `已生成草稿（不覆盖生产模型）：${counts.metrics || 0} 个指标 / ${counts.dimensions || 0} 个维度 / ${counts.relationships || 0} 条关系（每条带数据证据）。`
+    : `状态：${result.status}${result.message ? ' —— ' + result.message : ''}`;
+  $('bootstrapNotes').textContent = (result.discovery_notes || []).map(n => `• ${n}`).join('\n') || '（无）';
+  $('bootstrapRemoved').textContent = (result.removed || []).map(r => `✗ ${r}`).join('\n') || '（无 —— 全部候选通过校验/探针）';
+  $('bootstrapNext').textContent = (result.next_steps || []).join('\n') || '（无）';
+  dialog.showModal();
+}
+
+$('bootstrap').onclick = () => run('语义模型发现中：schema 读取 → 声明外键采信 → 命名推断 + 探针裁决 → LLM 草稿，约 1–2 分钟，请勿关闭页面…', async () => {
+  let result = await api('/admin/semantic-bootstrap', 'POST', {datasource: current.name, force: false});
+  if (result.status === 'already_exists') {
+    if (!confirm(`草稿已存在。\n\n重新发现将覆盖草稿文件（生产模型不受影响）。要重新发现吗？`)) {
+      renderBootstrapResult(result);
+      return '已保留现有草稿。';
+    }
+    result = await api('/admin/semantic-bootstrap', 'POST', {datasource: current.name, force: true});
+  }
+  renderBootstrapResult(result);
+  await loadSemanticStatus();
+  return result.status === 'ok'
+    ? `语义模型草稿已生成：${(result.counts || {}).metrics || 0} 指标 / ${(result.counts || {}).dimensions || 0} 维度 / ${(result.counts || {}).relationships || 0} 关系。`
+    : null;
+});
+$('bootstrapClose').onclick = () => $('bootstrapDialog').close();
+
+// —— 语义模型治理：指标清单 / 审批 / 口径确认 / 关系清单 ——
+let semanticData = null, relData = null, approveTarget = null, confirmTarget = null, editTarget = null;
+
+// —— 指标编辑弹窗（语义模型治理工作台：修改而非确认）——
+function openEditMetric(m) {
+  editTarget = m;
+  $('editMetricTitle').textContent = `编辑指标 · ${m.name}`;
+  $('editMetricState').textContent = `当前状态：${stateLabel[m.state] || m.state}${m.approved ? ' · 已审批' : ''}；保存后自动重新体检`;
+  $('emName').value = m.name;
+  $('emDisplayName').value = m.display_name || '';
+  $('emFactTable').value = m.fact_table || '';
+  $('emGrain').value = m.grain || '';
+  $('emExpression').value = m.expression || '';
+  $('emDefinition').value = m.definition || '';
+  $('emDescription').value = m.description || '';
+  $('emUnit').value = m.unit || '';
+  $('emCaliber').value = m.caliber || '';
+  $('emFilters').value = (m.default_filters || []).join(', ');
+  $('emDimensions').value = (m.allowed_dimensions || []).join(', ');
+  $('emAliases').value = (m.aliases || []).join(', ');
+  $('editMetricMessage').textContent = '';
+  $('editMetricDialog').showModal();
+}
+
+async function saveEditMetric() {
+  if (!editTarget) return;
+  const splitList = v => v.split(',').map(s => s.trim()).filter(Boolean);
+  const payload = {
+    datasource: current.name,
+    metric: editTarget.name,
+    display_name: $('emDisplayName').value.trim(),
+    fact_table: $('emFactTable').value.trim(),
+    grain: $('emGrain').value.trim(),
+    expression: $('emExpression').value.trim(),
+    definition: $('emDefinition').value.trim(),
+    description: $('emDescription').value.trim(),
+    unit: $('emUnit').value.trim(),
+    caliber: $('emCaliber').value.trim(),
+    default_filters: splitList($('emFilters').value),
+    allowed_dimensions: splitList($('emDimensions').value),
+    aliases: splitList($('emAliases').value),
+  };
+  try {
+    const result = await api('/admin/semantic-metrics', 'POST', payload);
+    if (result.status === 'ok') {
+      $('editMetricDialog').close();
+      await loadSemanticPanel();
+      await loadSemanticStatus();
+      const changed = Object.keys(result.changes || {});
+      notify(changed.length ? `指标 ${editTarget.name} 已保存（${changed.length} 个字段变更），体检缓存已失效。` : '无变更。', 'good');
+    } else {
+      $('editMetricMessage').textContent = result.message || '保存失败。';
+    }
+  } catch (err) {
+    $('editMetricMessage').textContent = errorText(err);
+  }
+}
+
+$('editMetricCancel').onclick = () => $('editMetricDialog').close();
+
+// —— 关系编辑弹窗（语义模型治理工作台：关系也可修改）——
+let editRelTarget = null;
+
+function openEditRel(r) {
+  editRelTarget = r;
+  $('editRelTitle').textContent = `编辑关系 · ${r.name}`;
+  $('editRelState').textContent = `来源：${{declared_fk: '声明外键', name_inference_probe: '命名推断+探针', llm_probe: 'LLM+探针', manual: '人工'}[r.source] || r.source}${r.coverage != null ? ` · 覆盖率 ${Math.round(r.coverage * 100)}%` : ''}`;
+  $('erName').value = r.name || '';
+  $('erType').value = r.type || 'many_to_one';
+  $('erFrom').value = r.from || '';
+  $('erTo').value = r.to || '';
+  $('erDescription').value = r.description || '';
+  $('erJoinSql').value = r.join_sql || '';
+  $('editRelMessage').textContent = '';
+  $('editRelDialog').showModal();
+}
+
+async function saveEditRel() {
+  if (!editRelTarget) return;
+  const payload = {
+    datasource: current.name,
+    relationship: editRelTarget.name,
+    name: $('erName').value.trim(),
+    type: $('erType').value,
+    from: $('erFrom').value.trim(),
+    to: $('erTo').value.trim(),
+    description: $('erDescription').value.trim(),
+    join_sql: $('erJoinSql').value.trim(),
+  };
+  try {
+    const result = await api('/admin/semantic-relationships', 'POST', payload);
+    if (result.status === 'ok') {
+      $('editRelDialog').close();
+      await loadSemanticPanel();
+      const changed = Object.keys(result.changes || {});
+      notify(changed.length ? `关系 ${editRelTarget.name} 已保存（${changed.length} 个字段变更）。` : '无变更。', 'good');
+    } else {
+      $('editRelMessage').textContent = result.message || '保存失败。';
+    }
+  } catch (err) {
+    $('editRelMessage').textContent = errorText(err);
+  }
+}
+
+$('editRelCancel').onclick = () => $('editRelDialog').close();
+$('editRelSave').onclick = saveEditRel;
+$('editMetricSave').onclick = saveEditMetric;
+
+const stateLabel = {usable: '可用', unresolved: '待确认', blocked: '阻塞'};
+const stateClass = {usable: 'stUsable', unresolved: 'stUnresolved', blocked: 'stBlocked'};
+
+async function loadSemanticPanel() {
+  if (!current) return;
+  try {
+    const [m, r] = await Promise.all([
+      api('/admin/semantic-metrics?datasource=' + encodeURIComponent(current.name)),
+      api('/admin/semantic-relationships?datasource=' + encodeURIComponent(current.name)),
+    ]);
+    semanticData = m; relData = r;
+    renderSemanticPanel();
+  } catch (err) {
+    $('semanticDialogSummary').textContent = '加载失败：' + errorText(err);
+  }
+}
+
+function renderSemanticPanel() {
+  if (!semanticData) return;
+  const d = semanticData;
+  $('semanticDialogTitle').textContent = `语义模型 · ${d.datasource}`;
+  const verdictText = {ready_for_review: '体检通过，待人工审核审批', needs_data_review: '体检通过，部分指标需数据复核', blocked: '体检未通过（物理映射错误）', no_model: '未建模', schema_error: 'schema 校验出错'}[d.verdict] || d.verdict;
+  $('semanticDialogSummary').textContent = `模型版本 v${d.model_version || '?'} · ${verdictText} · 可用 ${d.counts?.usable ?? 0} / 待确认 ${d.counts?.unresolved ?? 0} / 已审批 ${d.counts?.approved ?? 0}`;
+  $('metricCount').textContent = (d.metrics || []).length;
+  $('relCount').textContent = (relData?.relationships || []).length;
+
+  const list = $('metricList');
+  list.replaceChildren();
+  for (const m of d.metrics || []) {
+    const row = node('div', '', 'metricRow');
+    row.append(node('b', m.name));
+    if (m.display_name) row.append(node('small', m.display_name));
+    row.append(node('span', m.expression || '(无表达式)', 'expr'));
+    row.append(node('span', stateLabel[m.state] || m.state, 'badge ' + (stateClass[m.state] || '')));
+    if (m.approved) {
+      const ap = m.approval || {};
+      row.append(node('span', `已审批${ap.decided_by ? ' · ' + ap.decided_by : ''}`, 'badge stApproved'));
+      const revoke = node('button', '撤销', 'compact danger');
+      revoke.onclick = () => doApprove(m, 'revoked');
+      row.append(revoke);
+    } else if (m.state === 'unresolved') {
+      const confirmBtn = node('button', '确认口径', 'compact');
+      confirmBtn.onclick = () => openConfirm(m);
+      row.append(confirmBtn);
+    } else if (m.state === 'usable') {
+      const approveBtn = node('button', '审批', 'compact primary');
+      approveBtn.onclick = () => openApprove(m);
+      row.append(approveBtn);
+    }
+    const editBtn = node('button', '编辑', 'compact');
+    editBtn.onclick = () => openEditMetric(m);
+    row.append(editBtn);
+    list.append(row);
+  }
+
+  const relList = $('relList');
+  relList.replaceChildren();
+  for (const r of relData?.relationships || []) {
+    const row = node('div', '', 'relRow');
+    row.append(node('b', r.name));
+    row.append(node('small', `${r.from} = ${r.to} [${r.type}]`));
+    const srcText = {declared_fk: '声明外键', name_inference_probe: '命名推断+探针', llm_probe: 'LLM+探针', manual: '人工'}[r.source] || r.source;
+    row.append(node('span', srcText + (r.coverage != null ? ` · 覆盖率 ${Math.round(r.coverage * 100)}%` : ''), 'badge'));
+    const editRelBtn = node('button', '编辑', 'compact');
+    editRelBtn.onclick = () => openEditRel(r);
+    row.append(editRelBtn);
+    relList.append(row);
+  }
+}
+
+function openApprove(m) {
+  approveTarget = m;
+  $('approveDialogTitle').textContent = `审批指标 · ${m.name}`;
+  $('approveDialogMetric').textContent = `${m.display_name || ''} ${m.expression || ''}`;
+  $('approveEvidence').value = '';
+  $('approveDialogMessage').textContent = '';
+  renderApprovePreview();
+  $('approveDialog').showModal();
+}
+
+function renderApprovePreview() {
+  const m = approveTarget;
+  if (!m) return;
+  const base = m.suggested_evidence || '（无口径定义）';
+  const extra = $('approveEvidence').value.trim();
+  $('approveEvidencePreview').textContent = extra ? `${base}；补充：${extra}` : base;
+}
+
+async function doApprove(m, decision) {
+  // 依据 = 系统自动生成 + 管理员可选补充；审批人/时间由后端自动记录
+  const base = m.suggested_evidence || '';
+  const extra = $('approveEvidence').value.trim();
+  const evidence = decision === 'approved'
+    ? (extra ? `${base}；补充：${extra}` : base)
+    : '';
+  if (decision === 'approved' && !evidence) { $('approveDialogMessage').textContent = '该指标没有口径定义，无法自动生成依据；请先在模型中补充 definition 或手动填写。'; return; }
+  try {
+    const result = await api('/admin/semantic-approvals', 'POST', {datasource: current.name, metric: m.name, decision, evidence: evidence || null});
+    if (result.status === 'ok') {
+      $('approveDialog').close();
+      await loadSemanticPanel();
+      await loadSemanticStatus();
+      notify(`指标 ${m.name} 已${decision === 'approved' ? '批准' : '撤销'}。`, 'good');
+    } else {
+      $('approveDialogMessage').textContent = result.message || '审批失败。';
+    }
+  } catch (err) {
+    $('approveDialogMessage').textContent = errorText(err);
+  }
+}
+
+function openConfirm(m) {
+  confirmTarget = m;
+  $('confirmDialogTitle').textContent = `确认指标口径 · ${m.name}`;
+  $('confirmDialogMetric').textContent = `当前表达式：${m.expression || '(无)'}`;
+  $('confirmExpression').value = '';
+  $('confirmEvidence').value = '';
+  $('confirmDialogMessage').textContent = '';
+  $('confirmDialog').showModal();
+}
+
+async function doConfirm() {
+  const expression = $('confirmExpression').value.trim();
+  const evidence = $('confirmEvidence').value.trim();
+  if (!expression) { $('confirmDialogMessage').textContent = '请填写确认后的表达式。'; return; }
+  if (!evidence) { $('confirmDialogMessage').textContent = '请填写口径依据。'; return; }
+  try {
+    const result = await api('/admin/semantic-metrics/confirm', 'POST', {datasource: current.name, metric: confirmTarget.name, expression, evidence});
+    if (result.status === 'ok') {
+      $('confirmDialog').close();
+      await loadSemanticPanel();
+      await loadSemanticStatus();
+      notify(`指标 ${confirmTarget.name} 口径已确认，现在可以审批了。`, 'good');
+    } else {
+      $('confirmDialogMessage').textContent = result.message || '确认失败。';
+    }
+  } catch (err) {
+    $('confirmDialogMessage').textContent = errorText(err);
+  }
+}
+
+$('semanticMetrics').onclick = () => { $('semanticDialog').showModal(); loadSemanticPanel(); };
+$('semanticReload').onclick = () => loadSemanticPanel();
+$('semanticClose').onclick = () => $('semanticDialog').close();
+$('approveCancel').onclick = () => $('approveDialog').close();
+$('approveSubmit').onclick = () => doApprove(approveTarget, 'approved');
+$('approveEvidence').oninput = renderApprovePreview;
+$('approveRegen').onclick = () => { $('approveEvidence').value = ''; renderApprovePreview(); };
+$('confirmCancel').onclick = () => $('confirmDialog').close();
+$('confirmSubmit').onclick = doConfirm;
 $('toggle').onclick = () => {
   const enabled = !current.enabled;
   if (enabled && (!loaded || dirty() || !tables.some(t => t.enabled))) return;

@@ -124,6 +124,15 @@ def validate_readonly_sql(sql: str, config: dict) -> str:
             ):
                 raise SQLPolicyError("外部查询仅允许直接引用已授权的表")
 
+    # 跨库查询：允许受控的库名前缀（cross_database=True 时）
+    # 泛化：库名必须在允许的 datasource 列表中（数据驱动，不写死）
+    if config.get("cross_database"):
+        allowed_databases = set(config.get("allowed_databases", []))
+        if allowed_databases:
+            for table in tree.find_all(exp.Table):
+                if table.db and table.db not in allowed_databases:
+                    raise SQLPolicyError(f"跨库查询引用了未授权的数据库: {table.db}")
+
     return tree.sql(dialect=dialect)
 
 

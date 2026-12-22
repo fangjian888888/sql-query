@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 import pymysql
 import requests
@@ -127,13 +128,17 @@ def build_prompt(question: str, table_structure: str) -> str:
     )
 
 
-def call_omlx(prompt: str, config: dict, timeout: int = 60, enable_thinking: bool = False) -> str:
-    """调 oMLX chat completions（OpenAI 兼容）。"""
+def call_omlx(prompt: str, config: dict, timeout: int = 60, enable_thinking: bool = False, max_tokens: int = 800) -> str:
+    """调 oMLX chat completions（OpenAI 兼容）。
+
+    max_tokens 可调：SQL 生成 800 足够；语义模型草稿（bootstrap）需要更大配额，
+    否则 JSON 中途截断解析失败。
+    """
     omlx = config["omlx"]
     payload = {
         "model": omlx["model"],
         "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": 800,
+        "max_tokens": max_tokens,
         "temperature": 0.1,  # SQL 生成要低温度，稳定优先
     }
     if enable_thinking:
@@ -163,6 +168,72 @@ def extract_sql(response: str) -> str:
         return match.group(1).strip()
     # 兜底：返回整个响应（交给执行层报错）
     return response.strip()
+
+
+def parse_llm_json(response: str) -> Any:
+    """从 LLM 响应中健壮提取 JSON（全项目统一入口）。
+
+    背景：本地模型（oMLX）经常不遵守"只返回 JSON"指令，输出
+    "分析文字 + ```json 块 + 补充说明"的混合体。旧逻辑只剥一层围栏
+    就 json.loads，混合输出直接解析失败 → 上层 fail-closed →
+    "问题暂时无法回答"（2026-12-22 销售排名问题实测）。
+
+    提取策略（按优先级）：
+    1. ```json / ``` 围栏块（取最后一个，模型常把结论放最后）；
+    2. 裸 JSON：扫描第一个 { 或 [，用括号深度计数找配对的结束符
+       （字符串内的括号/引号转义都正确处理）；
+    3. 全部失败抛 ValueError（调用方自行降级）。
+    """
+    import json as _json
+
+    text = (response or "").strip()
+    if not text:
+        raise ValueError("LLM 响应为空")
+
+    # 1. 围栏块：取最后一个（模型习惯先分析后给结论）
+    blocks = re.findall(r"```(?:json|JSON)?\s*(.*?)\s*```", text, flags=re.DOTALL)
+    candidates = [b for b in blocks if b.strip()]
+    if not candidates:
+        candidates = [text]
+
+    for candidate in reversed(candidates):
+        candidate = candidate.strip()
+        # 2a. 整体就是 JSON
+        try:
+            return _json.loads(candidate)
+        except ValueError:
+            pass
+        # 2b. 扫描裸 JSON：括号深度计数，正确处理字符串与转义。
+        # 取最靠前的起始符（[{ 都可能是顶层容器起点；先 { 后 [ 的顺序会
+        # 把 [{...}] 误解析成内层对象）。
+        starts = [(candidate.find(op), op, closer) for op, closer in (("{", "}"), ("[", "]"))]
+        starts = [(pos, op, closer) for pos, op, closer in starts if pos >= 0]
+        if not starts:
+            continue
+        start, opener, closer = min(starts, key=lambda t: t[0])
+        depth, in_str, esc = 0, False, False
+        for i in range(start, len(candidate)):
+            ch = candidate[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == opener:
+                depth += 1
+            elif ch == closer:
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return _json.loads(candidate[start:i + 1])
+                    except ValueError:
+                        break
+    raise ValueError(f"LLM 响应中未找到可解析 JSON：{text[:120]!r}")
 
 
 def generate_sql(question: str, config: dict) -> str:
@@ -297,11 +368,7 @@ def generate_insights(question: str, sql: str, results: list[dict], config: dict
 }}"""
     try:
         response = call_omlx(prompt, config)
-        # 解析 JSON（剥离可能的 markdown 代码块）
-        response = response.strip()
-        if response.startswith("```"):
-            response = re.sub(r"^```(?:json)?\s*|\s*```$", "", response, flags=re.DOTALL)
-        data = _json.loads(response)
+        data = parse_llm_json(response)
         return {
             "search_tokens": data.get("search_tokens", []),
             "suggestions": data.get("suggestions", []),
@@ -354,10 +421,7 @@ def generate_sql_multi_step(question: str, config: dict) -> dict:
 }}"""
     try:
         response = call_omlx(prompt, config)
-        response = response.strip()
-        if response.startswith("```"):
-            response = re.sub(r"^```(?:json)?\s*|\s*```$", "", response, flags=re.DOTALL)
-        data = _json.loads(response)
+        data = parse_llm_json(response)
         steps = data.get("steps", [])
         # 为每步生成 SQL
         for step in steps:

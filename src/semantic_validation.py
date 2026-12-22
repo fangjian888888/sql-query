@@ -6,6 +6,21 @@ import re
 
 _ALLOWED_CARDINALITIES = {"one_to_one", "one_to_many", "many_to_one", "many_to_many"}
 
+# SQL 函数名（表达式校验时剥离 FUNC( 形式，避免误判为列引用）。
+# 覆盖 MySQL/PG 常用日期/字符串/聚合函数；未收录的新函数会导致误报，
+# 可按需扩充（与 sql_policy 的函数白名单教训一致）。
+_SQL_FUNCTION_NAMES = {
+    "DATE_FORMAT", "DATE", "YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR",
+    "CONCAT", "CONCAT_WS", "SUBSTRING", "SUBSTR", "TRIM", "UPPER", "LOWER",
+    "MAKEDATE", "MAKETIME", "DATE_ADD", "DATE_SUB", "DATEDIFF", "TIMESTAMPDIFF",
+    "EXTRACT", "UNIX_TIMESTAMP", "FROM_UNIXTIME", "STR_TO_DATE", "LAST_DAY",
+    "SUM", "COUNT", "AVG", "MIN", "MAX", "ROUND", "ABS", "CEIL", "FLOOR",
+    "IFNULL", "NULLIF", "COALESCE", "IF", "CASE", "CAST", "GREATEST", "LEAST",
+}
+
+# 其他非列关键字（不作为列名校验）。
+_SQL_KEYWORDS = {"AS", "AND", "OR", "NOT", "NULL", "WHEN", "THEN", "ELSE", "END"}
+
 
 def _schema_tables(schema: Any) -> dict[str, set[str]]:
     """Normalize common read-only schema shapes into table -> columns."""
@@ -71,13 +86,19 @@ def validate_semantic_schema(model: dict[str, Any], schema: dict[str, Any]) -> l
             # against its declared table without pretending the expression is a column.
             # String literals (format masks like '%Y-%m') are stripped first so
             # their characters are never mistaken for column identifiers.
+            # SQL 函数名先剥离（否则 CONCAT/QUARTER/DATE 等会被误判为列，
+            # 与 sql_policy 白名单误拦 golden SQL 是同类教训：不能靠穷举追函数）。
             without_literals = re.sub(r"'[^']*'", " ", column)
-            refs = re.findall(r"\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\b", without_literals)
+            without_functions = re.sub(
+                r"\b(?:" + "|".join(_SQL_FUNCTION_NAMES) + r")\s*\(", "(",
+                without_literals, flags=re.IGNORECASE,
+            )
+            refs = re.findall(r"\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\b", without_functions)
             if refs:
                 for ref_table, ref_column in refs:
                     check_column(f"{ref_table}.{ref_column}", f"dimensions[{index}].column")
             else:
-                identifiers = [token for token in re.findall(r"\b[A-Za-z_]\w*\b", without_literals) if token.upper() not in {"DATE_FORMAT", "YEAR", "MONTH", "DAY", "AS"}]
+                identifiers = [token for token in re.findall(r"\b[A-Za-z_]\w*\b", without_functions) if token.upper() not in _SQL_KEYWORDS]
                 for identifier in identifiers:
                     if identifier not in tables.get(table, set()):
                         issues.append({"code": "physical_column_missing", "path": f"dimensions[{index}].column", "message": f"维度表达式引用的字段 {table}.{identifier} 不存在。"})

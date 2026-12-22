@@ -39,12 +39,19 @@ def test_complete_model_with_snapshot_is_ready_for_review():
     assert report["metrics"][0]["blocking_count"] == 0
 
 
-def test_unverified_expression_blocks_entry_into_review():
+def test_unverified_expression_flags_metric_without_blocking_model():
+    """分层语义：UNVERIFIED 表达式 → 指标级不可用（unresolved），但不阻断整个模型。
+
+    治理链路只选 approved 指标，未确认指标天然被排除；
+    停用整个模型（verdict=blocked）专属于物理映射/结构错误。
+    """
     unverified = {**COMPLETE_MODEL["metrics"][0], "expression": "UNVERIFIED: pending"}
     model = {**COMPLETE_MODEL, "metrics": [unverified]}
     report = semantic_health_report(model, schema=SCHEMA)
-    assert report["verdict"] == "blocked"
-    assert "unresolved_expression" in report["metrics"][0]["blocking_codes"]
+    assert report["verdict"] != "blocked"
+    assert report["metrics"][0]["unresolved"] is True
+    assert unverified["name"] in report["unresolved_metrics"]
+    assert unverified["name"] not in report["usable_metrics"]
 
 
 def test_missing_schema_snapshot_blocks_rather_than_passes():

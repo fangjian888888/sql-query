@@ -44,4 +44,4 @@ def llm_plan(question,profile,config):
  from src.sql_generation import call_omlx
  fields=[{k:c[k] for k in ('name','label','kind','distinct','additive')} for c in profile['columns']]
  prompt=('根据问题和列元数据选最佳表格布局。仅返回JSON；不得计算、生成或修改数据。layout限 detail,pivot,rank,trend,group,multi,record,kpi；dimensions/measures只能引用列名。\n问题：'+question+'\n元数据：'+json.dumps({'columns':fields,'row_count':profile['row_count'],'truncated':profile['truncated']},ensure_ascii=False)+'\n格式：{"layout":"detail","title":"...","reason":"...","dimensions":[],"measures":[],"labels":{},"groups":{},"direction":"desc"}')
- raw=call_omlx(prompt,config,timeout=12).strip();raw=re.sub(r'^```(?:json)?\s*|\s*```$','',raw,flags=re.S);return validate_plan(json.loads(raw),profile)
+ from src.sql_generation import parse_llm_json;raw=call_omlx(prompt,config,timeout=12);return validate_plan(parse_llm_json(raw),profile)
