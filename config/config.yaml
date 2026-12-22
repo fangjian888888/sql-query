@@ -6,6 +6,14 @@ admin:
   password: "1234"  # 本地初始密码；生产部署必须立即改为强密码
   session_ttl_seconds: 3600
 
+# A1：多轮对话上下文（每会话最大轮数）
+conversation:
+  max_turns: 10
+
+# C1：澄清状态机（超时取消，秒）
+clarification:
+  timeout_seconds: 300
+
 
 database:
   # 默认数据源（兼容原接口：config["database"]["host"] 等）

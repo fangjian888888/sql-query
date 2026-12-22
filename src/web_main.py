@@ -256,6 +256,8 @@ _semantic_cache: dict[str, dict] = {}
 # 有界化上限：dict 保序，超限逐出最旧条目，防长跑内存泄漏
 _CACHE_MAX_SIZE = 256
 _CONVERSATION_CONTEXT_MAX = 128
+# A1：多轮上下文每会话最大轮数（可配置，默认 10）
+_CONVERSATION_MAX_TURNS_DEFAULT = 10
 
 
 def _bounded_put(cache: dict, key: str, value, max_size: int) -> None:
@@ -265,6 +267,129 @@ def _bounded_put(cache: dict, key: str, value, max_size: int) -> None:
             oldest = next(iter(cache))
             cache.pop(oldest, None)
     cache[key] = value
+
+
+def _conversation_max_turns() -> int:
+    """A1：多轮上下文每会话最大轮数（config.yaml conversation.max_turns，默认 10）。"""
+    try:
+        from src.config import load_config
+        cfg = load_config()
+        return int(cfg.get("conversation", {}).get("max_turns", _CONVERSATION_MAX_TURNS_DEFAULT))
+    except Exception:  # noqa: BLE001
+        return _CONVERSATION_MAX_TURNS_DEFAULT
+
+
+def _extract_result_summary(results: list[dict]) -> str:
+    """A1：从查询结果提炼摘要（如"总销售额 492 万"、"30 个门店"）。
+
+    规则：单行单数值 → "字段名 值"；多行 → "N 行记录"；
+    含聚合字段名（sum/count/avg/total）→ 优先展示聚合值。
+    """
+    if not results:
+        return "无结果"
+    if len(results) == 1:
+        row = results[0]
+        keys = list(row.keys())
+        # 优先聚合字段（名称含 sum/count/avg/total/amount/sales）
+        agg_keys = [k for k in keys if any(t in k.lower() for t in ("sum", "count", "avg", "total", "amount", "sales"))]
+        key = agg_keys[0] if agg_keys else keys[0]
+        value = row.get(key)
+        if isinstance(value, (int, float)):
+            return f"{key} {value:,.2f}" if isinstance(value, float) else f"{key} {value}"
+        return f"{key} {value}"
+    return f"{len(results)} 行记录"
+
+
+def _extract_entities(question: str, sql: str) -> list[str]:
+    """A1：从问题/SQL 提取实体（如"华北区"/"销售额"/"门店"）。
+
+    泛化性设计：
+    - **分词 + 词典匹配**而非纯正则枚举：用 jieba 分词（如可用）或简单分词，
+      再与实体词典匹配，避免正则边界重叠问题。
+    - **实体边界消歧**：重叠匹配时取最长/最具体（"华北区深圳南山店" → "华北" + "深圳南山店" 而非 "北区深圳南山店"）。
+    - **通用词过滤**："品类/类别/分类"等通用词不作为实体（除非后接具体名称）。
+    """
+    entities = []
+
+    # 1. 时间实体（正则可靠：数字格式固定）
+    entities.extend(re.findall(r"(20\d{2}年(?:\d{1,2}月)?(?:\d{1,2}日)?)", question))
+
+    # 2. 区域实体（词典匹配：固定区域词表）
+    region_words = ("华北", "华东", "华南", "华中", "西北", "西南", "东北")
+    for region in region_words:
+        if region in question:
+            entities.append(region + ("区" if region + "区" in question else ""))
+
+    # 3. 门店实体（分词 + 后缀匹配：避免"北区深圳南山店"边界重叠）
+    # 策略：先找所有"店"后缀位置，向前回溯 2-6 个汉字作为候选门店名；
+    # 边界消歧：候选以区域词（华北/华东等）的开头或后缀开头/结尾时截断区域部分
+    # （"华北区深圳南山店"中区域正则先匹配"华北"，门店正则可能从"北"开始匹配"北区深圳南山店"）
+    for m in re.finditer(r"([一-龥]{2,6}(?:专卖店|体验店|门店|店))", question):
+        candidate = m.group(1)
+        # 边界消歧循环：截断区域词后可能以"区"开头（如"华东区杭州专卖店"→"区杭州专卖店"），
+        # 需反复截断直到稳定（最多 3 轮防死循环）
+        for _ in range(3):
+            # 边界消歧 0：候选以"区"开头（区域词的"区"后缀被门店正则吞入），截断"区"
+            if candidate.startswith("区"):
+                candidate = candidate[1:]
+                continue
+            # 边界消歧 1：候选以区域词开头或后缀开头（如"北区深圳南山店"），截断区域部分
+            truncated = False
+            for region in region_words:
+                # 候选以完整区域词开头（"华北区深圳南山店"）
+                if candidate.startswith(region):
+                    candidate = candidate[len(region):]
+                    truncated = True
+                    break
+                # 候选以完整区域词+区开头（"华北区深圳南山店"）
+                if candidate.startswith(region + "区"):
+                    candidate = candidate[len(region) + 1:]
+                    truncated = True
+                    break
+                # 候选以区域词后缀开头（"北区深圳南山店" ← "华北"的"北"）
+                # 截断区域词后缀 + 可能的"区"字（"北区" = region[1:] + "区"）
+                if len(region) >= 2 and candidate.startswith(region[1:]):
+                    suffix = region[1:] + "区"
+                    if candidate.startswith(suffix):
+                        candidate = candidate[len(suffix):]
+                    else:
+                        candidate = candidate[len(region) - 1:]
+                    truncated = True
+                    break
+            if not truncated:
+                break
+        # 边界消歧 2：候选以区域词结尾（如"深圳南山华北区店"），截断区域部分
+        for region in region_words:
+            if candidate.endswith(region + "区店") or candidate.endswith(region + "店"):
+                idx = candidate.rfind(region)
+                candidate = candidate[:idx]
+                break
+        if candidate and len(candidate) >= 3:  # 至少 3 字（"XX店"）
+            entities.append(candidate)
+
+    # 4. 品类实体（通用词过滤："品类/类别/分类"后接具体名称才算）
+    category_match = re.search(r"([一-龥]{2,6})(品类|类别|分类)", question)
+    if category_match:
+        name = category_match.group(1)
+        # 通用词过滤：名称本身是"各/每/该/此"等泛指词则跳过
+        if name not in ("各", "每", "该", "此", "所有", "全部"):
+            entities.append(name + category_match.group(2))
+
+    # 5. SQL 中的表名（FROM/JOIN 后）
+    table_matches = re.findall(r"(?:FROM|JOIN)\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql, re.IGNORECASE)
+    entities.extend(table_matches)
+
+    # 去重保序
+    seen = set()
+    return [e for e in entities if e and not (e in seen or seen.add(e))]
+
+
+def _bounded_append_turn(history: list[dict], turn: dict, max_turns: int) -> list[dict]:
+    """A1：追加一轮到历史列表，超 max_turns 丢弃最旧（返回新列表）。"""
+    new_history = history + [turn]
+    if len(new_history) > max_turns:
+        new_history = new_history[-max_turns:]
+    return new_history
 
 
 def _cache_key(question: str, role: str, datasource: str | None, user_context: dict | None = None, workspace: str | None = None) -> str:
@@ -1397,10 +1522,10 @@ def ask(req: AskRequest, request: Request):
             explanation={"request_id": req.request_id, "cache_hit": False, "timings_ms": {"intent": round((time.perf_counter() - request_started) * 1000, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
         )
 
-    # F9：多轮追问（取上轮上下文）
+    # F9：多轮追问（A1：取 N 轮历史上下文）
     context = None
     if req.conversation_id and req.conversation_id in _conversation_context:
-        context = _conversation_context[req.conversation_id]
+        context = _conversation_context[req.conversation_id]  # list[dict]（N 轮历史）
     generation_started = time.perf_counter()
 
     # ===== 跨库查询检测与路由（Cross-Database Query Detection & Routing）=====
@@ -1514,9 +1639,24 @@ def ask(req: AskRequest, request: Request):
         ], metadata={"semantic_version": semantic_version(model), "sql_policy": "readonly-v1", "sql_source": sql_source, "role": req.role, "datasource": datasource, "request_id": req.request_id, "generation_ms": round(generation_ms, 3), "execution_ms": round(execution_ms, 3), "total_elapsed_ms": round((time.perf_counter() - request_started) * 1000, 3)})
     except Exception as exc:  # noqa: BLE001
         logger.warning("query trace recording failed", extra={"extra_fields": {"error": str(exc)}})
-    # F9：更新上下文（记录本轮问题 + SQL，有界防泄漏）
+    # F9：更新上下文（A1：追加本轮到 N 轮历史，含摘要+实体，有界防泄漏）
     if req.conversation_id:
-        _bounded_put(_conversation_context, req.conversation_id, {"question": req.question, "sql": final_sql}, _CONVERSATION_CONTEXT_MAX)
+        max_turns = _conversation_max_turns()
+        history = _conversation_context.get(req.conversation_id, [])
+        turn = {
+            "question": req.question,
+            "sql": final_sql,
+            "summary": _extract_result_summary(results),
+            "entities": _extract_entities(req.question, final_sql),
+            "timestamp": time.time(),
+        }
+        new_history = _bounded_append_turn(history, turn, max_turns)
+        # 会话级有界：超过 _CONVERSATION_CONTEXT_MAX 个会话时逐出最旧会话
+        if req.conversation_id not in _conversation_context:
+            while len(_conversation_context) >= _CONVERSATION_CONTEXT_MAX:
+                oldest = next(iter(_conversation_context))
+                _conversation_context.pop(oldest, None)
+        _conversation_context[req.conversation_id] = new_history
     # 阶段 4.2：记录使用统计
     record_usage(req.question, final_sql, len(results), retry_count)
     # P0-1：记录审计日志（企业合规）

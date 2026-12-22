@@ -287,14 +287,33 @@ def generate_sql_with_knowledge(question: str, config: dict, as_of=None, datasou
         question=question,
         dialect="PostgreSQL" if config.get("database", {}).get("db_type") == "postgres" else "MySQL",
     )
-    # F9：多轮追问（注入上轮上下文，理解"那...呢？"）
+    # F9：多轮追问（A1：注入 N 轮历史上下文，理解"那...呢？"）
     if context:
+        # context 现在是 list[dict]（N 轮历史）或 dict（旧格式兼容）
+        if isinstance(context, dict):
+            history = [context]  # 兼容旧格式
+        else:
+            history = context
+        # 格式化最近 N 轮（最多展示 3 轮避免 token 爆炸）
+        recent = history[-3:]
+        history_lines = []
+        for i, turn in enumerate(recent, 1):
+            q = turn.get('question', '')
+            s = turn.get('sql', '')
+            summary = turn.get('summary', '')
+            entities = turn.get('entities', [])
+            line = f"- 第{i}轮：问题「{q}」"
+            if summary:
+                line += f"，结果：{summary}"
+            if entities:
+                line += f"，实体：{', '.join(entities[:5])}"
+            history_lines.append(line)
         prompt += f"""
 
-## 上轮对话（用于理解追问）
-- 上轮问题：{context.get('question', '')}
-- 上轮 SQL：{context.get('sql', '')}
-- 若当前问题是追问（如"那...呢？"、"各门店的呢？"），请基于上轮上下文理解并生成对应 SQL"""
+## 多轮对话历史（用于理解追问）
+{chr(10).join(history_lines)}
+- 若当前问题是追问（如"那...呢？"、"各门店的呢？"、"比上月增长多少？"），请基于历史上下文理解并生成对应 SQL；
+- 代词（它/这个/那个）指代最近一轮的实体；省略句补全最近一轮的谓语/宾语；比较级（比上月/比去年）与历史轮次对比"""
     response = call_omlx(prompt, config, enable_thinking=enable_thinking)
     sql = extract_sql(response)
     return sql
