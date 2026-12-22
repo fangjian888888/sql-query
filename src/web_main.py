@@ -1520,8 +1520,8 @@ def ask(req: AskRequest, request: Request):
     record_usage(req.question, final_sql, len(results), retry_count)
     # P0-1：记录审计日志（企业合规）
     record_audit(user=actor, question=req.question, sql=final_sql, row_count=len(results), role=req.role, datasource=req.datasource)
-    # 阶段 2.2：图表推荐
-    chart = recommend_chart(results)
+    # 阶段 2.2：图表推荐（A1 改进：传入问题文本支持 H2 意图映射）
+    chart = recommend_chart(results, question=req.question)
     # 阶段 2.3：口径展示
     caliber = {"tables": [], "calibers": []} if external else extract_caliber_info(final_sql)
     # P0 商业级功能：生成洞察（搜索令牌 + 引导式追问 + AI Highlights）
