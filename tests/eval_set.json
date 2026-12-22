@@ -348,5 +348,145 @@
     "golden_sql": "SELECT s.name AS store_name, s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.store_id, s.name, s.region ORDER BY sales_amount DESC LIMIT 1",
     "category": "join_limit",
     "explanation": "JOIN stores + LIMIT 1（销售额最高门店的大区），只问大区不含 store_name"
+  },
+  {
+    "id": "chart-001",
+    "question": "每个月的销售额趋势",
+    "expected_chart": "line",
+    "category": "chart_recommendation",
+    "explanation": "时间字段+趋势意图"
+  },
+  {
+    "id": "chart-002",
+    "question": "各月销售额走势",
+    "expected_chart": "line",
+    "category": "chart_recommendation",
+    "explanation": "时间字段+走势意图"
+  },
+  {
+    "id": "chart-003",
+    "question": "按日统计订单数变化",
+    "expected_chart": "line",
+    "category": "chart_recommendation",
+    "explanation": "时间字段+变化意图"
+  },
+  {
+    "id": "chart-004",
+    "question": "2024年各季度销售额",
+    "expected_chart": "line",
+    "category": "chart_recommendation",
+    "explanation": "时间字段（季度）"
+  },
+  {
+    "id": "chart-005",
+    "question": "各品类销售额占比",
+    "expected_chart": "pie",
+    "category": "chart_recommendation",
+    "explanation": "占比意图+2列数据"
+  },
+  {
+    "id": "chart-006",
+    "question": "订单状态分布",
+    "expected_chart": "pie",
+    "category": "chart_recommendation",
+    "explanation": "分布意图"
+  },
+  {
+    "id": "chart-007",
+    "question": "各支付方式比例",
+    "expected_chart": "pie",
+    "category": "chart_recommendation",
+    "explanation": "比例意图"
+  },
+  {
+    "id": "chart-008",
+    "question": "客户性别构成",
+    "expected_chart": "pie",
+    "category": "chart_recommendation",
+    "explanation": "构成意图"
+  },
+  {
+    "id": "chart-009",
+    "question": "对比华北和华东的销售额",
+    "expected_chart": "bar",
+    "category": "chart_recommendation",
+    "explanation": "对比意图"
+  },
+  {
+    "id": "chart-010",
+    "question": "各门店销售额排名",
+    "expected_chart": "bar",
+    "category": "chart_recommendation",
+    "explanation": "排名意图"
+  },
+  {
+    "id": "chart-011",
+    "question": "TOP10 商品销售额",
+    "expected_chart": "bar",
+    "category": "chart_recommendation",
+    "explanation": "TOP 意图"
+  },
+  {
+    "id": "chart-012",
+    "question": "各城市销售额差异",
+    "expected_chart": "bar",
+    "category": "chart_recommendation",
+    "explanation": "差异意图"
+  },
+  {
+    "id": "chart-013",
+    "question": "各门店的销售额",
+    "expected_chart": "bar",
+    "category": "chart_recommendation",
+    "explanation": "无意图+多列数据→bar"
+  },
+  {
+    "id": "chart-014",
+    "question": "查询所有订单",
+    "expected_chart": null,
+    "category": "chart_recommendation",
+    "explanation": "明细查询无图表"
+  },
+  {
+    "id": "chart-015",
+    "question": "各月占比",
+    "expected_chart": "line",
+    "category": "chart_recommendation",
+    "explanation": "时序+占比冲突→时序优先"
+  },
+  {
+    "id": "chart-016",
+    "question": "对比各品类占比",
+    "expected_chart": "bar",
+    "category": "chart_recommendation",
+    "explanation": "2列+对比意图→bar（意图覆盖）"
+  },
+  {
+    "id": "chart-017",
+    "question": "总销售额是多少",
+    "expected_chart": null,
+    "category": "chart_recommendation",
+    "explanation": "单值无图表"
+  },
+  {
+    "id": "chart-018",
+    "question": "订单明细列表",
+    "expected_chart": null,
+    "category": "chart_recommendation",
+    "explanation": "明细无图表"
+  },
+  {
+    "id": "chart-019",
+    "question": "各门店销售额（含 NULL 列）",
+    "expected_chart": "bar",
+    "category": "chart_recommendation",
+    "explanation": "NULL 列过滤"
+  },
+  {
+    "id": "chart-020",
+    "question": "高基数类别对比",
+    "expected_chart": "bar",
+    "category": "chart_recommendation",
+    "explanation": "高基数→bar"
   }
 ]

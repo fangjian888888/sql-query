@@ -184,16 +184,25 @@ def _analyze_data_features(results: list[dict]) -> dict[str, Any]:
 def _map_intent_to_chart(question: str | None) -> str | None:
     """H2 轻量版：问题关键词 → 意图图表类型。
 
+    收集所有匹配的意图，按优先级决策（对比 > 占比 > 趋势），
+    避免字典遍历顺序导致误判（如"对比各品类占比"应优先"对比"）。
+
     Returns:
         意图图表类型（line/pie/bar/...）或 None（无明确意图）。
     """
     if not question:
         return None
     q_lower = question.lower()
+    matched = []
     for chart_type, keywords in _INTENT_KEYWORDS.items():
         if any(kw in q_lower for kw in keywords):
-            return chart_type
-    return None
+            matched.append(chart_type)
+    if not matched:
+        return None
+    # 优先级：对比(bar) > 占比(pie) > 趋势(line) > 其他
+    priority = {"bar": 0, "pie": 1, "line": 2}
+    matched.sort(key=lambda t: priority.get(t, 99))
+    return matched[0]
 
 
 def _field_display_name(field: str, results: list[dict]) -> str:
@@ -212,7 +221,7 @@ def _pick_fields(features: dict[str, Any]) -> tuple[str | None, str | None]:
     """从数据特征中选取 x_field / y_field（形态驱动）。
 
     规则：
-    - x_field：优先时间字段，其次 string 字段（维度），最后首个有效列
+    - x_field：优先时间字段，其次 string 字段（维度），最后首个有效列（排除 ID 列）
     - y_field：numeric 字段中非 x_field 的首个（排除 ID 列）
     """
     valid_columns = features["valid_columns"]
@@ -223,19 +232,26 @@ def _pick_fields(features: dict[str, Any]) -> tuple[str | None, str | None]:
     if not numeric_fields or not valid_columns:
         return None, None
 
-    # 指标字段：排除 ID 列（字段名含 'id'，如 store_id 是维度不是指标）
+    # ID 列检测：字段名含 'id'（如 order_id/store_id 是维度不是指标）
+    id_fields = [c for c in valid_columns if "id" in c.lower()]
+    non_id_fields = [c for c in valid_columns if c not in id_fields]
+
+    # 指标字段：排除 ID 列
     metric_fields = [c for c in numeric_fields if "id" not in c.lower()]
     y_pool = metric_fields if metric_fields else numeric_fields
 
-    # x_field：优先时间字段，其次 string 字段，最后首个有效列
+    # x_field：优先时间字段，其次 string 字段（非 ID），最后首个非 ID 有效列
     if time_fields:
         x_field = time_fields[0]
     elif string_fields:
-        x_field = string_fields[0]
+        # string 字段中排除 ID 列
+        non_id_strings = [c for c in string_fields if "id" not in c.lower()]
+        x_field = non_id_strings[0] if non_id_strings else string_fields[0]
     else:
-        x_field = valid_columns[0]
+        # 无 string 字段：选首个非 ID 有效列
+        x_field = non_id_fields[0] if non_id_fields else valid_columns[0]
 
-    # y_field：非 x_field 的 numeric 字段
+    # y_field：非 x_field 的 numeric 字段（优先非 ID）
     y_candidates = [c for c in y_pool if c != x_field]
     y_field = y_candidates[0] if y_candidates else (y_pool[0] if y_pool else None)
 
