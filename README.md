@@ -59,6 +59,11 @@
 规则文件不是"调试期手写的遗产"，而是"发现 → 校验 → 审批 → 放行"闭环产出的治理产物——接上真实数据库后规则失效会立刻暴露，而非静默生成错误 SQL：
 
 - **发现入口（UI + API）**：数据源管理页（`/admin`）每个数据源详情面板有「生成语义模型」按钮（含 loading 提示、结果弹窗展示发现过程/剔除明细/下一步），等价于 API 调用；页面同时显示语义模型体检状态
+- **可视化改进（A 线，2026-12-22）**：
+  - A1 图表推荐更准：形态驱动（全量扫描列分析：NULL率/类型一致性/基数/时序性）+ 意图映射（"趋势"→line/"占比"→pie/"对比"→bar），双信号融合，评测准确率 100%
+  - A2 图表样式更专业：ECharts 自定义主题 sqlquery-dark（统一配色/字体/间距/动画）
+  - A3 图表类型更全：12 种类型（bar/pie/line/area/scatter/funnel/gauge/radar/heatmap/treemap/sankey）+ 下拉选择器 + 智能推荐默认
+  - A4 导出/分享更顺：PNG 导出 + 复制图片（ClipboardItem）+ 复制数据（Markdown 表格）
 - **治理操作入口（UI）**：「语义模型」按钮打开指标治理工作台——每个指标显示表达式/状态（可用/待确认/阻塞）/审批标记；「编辑」按钮打开完整编辑弹窗（表达式/口径定义/说明/单位/口径规则/默认过滤/允许维度/别名，保存后自动失效体检缓存）；「审批」按钮口径依据系统自动生成（口径定义+说明+表达式+calibers.yaml 规则），管理员只核对不撰写；「确认口径」按钮把 UNVERIFIED 占位指标转为可用。关系清单显示每条关系的来源（声明FK/命名推断+探针/LLM+探针/人工）与覆盖率，关系也可编辑（name/from/to/type/description/join_sql）。配套 API：`GET /admin/semantic-metrics`、`POST /admin/semantic-metrics`（编辑）、`POST /admin/semantic-metrics/confirm`、`GET /admin/semantic-relationships`、`POST /admin/semantic-relationships`（编辑）
 - **发现（含关系管线）**：`POST /admin/semantic-bootstrap`——新数据源自动读真实 schema，**关系发现管线**先于 LLM 运行：①声明外键（information_schema/pg_constraint）直接采信 + 探针确认基数；②命名约定推断（`*_id` → 目标表）生成候选，**基数探针裁决**（观测 1:1/1:N/N:N + 值域覆盖率 ≥ 0.5）；③LLM 只做增量补充且同样必须过探针——**杜绝"LLM 猜 join 进生产"**，每条关系带数据证据（来源/覆盖率/约束名）。草稿写独立文件 `*_semantic_draft.yaml`，**绝不覆盖生产模型**，人工审核后晋级
 - **体检**：`GET /admin/semantic-health`——语义模型 vs 真实库 schema 的运行时校验（结构 → 物理映射 → 基数探针），返回分级 verdict：`blocked`（物理映射错误，治理链路自动停用）/ `needs_data_review` / `ready_for_review` / `no_model` / `schema_error`

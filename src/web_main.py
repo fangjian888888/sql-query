@@ -17,6 +17,7 @@ import json
 import re
 import threading
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -1872,6 +1873,84 @@ def admin_page():
 def canvas():
     """返回 Canvas 仪表盘页面（F7）。"""
     return FileResponse(_STATIC_DIR / "canvas.html")
+
+
+# ================= C1：Canvas 仪表盘服务端持久化 =================
+
+_CANVAS_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "canvas.sqlite3"
+
+
+def _canvas_conn():
+    """Canvas 仪表盘 SQLite 连接（WAL 模式，与 approvals.sqlite3 同策略）。"""
+    import sqlite3
+    conn = sqlite3.connect(_CANVAS_DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS dashboards (
+            name TEXT PRIMARY KEY,
+            config TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    return conn
+
+
+@app.get("/admin/canvas-dashboards")
+def admin_list_canvas_dashboards(claims: dict = Depends(_admin_claims)):
+    """列出所有仪表盘（名称+卡片数+更新时间）。"""
+    import json
+    with closing(_canvas_conn()) as conn:
+        rows = conn.execute("SELECT name, config, updated_at FROM dashboards ORDER BY updated_at DESC").fetchall()
+    dashboards = []
+    for row in rows:
+        try:
+            config = json.loads(row["config"])
+            card_count = len(config.get("cards", []))
+        except (json.JSONDecodeError, AttributeError):
+            card_count = 0
+        dashboards.append({"name": row["name"], "card_count": card_count, "updated_at": row["updated_at"]})
+    return {"status": "ok", "dashboards": dashboards}
+
+
+@app.get("/admin/canvas-dashboards/{name}")
+def admin_get_canvas_dashboard(name: str, claims: dict = Depends(_admin_claims)):
+    """获取指定仪表盘配置。"""
+    import json
+    with closing(_canvas_conn()) as conn:
+        row = conn.execute("SELECT config, updated_at FROM dashboards WHERE name = ?", (name,)).fetchone()
+    if not row:
+        raise HTTPException(404, f"仪表盘 {name} 不存在")
+    return {"status": "ok", "name": name, "config": json.loads(row["config"]), "updated_at": row["updated_at"]}
+
+
+@app.put("/admin/canvas-dashboards/{name}")
+def admin_save_canvas_dashboard(name: str, payload: dict, claims: dict = Depends(_admin_claims)):
+    """保存/更新仪表盘配置（最后写入 wins，updated_at 时间戳）。"""
+    import json
+    config = payload.get("config")
+    if not isinstance(config, dict):
+        raise HTTPException(400, "缺少 config 对象")
+    now = datetime.now(timezone.utc).isoformat()
+    with closing(_canvas_conn()) as conn:
+        conn.execute(
+            "INSERT INTO dashboards (name, config, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET config = excluded.config, updated_at = excluded.updated_at",
+            (name, json.dumps(config, ensure_ascii=False), now),
+        )
+        conn.commit()
+    return {"status": "ok", "name": name, "updated_at": now}
+
+
+@app.delete("/admin/canvas-dashboards/{name}")
+def admin_delete_canvas_dashboard(name: str, claims: dict = Depends(_admin_claims)):
+    """删除仪表盘。"""
+    with closing(_canvas_conn()) as conn:
+        cur = conn.execute("DELETE FROM dashboards WHERE name = ?", (name,))
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(404, f"仪表盘 {name} 不存在")
+    return {"status": "ok", "name": name}
 
 
 # 挂载静态文件（参考 graphiti web_main.py）

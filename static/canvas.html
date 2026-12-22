@@ -20,6 +20,19 @@
       --amber: #f59e0b;
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
+    /* C4：浅色主题（E1 视觉主题切换） */
+    :root.light {
+      --bg: #f8fafc;
+      --panel: #ffffff;
+      --panel-2: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #3b82f6;
+      --green: #16a34a;
+      --red: #dc2626;
+      --amber: #d97706;
+    }
     * { box-sizing: border-box; }
     html, body { height: 100%; }
     body {
@@ -207,6 +220,18 @@
     #toast.ok { border-color: var(--green); }
     #toast.err { border-color: var(--red); }
 
+    /* C1：同步状态提示 */
+    .sync-status {
+      position: fixed; top: 60px; right: 20px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      color: var(--muted); padding: 6px 14px; border-radius: 6px;
+      font-size: 12px; z-index: 99; opacity: 0; pointer-events: none;
+      transition: opacity 0.25s;
+    }
+    .sync-status.saving, .sync-status.saved, .sync-status.offline { opacity: 1; }
+    .sync-status.saved { border-color: var(--green); color: var(--green); }
+    .sync-status.offline { border-color: var(--amber); color: var(--amber); }
+
     /* ===== AI 生成仪表盘弹窗 ===== */
     .btn.ai-gen {
       background: linear-gradient(135deg, #6366f1, #3b82f6);
@@ -298,9 +323,13 @@
   </div>
 
   <div id="toast"></div>
+  <div id="sync-status" class="sync-status"></div>
 
   <script>
     'use strict';
+
+    // C1：CSRF token 从 meta 或全局获取
+    window.__csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
 
     /* ================= 常量与组件定义 ================= */
     const GRID_COLS = 12;
@@ -391,14 +420,67 @@
       return d ? d.cards.find(c => c.id === id) : null;
     }
 
-    /* ================= 持久化（localStorage） ================= */
-    function persist() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch (e) { toast('保存失败：' + e.message, 'err'); }
+    /* ================= 持久化（C1：服务端优先，localStorage 降级） ================= */
+    let syncStatus = 'idle'; // 'idle' | 'saving' | 'saved' | 'offline'
+
+    function setSyncStatus(status) {
+      syncStatus = status;
+      const el = document.getElementById('sync-status');
+      if (!el) return;
+      const text = { idle: '', saving: '保存中…', saved: '✓ 已保存', offline: '⚠ 离线（localStorage）' }[status] || '';
+      el.textContent = text;
+      el.className = 'sync-status ' + status;
     }
 
-    function restore() {
+    async function persist() {
+      // 先写 localStorage（即时兜底）
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+      // 再写服务端（异步，失败降级）
+      if (!state.current) return;
+      setSyncStatus('saving');
+      try {
+        const resp = await fetch('/admin/canvas-dashboards/' + encodeURIComponent(state.current), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken || '' },
+          body: JSON.stringify({ config: state.dashboards[state.current] }),
+        });
+        if (resp.ok) {
+          setSyncStatus('saved');
+          setTimeout(() => setSyncStatus('idle'), 2000);
+        } else {
+          setSyncStatus('offline');
+        }
+      } catch (e) {
+        setSyncStatus('offline');
+      }
+    }
+
+    async function restore() {
+      // 优先从服务端加载
+      try {
+        const resp = await fetch('/admin/canvas-dashboards');
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.dashboards && data.dashboards.length) {
+            // 服务端有数据：逐个加载配置
+            const dashboards = {};
+            for (const d of data.dashboards) {
+              const cfgResp = await fetch('/admin/canvas-dashboards/' + encodeURIComponent(d.name));
+              if (cfgResp.ok) {
+                const cfg = await cfgResp.json();
+                dashboards[d.name] = cfg.config;
+              }
+            }
+            if (Object.keys(dashboards).length) {
+              state = { current: Object.keys(dashboards)[0], dashboards };
+              // 同步到 localStorage（离线兜底）
+              try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+              return true;
+            }
+          }
+        }
+      } catch (e) { /* 服务端不可用，降级 localStorage */ }
+      // 降级：localStorage
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return false;
