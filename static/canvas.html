@@ -138,7 +138,15 @@
       display: flex; align-items: center; gap: 6px;
       padding: 6px 10px; border-bottom: 1px solid var(--border);
       background: var(--panel-2); flex: 0 0 auto;
+      cursor: grab;  /* C4：F2 拖拽手柄 */
     }
+    .dash-card .card-head:active { cursor: grabbing; }
+    .dash-card.dragging { opacity: 0.5; }
+    .dash-card .drag-handle {
+      font-size: 12px; color: var(--muted); cursor: grab;
+      padding: 2px 4px; user-select: none;
+    }
+    .dash-card .drag-handle:active { cursor: grabbing; }
     .dash-card .card-title {
       flex: 1 1 auto; font-size: 13px; font-weight: 600;
       outline: none; min-width: 0; overflow: hidden;
@@ -289,7 +297,8 @@
       <select id="dash-select" title="选择仪表盘"></select>
       <button class="btn" id="btn-new" title="新建仪表盘">＋ 新建</button>
       <button class="btn danger" id="btn-del-dash" title="删除当前仪表盘">🗑 删除</button>
-      <button class="btn primary" id="btn-save" title="保存到浏览器 localStorage">💾 保存</button>
+      <button class="btn primary" id="btn-save" title="保存到服务端（localStorage 降级）">💾 保存</button>
+      <button class="btn" id="btn-theme" title="切换深色/浅色主题">🌙 主题</button>
       <button class="btn" id="btn-export" title="导出当前仪表盘为 JSON">⬇ 导出</button>
       <button class="btn" id="btn-import" title="从 JSON 文件导入">⬆ 导入</button>
       <input type="file" id="import-file" accept=".json,application/json" style="display:none">
@@ -546,6 +555,48 @@
       persist(); renderCanvas(); renderProps();
     }
 
+    /* ================= C4：主题切换（E1 视觉主题） ================= */
+    const THEME_KEY = 'canvas_theme';
+
+    function toggleTheme() {
+      const root = document.documentElement;
+      const isLight = root.classList.toggle('light');
+      // 持久化主题偏好
+      try { localStorage.setItem(THEME_KEY, isLight ? 'light' : 'dark'); } catch (e) { /* ignore */ }
+      // 更新按钮文案
+      const btn = document.getElementById('btn-theme');
+      if (btn) btn.textContent = isLight ? '☀️ 主题' : '🌙 主题';
+      // ECharts 主题切换：重新渲染所有图表
+      refreshAllCharts();
+      toast(isLight ? '已切换为浅色主题' : '已切换为深色主题', 'ok');
+    }
+
+    function restoreTheme() {
+      try {
+        const saved = localStorage.getItem(THEME_KEY);
+        if (saved === 'light') {
+          document.documentElement.classList.add('light');
+          const btn = document.getElementById('btn-theme');
+          if (btn) btn.textContent = '☀️ 主题';
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    function refreshAllCharts() {
+      // 重新渲染当前仪表盘的所有 ECharts 图表（主题切换后）
+      const d = currentDash();
+      if (!d) return;
+      d.cards.forEach(card => {
+        if (['line', 'bar', 'pie'].includes(card.type)) {
+          const el = document.querySelector('.dash-card[data-id="' + card.id + '"] .chart-div');
+          if (el) {
+            const data = card.data || mockFor(card.type);
+            renderEcharts(card, el, data);
+          }
+        }
+      });
+    }
+
     /* ================= 导出 / 导入 JSON ================= */
     function exportDash() {
       const d = currentDash();
@@ -649,6 +700,39 @@
       }
       canvas.innerHTML = '';
       d.cards.forEach(card => canvas.appendChild(buildCardEl(card)));
+
+      // C4：F2 网格拖拽——画布级 dragover/drop 处理（卡片位置交换）
+      canvas.addEventListener('dragover', e => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+      });
+      canvas.addEventListener('drop', e => {
+        e.preventDefault();
+        const draggedId = e.dataTransfer.getData('text/plain');
+        if (!draggedId) return;
+        // 找到 drop 目标卡片
+        const targetEl = e.target.closest('.dash-card');
+        if (!targetEl) return;
+        const targetId = targetEl.dataset.id;
+        if (targetId === draggedId) return;
+        // 交换卡片位置
+        swapCards(draggedId, targetId);
+      });
+    }
+
+    /**
+     * C4：F2 交换两张卡片的位置（数组顺序交换）。
+     */
+    function swapCards(idA, idB) {
+      const d = currentDash();
+      if (!d) return;
+      const idxA = d.cards.findIndex(c => c.id === idA);
+      const idxB = d.cards.findIndex(c => c.id === idB);
+      if (idxA < 0 || idxB < 0) return;
+      [d.cards[idxA], d.cards[idxB]] = [d.cards[idxB], d.cards[idxA]];
+      persist();
+      renderCanvas();
+      toast('已交换卡片位置', 'ok');
     }
 
     function buildCardEl(card) {
@@ -660,7 +744,8 @@
       el.style.gridRow = 'span ' + clampH(card.h);
 
       el.innerHTML =
-        '<div class="card-head">' +
+        '<div class="card-head" draggable="true">' +
+          '<span class="drag-handle" title="拖拽调整位置">⋮⋮</span>' +
           '<span class="card-title" contenteditable="true" spellcheck="false" title="点击编辑标题">' + escapeHtml(card.title) + '</span>' +
           '<span class="card-type">' + def.icon + ' ' + def.name + '</span>' +
           (['line', 'bar', 'pie'].includes(card.type) ?
@@ -674,6 +759,17 @@
         '</div>' +
         '<div class="card-body"></div>' +
         '<div class="resize-handle" title="拖拽调整大小"></div>';
+
+      // C4：F2 网格拖拽——卡片位置拖拽排序
+      const headEl = el.querySelector('.card-head');
+      headEl.addEventListener('dragstart', e => {
+        e.dataTransfer.setData('text/plain', card.id);
+        e.dataTransfer.effectAllowed = 'move';
+        el.classList.add('dragging');
+      });
+      headEl.addEventListener('dragend', () => {
+        el.classList.remove('dragging');
+      });
 
       // 选中
       el.addEventListener('mousedown', () => selectCard(card.id));
@@ -1274,7 +1370,8 @@
         if (name !== null) newDashboard(name);
       });
       document.getElementById('btn-del-dash').addEventListener('click', deleteDashboard);
-      document.getElementById('btn-save').addEventListener('click', () => { persist(); toast('已保存到浏览器（localStorage）', 'ok'); });
+      document.getElementById('btn-save').addEventListener('click', () => { persist(); toast('已保存到服务端', 'ok'); });
+      document.getElementById('btn-theme').addEventListener('click', toggleTheme);
       document.getElementById('btn-export').addEventListener('click', exportDash);
       document.getElementById('btn-import').addEventListener('click', () => document.getElementById('import-file').click());
       document.getElementById('import-file').addEventListener('change', e => {
@@ -1289,13 +1386,14 @@
     });
 
     /* ================= 初始化 ================= */
-    function init() {
+    async function init() {
       renderLibrary();
       setupCanvasDrop();
       setupHeader();
       setupAiModal();
+      restoreTheme();  // C4：恢复主题偏好
 
-      const restored = restore();
+      const restored = await restore();  // C1：异步（服务端优先）
       if (!restored || !state.current) {
         // 首次进入：建一个带示例组件的演示仪表盘
         state.dashboards['演示仪表盘'] = { cards: [] };
