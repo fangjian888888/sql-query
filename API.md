@@ -78,6 +78,8 @@ http://localhost:8032
 
 **缓存**：key = `sha256(question + role + datasource + user_context + workspace)`，权限上下文已入 key；命中路径重跑角色校验并写审计。
 
+**语义校验**（文章启示吸收 Phase 3）：LLM 路径生成 SQL 后做高精度校验（口径 `sql_patterns` 明确匹配 / `temporal_parse` 绝对区间一致），发现「能跑但错」触发一次重生成（R3=B，无循环）；governed/verified 路径是确定性生成（口径/时间已由 compiler/VQR 处理），不重复校验。
+
 ### POST /ask-multi —— 多步推理（A1）
 
 请求：同 /ask（**不支持** `datasource` / `workspace`，传入返回 400）。
@@ -105,13 +107,16 @@ http://localhost:8032
 响应：
 ```json
 {
-  "kpi_question": "总销售额是多少",
-  "drill_question": "总销售额是多少 的明细（列出前 20 行）",
+  "kpi_question": "各区域销售额",
+  "drill_question": "各区域销售额 按门店城市细分（列出前 20 行）",
+  "drill_level": {"from": "region", "to": "city"},
   "sql": "SELECT ...",
   "results": [...],
   "row_count": 20
 }
 ```
+
+**层级推导**（文章启示吸收 Phase 2.1）：维度在语义模型声明 `hierarchy`（如 region→city→store）时，drill 确定性推导下一层级（`drill_level` 非空）；无 hierarchy 声明（或已是最细粒度）回退「KPI → 明细」LLM 路径（`drill_level=null`），不退化。
 
 ### POST /forecast —— 趋势预测
 

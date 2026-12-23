@@ -88,3 +88,50 @@ def test_expression_dimension_grouping_is_blocked_not_emitted():
     recipe = build_aggregation_recipe(plan, model)
     codes = {b["code"] for b in recipe.get("blockers", [])}
     assert "expression_dimension_grouping_needs_review" in codes
+
+
+# --- 文章启示吸收 Phase 1：time_grain recipe 字段 ---
+
+_TIME_GRAIN_MODEL = {
+    "version": "t", "datasource": "practice",
+    "metrics": [
+        {"name": "sales_amount", "display_name": "销售额", "datasource": "practice", "fact_table": "orders", "expression": "SUM(orders.pay_amount)", "grain": "order", "allowed_dimensions": ["store"], "default_filters": ["orders.status = 2"], "verification_status": "draft", "time_dimension": {"field": "order_date", "default_grain": "month"}},
+    ],
+    "dimensions": [{"name": "store", "display_name": "门店", "datasource": "practice", "table": "stores", "column": "stores.name"}],
+    "relationships": [{"name": "orders_to_stores", "datasource": "practice", "from": "orders.store_id", "to": "stores.store_id", "type": "many_to_one", "join_sql": "orders JOIN stores"}],
+}
+
+
+def test_time_grain_set_from_contract():
+    """plan.grain + 指标 time_dimension → recipe.time_grain（field 来自契约，泛化）。"""
+    plan = build_query_plan("每月销售额", model=_TIME_GRAIN_MODEL)
+    recipe = build_aggregation_recipe(plan, _TIME_GRAIN_MODEL)
+    assert recipe["time_grain"] == {"grain": "month", "field": "order_date"}
+    assert recipe["blockers"] == []
+
+
+def test_time_grain_missing_blocker():
+    """plan.grain + 指标无 time_dimension → time_grain_missing blocker（fail loudly）。"""
+    plan = build_query_plan("每月销售额", model=MODEL)  # MODEL 的 sales_amount 无 time_dimension
+    recipe = build_aggregation_recipe(plan, MODEL)
+    codes = [b["code"] for b in recipe["blockers"]]
+    assert "time_grain_missing" in codes
+
+
+def test_time_grain_dedups_grain_dimension():
+    """grain 对应维度（month）由 time_grain 处理，从 shared_dimensions 去重。"""
+    model = {
+        "version": "t", "datasource": "practice",
+        "metrics": [
+            {"name": "sales_amount", "display_name": "销售额", "datasource": "practice", "fact_table": "orders", "expression": "SUM(orders.pay_amount)", "grain": "order", "allowed_dimensions": ["month", "store"], "default_filters": [], "verification_status": "draft", "time_dimension": {"field": "order_date", "default_grain": "month"}},
+        ],
+        "dimensions": [
+            {"name": "month", "display_name": "月份", "datasource": "practice", "table": "orders", "column": "DATE_FORMAT(order_date, '%Y-%m')"},
+        ],
+        "relationships": [],
+    }
+    plan = build_query_plan("各月份销售额", model=model)  # 各月→grain=month；月份→month 维度
+    recipe = build_aggregation_recipe(plan, model)
+    assert recipe.get("time_grain") == {"grain": "month", "field": "order_date"}
+    # month 维度被去重（不进 shared_dimensions），避免表达式维度 blocker
+    assert "month" not in recipe["shared_dimensions"]

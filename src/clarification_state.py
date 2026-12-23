@@ -1,16 +1,17 @@
 """C1：澄清状态机（自实现轻量状态机，不引入 LangGraph）。
 
 设计原则（泛化性/鲁棒性）：
-- **自实现而非框架**：dict 存状态 + asyncio 定时器，代码量 < 100 行，零新增依赖。
-- **异步友好**：FastAPI 异步环境用 asyncio.sleep + 任务取消（非 threading.Timer）。
+- **自实现而非框架**：dict 存状态，代码量 < 100 行，零新增依赖。
+- **惰性超时**（审计修复 Step 1.4）：旧版用 asyncio.create_task 定时器，
+  但 /ask 是同步端点，asyncio.run 会立即杀死任务→超时永不生效。
+  新版改为惰性判断：读取状态时检查 started_at + timeout，无需后台任务。
 - **降级而非崩溃**：状态机异常时返回原问题（不阻断主流程）。
 - **可配置超时**：config.yaml clarification.timeout_seconds（默认 300 秒）。
 """
 from __future__ import annotations
 
-import asyncio
 import time
-from typing import Any, Callable
+from typing import Any
 
 # 澄清状态
 STATUS_PENDING = "pending"      # 等待用户回答
@@ -36,43 +37,48 @@ class ClarificationStateMachine:
 
     用法：
         sm = ClarificationStateMachine()
-        task = sm.start("conv-1", "您想查哪个门店？", ["华北店", "华东店"])
+        sm.start("conv-1", "您想查哪个门店？", ["华北店", "华东店"])
         # 用户回答
         sm.answer("conv-1", "华北店")
-        # 或超时自动取消（task 内部 asyncio.sleep + 取消）
+        # 超时：惰性判断（is_pending/get_state 时自动检查）
     """
 
     def __init__(self) -> None:
         # conversation_id → {"status": str, "question": str, "options": list, "answer": str | None, "started_at": float}
         self._states: dict[str, dict[str, Any]] = {}
-        # conversation_id → asyncio.Task（超时取消任务）
-        self._timeout_tasks: dict[str, asyncio.Task] = {}
+
+    def _check_timeout(self, conversation_id: str) -> None:
+        """惰性超时检查：如果 pending 且已超时，自动标记为 cancelled。"""
+        state = self._states.get(conversation_id)
+        if not state or state.get("status") != STATUS_PENDING:
+            return
+        started_at = state.get("started_at", 0)
+        timeout = _get_timeout_seconds()
+        if time.time() - started_at > timeout:
+            state["status"] = STATUS_CANCELLED
 
     def get_state(self, conversation_id: str) -> dict[str, Any] | None:
-        """获取澄清状态（None = 无澄清流程）。"""
+        """获取澄清状态（None = 无澄清流程）。含惰性超时检查。"""
+        self._check_timeout(conversation_id)
         return self._states.get(conversation_id)
 
     def is_pending(self, conversation_id: str) -> bool:
-        """是否处于待回答状态。"""
+        """是否处于待回答状态（含惰性超时检查）。"""
+        self._check_timeout(conversation_id)
         state = self._states.get(conversation_id)
         return bool(state and state.get("status") == STATUS_PENDING)
 
-    async def start(self, conversation_id: str, question: str, options: list[str] | None = None,
-                    on_timeout: Callable[[str], None] | None = None) -> dict[str, Any]:
-        """启动澄清流程（pending + 超时定时器）。
+    def start(self, conversation_id: str, question: str, options: list[str] | None = None) -> dict[str, Any]:
+        """启动澄清流程（pending）。同步方法，无 asyncio 依赖。
 
         Args:
             conversation_id: 会话 ID。
             question: 澄清问题（如"您想查哪个门店？"）。
             options: 澄清选项（如["华北店", "华东店"]），None = 自由输入。
-            on_timeout: 超时回调（可选，用于日志/通知）。
 
         Returns:
             澄清状态 dict。
         """
-        # 取消已有超时任务（重复启动澄清时）
-        self._cancel_timeout_task(conversation_id)
-
         state = {
             "status": STATUS_PENDING,
             "question": question,
@@ -81,68 +87,44 @@ class ClarificationStateMachine:
             "started_at": time.time(),
         }
         self._states[conversation_id] = state
-
-        # 启动超时任务（asyncio.sleep + 取消）
-        timeout_seconds = _get_timeout_seconds()
-        task = asyncio.create_task(self._timeout_after(conversation_id, timeout_seconds, on_timeout))
-        self._timeout_tasks[conversation_id] = task
-
         return state
 
-    async def _timeout_after(self, conversation_id: str, seconds: int,
-                             on_timeout: Callable[[str], None] | None) -> None:
-        """超时后自动取消（cancelled）。"""
-        try:
-            await asyncio.sleep(seconds)
-        except asyncio.CancelledError:
-            return  # 任务被取消（用户已回答或新澄清启动）
-        state = self._states.get(conversation_id)
-        if state and state.get("status") == STATUS_PENDING:
-            state["status"] = STATUS_CANCELLED
-            if on_timeout:
-                try:
-                    on_timeout(conversation_id)
-                except Exception:  # noqa: BLE001
-                    pass
-
     def answer(self, conversation_id: str, answer: str) -> dict[str, Any] | None:
-        """用户回答（answered + 取消超时任务）。
+        """用户回答（answered）。
 
         Returns:
             更新后的状态 dict，None = 无澄清流程或已取消。
         """
+        self._check_timeout(conversation_id)
         state = self._states.get(conversation_id)
         if not state:
             return None
-        self._cancel_timeout_task(conversation_id)
         if state.get("status") == STATUS_PENDING:
             state["status"] = STATUS_ANSWERED
             state["answer"] = answer
         return state
 
     def cancel(self, conversation_id: str) -> dict[str, Any] | None:
-        """取消澄清（cancelled + 取消超时任务）。"""
+        """取消澄清（cancelled）。"""
         state = self._states.get(conversation_id)
         if not state:
             return None
-        self._cancel_timeout_task(conversation_id)
         state["status"] = STATUS_CANCELLED
         return state
 
-    def _cancel_timeout_task(self, conversation_id: str) -> None:
-        """取消超时任务（如果存在）。"""
-        task = self._timeout_tasks.pop(conversation_id, None)
-        if task and not task.done():
-            task.cancel()
-
     def cleanup(self, conversation_id: str) -> None:
         """清理会话状态（answered/cancelled 后调用，防内存泄漏）。"""
-        self._cancel_timeout_task(conversation_id)
         self._states.pop(conversation_id, None)
 
     def active_count(self) -> int:
         """当前活跃（pending）澄清数（监控用）。"""
+        self._check_timeout_all()
         return sum(1 for s in self._states.values() if s.get("status") == STATUS_PENDING)
+
+    def _check_timeout_all(self) -> None:
+        """检查所有会话的超时状态（监控用）。"""
+        for cid in list(self._states.keys()):
+            self._check_timeout(cid)
 
 
 # 全局单例（FastAPI 应用级）

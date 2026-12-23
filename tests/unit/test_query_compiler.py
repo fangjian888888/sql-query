@@ -113,3 +113,48 @@ def test_zero_dimension_aggregation_has_no_empty_group_by():
     assert result["ok"] is True
     assert "GROUP BY" not in result["sql"]
     assert "SUM(orders.pay_amount)" in result["sql"]
+
+
+# --- 文章启示吸收 Phase 1：time_dimension 时间粒度编译 ---
+
+_TIME_GRAIN_MODEL = {
+    "version": "t", "datasource": "practice",
+    "metrics": [
+        {"name": "sales_amount", "display_name": "销售额", "datasource": "practice", "fact_table": "orders", "expression": "SUM(orders.pay_amount)", "grain": "order", "allowed_dimensions": ["store"], "default_filters": ["orders.status = 2"], "verification_status": "draft", "time_dimension": {"field": "order_date", "default_grain": "month"}},
+    ],
+    "dimensions": [{"name": "store", "display_name": "门店", "datasource": "practice", "table": "stores", "column": "stores.name"}],
+    "relationships": [{"name": "orders_to_stores", "datasource": "practice", "from": "orders.store_id", "to": "stores.store_id", "type": "many_to_one", "join_sql": "orders JOIN stores"}],
+}
+
+
+def test_time_grain_compiles_group_by_time_expression():
+    """time_grain recipe → compiler 展开时间分组（time_dim_expr，泛化不硬编码字段）。"""
+    recipe, compiled = _compile("每月销售额", model=_TIME_GRAIN_MODEL)
+    assert recipe.get("time_grain") == {"grain": "month", "field": "order_date"}
+    assert compiled["ok"] is True
+    sql = compiled["sql"]
+    assert "GROUP BY DATE_FORMAT(order_date, '%Y-%m')" in sql
+    assert "AS `month`" in sql
+
+
+def test_time_grain_multi_fact_refused():
+    """多事实 + time_grain → 拒绝（v1 仅单事实，fail loudly 不静默错）。"""
+    model = {
+        "version": "t", "datasource": "practice",
+        "metrics": [
+            {"name": "sales_amount", "display_name": "销售额", "datasource": "practice", "fact_table": "orders", "expression": "SUM(orders.pay_amount)", "grain": "order", "allowed_dimensions": [], "default_filters": [], "verification_status": "draft", "time_dimension": {"field": "order_date", "default_grain": "month"}},
+            {"name": "payment_amount", "display_name": "支付金额", "datasource": "practice", "fact_table": "payments", "expression": "SUM(payments.amount)", "grain": "payment", "allowed_dimensions": [], "default_filters": [], "verification_status": "draft", "time_dimension": {"field": "order_date", "default_grain": "month"}},
+        ],
+        "dimensions": [], "relationships": [],
+    }
+    recipe = {
+        "blockers": [], "datasource": "practice", "shared_dimensions": [],
+        "facts": [
+            {"metric": "sales_amount", "fact_table": "orders", "expression": "SUM(orders.pay_amount)", "default_filters": [], "group_keys": {}},
+            {"metric": "payment_amount", "fact_table": "payments", "expression": "SUM(payments.amount)", "default_filters": [], "group_keys": {}},
+        ],
+        "time_grain": {"grain": "month", "field": "order_date"},
+    }
+    compiled = compile_recipe(recipe, model, join_type="left")
+    assert compiled["ok"] is False
+    assert compiled["reason_code"] == "time_grain_multi_fact_unsupported"

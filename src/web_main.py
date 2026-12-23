@@ -77,7 +77,7 @@ def _build_report(question: str, sql: str, results: list[dict], config: dict) ->
 # ===== P0：Prometheus metrics middleware（生产就绪） =====
 
 from starlette.middleware.base import BaseHTTPMiddleware
-from src.metrics import HTTP_REQUESTS_TOTAL, HTTP_REQUEST_DURATION, HTTP_ERRORS_TOTAL
+from src.metrics import HTTP_REQUESTS_TOTAL, HTTP_REQUEST_DURATION, HTTP_ERRORS_TOTAL, SQL_SOURCE_TOTAL
 import time
 import contextvars
 import uuid
@@ -1018,8 +1018,25 @@ def admin_update_semantic_metric(payload: dict, claims: dict = Depends(_admin_cl
     _audit_store.append("semantic_metric_update", {"datasource": datasource, "metric": metric_name,
                                                     "changes": changes,
                                                     "updated_by": str(claims.get("sub") or "unknown")})
+
+    # Step 2.1 审计修复：关键变更（expression/default_filters/grain）自动失效审批
+    _CRITICAL_FIELDS = {"expression", "default_filters", "grain"}
+    _changed_critical = _CRITICAL_FIELDS & set(changes.keys())
+    if _changed_critical:
+        from src.approval_store import ApprovalStore
+        _appr_store = ApprovalStore()
+        _model_ver = str(model.get("version", "unknown"))
+        _appr_store.record_metric_decision(
+            datasource, metric_name, _model_ver,
+            str(claims.get("sub") or "unknown"), "revoked",
+            evidence=f"指标关键变更自动失效：{sorted(_changed_critical)}")
+        _audit_store.append("semantic_approval_auto_revoke", {
+            "datasource": datasource, "metric": metric_name,
+            "trigger": sorted(_changed_critical), "model_version": _model_ver})
+
     return {"status": "ok", "datasource": datasource, "metric": metric_name,
-            "changes": changes, "message": f"指标 {metric_name} 已保存，体检缓存已失效。"}
+            "changes": changes, "message": f"指标 {metric_name} 已保存，体检缓存已失效。"
+            + (f"；关键变更（{sorted(_changed_critical)}）已自动失效审批。" if _changed_critical else "")}
 
 
 @app.post("/admin/semantic-metrics/confirm")
@@ -1135,7 +1152,10 @@ def admin_record_semantic_approval(payload: dict, claims: dict = Depends(_admin_
                                  "message": f"指标 {metric} 不可用（未确认或存在 blocking 问题），不允许审批。"}, status_code=409)
 
     from src.semantic_model import load_semantic_model, semantic_version
-    model_version = semantic_version(load_semantic_model())
+    # Step 2.1 审计修复：按 datasource 加载对应模型取版本（旧版永远取 practice）
+    from src.semantic_bootstrap import _KNOWLEDGE_DIR
+    _model_path = _KNOWLEDGE_DIR / f"{datasource}_semantic.yaml"
+    model_version = semantic_version(load_semantic_model(_model_path)) if _model_path.exists() else semantic_version(load_semantic_model())
     store = ApprovalStore()
     decided_by = str(claims.get("sub") or "unknown")
     store.record_metric_decision(datasource, metric, model_version, decided_by, decision, evidence=evidence)
@@ -1145,6 +1165,78 @@ def admin_record_semantic_approval(payload: dict, claims: dict = Depends(_admin_
                                               "model_version": model_version})
     return {"status": "ok", "datasource": datasource, "metric": metric,
             "decision": decision, "decided_by": decided_by, "model_version": model_version}
+
+
+@app.post("/admin/verified-queries/{verified_id}/approve")
+def admin_approve_verified_query(verified_id: str, payload: dict, claims: dict = Depends(_admin_claims)):
+    """VQR 审核流：draft → approved（Step 1.2 审计修复：旧版无路由）。"""
+    from src.verified_query_retrieval import approve_verified_query
+
+    reviewer = str(claims.get("sub") or "unknown")
+    verification = str(payload.get("verification", "")).strip()
+    if not verification:
+        return JSONResponse({"status": "error", "message": "需要 verification（验证说明）。"}, status_code=400)
+    ok = approve_verified_query(verified_id, reviewer, verification)
+    if not ok:
+        return JSONResponse({"status": "error", "message": f"未找到 verified_id={verified_id}"}, status_code=404)
+    _audit_store.append("vqr_approval", {"verified_id": verified_id, "decision": "approved", "decided_by": reviewer})
+    return {"status": "ok", "verified_id": verified_id, "decision": "approved", "decided_by": reviewer}
+
+
+@app.post("/admin/verified-queries/{verified_id}/reject")
+def admin_reject_verified_query(verified_id: str, payload: dict, claims: dict = Depends(_admin_claims)):
+    """VQR 审核流：→ retired（拒绝/下线）。"""
+    import yaml
+    from pathlib import Path
+    from datetime import datetime, timezone
+
+    reviewer = str(claims.get("sub") or "unknown")
+    vqr_path = Path(__file__).resolve().parent.parent / "knowledge" / "verified_queries.yaml"
+    if not vqr_path.exists():
+        return JSONResponse({"status": "error", "message": "verified_queries.yaml 不存在"}, status_code=404)
+    with open(vqr_path, encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    entries = data.get("verified_queries", [])
+    found = False
+    for entry in entries:
+        if entry.get("id") == verified_id:
+            entry["status"] = "retired"
+            entry["reviewer"] = reviewer
+            entry["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+            found = True
+            break
+    if not found:
+        return JSONResponse({"status": "error", "message": f"未找到 verified_id={verified_id}"}, status_code=404)
+    with open(vqr_path, "w", encoding="utf-8") as f:
+        yaml.dump(data, f, allow_unicode=True, sort_keys=False)
+    _audit_store.append("vqr_approval", {"verified_id": verified_id, "decision": "retired", "decided_by": reviewer})
+    return {"status": "ok", "verified_id": verified_id, "decision": "retired", "decided_by": reviewer}
+
+
+@app.post("/admin/join-choices")
+def admin_record_join_choice(payload: dict, claims: dict = Depends(_admin_claims)):
+    """Step 2.2：多事实查询 join 类型审批（审计修复：旧版 record_join_choice 只有测试调用，生产不可达）。"""
+    from src.approval_store import ApprovalStore
+
+    datasource = str(payload.get("datasource", "")).strip()
+    signature = str(payload.get("signature", "")).strip()
+    join_type = str(payload.get("join_type", "")).strip()
+    reason = payload.get("reason")
+    if not datasource or not signature or join_type not in {"left", "inner"}:
+        return JSONResponse({"status": "error",
+                             "message": "需要 datasource、signature、join_type（left/inner）。"}, status_code=400)
+
+    store = ApprovalStore()
+    decided_by = str(claims.get("sub") or "unknown")
+    try:
+        store.record_join_choice(datasource, signature, join_type, decided_by, reason=reason)
+    except ValueError as e:
+        return JSONResponse({"status": "error", "message": str(e)}, status_code=400)
+
+    _audit_store.append("join_choice", {"datasource": datasource, "signature": signature,
+                                          "join_type": join_type, "decided_by": decided_by, "reason": reason})
+    return {"status": "ok", "datasource": datasource, "signature": signature,
+            "join_type": join_type, "decided_by": decided_by}
 
 
 @app.get("/admin/cross-domain-candidates")
@@ -1490,6 +1582,37 @@ def _save_step_stack(conversation_id: str, stack: list[dict]) -> None:
         pass
 
 
+# Step 3.5：会话上下文持久化（复用 step_stack 模式，重启不丢失）
+def _load_conversation_context(conversation_id: str) -> list[dict]:
+    """Step 3.5：从 SQLite 加载会话上下文（多轮历史）。"""
+    import json
+    try:
+        with closing(_canvas_conn()) as conn:
+            row = conn.execute(
+                "SELECT context FROM conversation_context WHERE conversation_id = ?", (conversation_id,)
+            ).fetchone()
+            if row:
+                return json.loads(row["context"])
+    except Exception:  # noqa: BLE001
+        pass
+    return []
+
+
+def _save_conversation_context(conversation_id: str, context: list[dict]) -> None:
+    """Step 3.5：保存会话上下文到 SQLite。"""
+    import json
+    try:
+        with closing(_canvas_conn()) as conn:
+            conn.execute(
+                "INSERT INTO conversation_context (conversation_id, context, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(conversation_id) DO UPDATE SET context = excluded.context, updated_at = excluded.updated_at",
+                (conversation_id, json.dumps(context, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
+            )
+            conn.commit()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @app.post("/ask", response_model=AskResponse)
 def ask(req: AskRequest, request: Request):
     """提问 → SQL 生成 → 权限过滤 → 执行 → 结果（阶段 1.2 + 1.3 + 1.4 + 2.x 串联）。"""
@@ -1584,21 +1707,10 @@ def ask(req: AskRequest, request: Request):
         sm = get_clarification_state_machine()
         # 中断恢复：已有 pending 澄清时不重复启动（用户回头回答）
         if not sm.is_pending(req.conversation_id):
-            # 同步上下文启动异步任务（FastAPI 同步端点内）
-            import asyncio
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                loop = None
-            if loop and loop.is_running():
-                # 已在事件循环中：创建任务不等待
-                loop.create_task(sm.start(req.conversation_id,
-                                          clarification_trigger["clarification_question"],
-                                          clarification_trigger["options"]))
-            else:
-                asyncio.run(sm.start(req.conversation_id,
-                                     clarification_trigger["clarification_question"],
-                                     clarification_trigger["options"]))
+            # Step 1.4 审计修复：状态机改同步（惰性超时），去掉 asyncio.run/create_task
+            sm.start(req.conversation_id,
+                     clarification_trigger["clarification_question"],
+                     clarification_trigger["options"])
         state = sm.get_state(req.conversation_id) or {}
         clarification_info = {
             "triggered": True,
@@ -1615,9 +1727,12 @@ def ask(req: AskRequest, request: Request):
             pass
 
     # F9：多轮追问（A1：取 N 轮历史上下文）
+    # Step 3.5：从 SQLite 加载会话上下文（持久化，重启不丢失）
     context = None
-    if req.conversation_id and req.conversation_id in _conversation_context:
-        context = _conversation_context[req.conversation_id]  # list[dict]（N 轮历史）
+    if req.conversation_id:
+        context = _load_conversation_context(req.conversation_id)
+        if not context:
+            context = None
 
     # A2：指代消解（代词 + 省略句 + 比较级；消解失败降级为原问题）
     resolved_question = req.question
@@ -1660,10 +1775,11 @@ def ask(req: AskRequest, request: Request):
             )
         # 跨库查询失败：回退到单库路径（不阻断）
 
-    # VQR 暂不在在线路径复用：当前条目没有经数据源/业务口径独立审核，
-    # 且简单词项匹配无法证明问题语义等价。待治理与评测完成后再启用。
-    # 分级放量：先尝试语义治理链路（计划→蓝图→编译→审批门禁），
-    # 任一门未过则回退 LLM 生成；治理 SQL 仍走完整执行控制。
+    # VQR 精确匹配（最高优先级：已验证 SQL 直接复用，审计修复 Step 1.2）
+    from src.verified_query_retrieval import retrieve_verified_query
+    vqr_hit = retrieve_verified_query(resolved_question, config)
+
+    # 分级放量：VQR 精确命中 → 治理链路 → LLM 生成
     # 运行时语义门禁：语义模型与真实库 schema 不符（blocked）时，
     # 治理链路（基于语义模型编译）不得出 SQL——自动降级为 LLM+真实 schema 路径，
     # 并在 explanation 中显式暴露 verdict，让"规则失效"立刻可见而非静默出错。
@@ -1676,13 +1792,36 @@ def ask(req: AskRequest, request: Request):
     except Exception:  # noqa: BLE001 — 门禁故障不阻断服务。
         pass
     semantic_blocked = semantic_verdict == "blocked"
-    # A2：指代消解后的问题用于 SQL 生成（消解失败降级为原问题）
-    governed = None if semantic_blocked else try_governed_sql(resolved_question, datasource, config, conversation_context=context)
-    sql_source = "governed" if governed else "llm"
-    if governed:
-        sql = governed["sql"]
+
+    if vqr_hit:
+        # VQR 精确命中：已验证 SQL 直接复用（confidence=1.0）
+        sql = vqr_hit["sql"]
+        sql_source = "verified"
     else:
-        sql = generate_sql_with_knowledge(resolved_question, config, context=context)
+        # A2：指代消解后的问题用于 SQL 生成（消解失败降级为原问题）
+        governed = None if semantic_blocked else try_governed_sql(resolved_question, datasource, config, conversation_context=context)
+        sql_source = "governed" if governed else "llm"
+        if governed:
+            sql = governed["sql"]
+        else:
+            sql = generate_sql_with_knowledge(resolved_question, config, context=context)
+    # 文章启示吸收 Phase 3：语义校验（拦截「能跑但错」）——仅 LLM 路径。
+    # governed/verified 是确定性生成（口径/时间已由 compiler/VQR 处理），无需再校验。
+    # 高精度：只强信号（口径/时间）命中才触发；只重生成一次（R3=B，无循环）。
+    # 鲁棒：校验/重生成失败不阻断主流程（try/except 兑底到原 SQL）。
+    if sql_source == "llm":
+        try:
+            from src.sql_semantic_validation import validate_sql
+            _findings = validate_sql(sql, resolved_question)
+            if _findings:
+                from src.sql_generation import regenerate_sql_with_error
+                _feedback = "；".join(str(f.get("message", "")) for f in _findings if f.get("message"))
+                if _feedback:
+                    sql = regenerate_sql_with_error(sql, _feedback, resolved_question, config)
+        except Exception:  # noqa: BLE001 — 校验/重生成失败不阻断主流程
+            pass
+    # Step 2.3：governed 覆盖率可观测
+    SQL_SOURCE_TOTAL.labels(source=sql_source).inc()
     generation_ms = (time.perf_counter() - generation_started) * 1000
     execution_started = time.perf_counter()
     try:
@@ -1756,12 +1895,8 @@ def ask(req: AskRequest, request: Request):
             "timestamp": time.time(),
         }
         new_history = _bounded_append_turn(history, turn, max_turns)
-        # 会话级有界：超过 _CONVERSATION_CONTEXT_MAX 个会话时逐出最旧会话
-        if req.conversation_id not in _conversation_context:
-            while len(_conversation_context) >= _CONVERSATION_CONTEXT_MAX:
-                oldest = next(iter(_conversation_context))
-                _conversation_context.pop(oldest, None)
-        _conversation_context[req.conversation_id] = new_history
+        # Step 3.5：保存会话上下文到 SQLite（持久化，重启不丢失；去掉内存有界逐出逻辑）
+        _save_conversation_context(req.conversation_id, new_history)
     # 阶段 4.2：记录使用统计
     record_usage(req.question, final_sql, len(results), retry_count)
     # P0-1：记录审计日志（企业合规）
@@ -1827,7 +1962,7 @@ def ask(req: AskRequest, request: Request):
         previous_step=previous_step,
         # C1：澄清信息
         clarification=clarification_info,
-        explanation={**explanation, "sql_source": sql_source, "semantic_verdict": semantic_verdict, "request_id": req.request_id, "retry_count": retry_count, "timings_ms": {"generation": round(generation_ms, 3), "execution": round(execution_ms, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
+        explanation={**explanation, "sql_source": sql_source, "verified_id": vqr_hit["verified_id"] if vqr_hit else None, "intent_degraded": intent.get("intent_degraded", False), "semantic_verdict": semantic_verdict, "request_id": req.request_id, "retry_count": retry_count, "timings_ms": {"generation": round(generation_ms, 3), "execution": round(execution_ms, 3), "total": round((time.perf_counter() - request_started) * 1000, 3)}},
     )
     # P0-2：缓存结果（语义缓存，相同问题减少 oMLX 调用）
     cache_payload = response.model_dump()
@@ -1835,6 +1970,27 @@ def ask(req: AskRequest, request: Request):
         _bounded_put(_semantic_cache, cache_key, cache_payload, _CACHE_MAX_SIZE)
     _audit_store.append("request_trace", {"request_id": req.request_id, "question": req.question, "cache_hit": False, "answerable": True, "generation_ms": round(generation_ms, 3), "execution_ms": round(execution_ms, 3), "total_ms": round((time.perf_counter() - request_started) * 1000, 3)})
     return response
+
+
+@app.post("/ask/clarify-answer")
+def ask_clarify_answer(payload: dict, claims: dict = Depends(_admin_claims)):
+    """Step 1.4：澄清回答端点（审计修复：旧版 sm.answer() 零调用→状态机死链）。"""
+    from src.clarification_state import get_clarification_state_machine
+
+    conversation_id = str(payload.get("conversation_id", "")).strip()
+    answer = str(payload.get("answer", "")).strip()
+    if not conversation_id or not answer:
+        raise HTTPException(400, "缺少 conversation_id 或 answer")
+
+    sm = get_clarification_state_machine()
+    state = sm.answer(conversation_id, answer)
+    if state is None:
+        return JSONResponse({"status": "error", "message": "无活跃澄清流程或已超时"}, status_code=404)
+
+    _audit_store.append("clarification_answer", {"conversation_id": conversation_id, "answer": answer,
+                                                   "clarification_status": state.get("status")})
+    return {"status": "ok", "conversation_id": conversation_id, "answer": answer,
+            "clarification_status": state.get("status")}
 
 
 @app.post("/ask/step-back")
@@ -1875,7 +2031,7 @@ def ask_multi(req: AskRequest, request: Request):
     """
     if req.datasource or req.workspace:
         raise HTTPException(400, "多步查询尚不支持指定数据源，请使用 /ask")
-    from src.sql_generation import generate_sql_multi_step
+    from src.sql_generation import generate_sql_multi_step, aggregate_multi_step_results
 
     if req.role not in (ROLE_ADMIN, "business", "management"):
         raise HTTPException(403, "unknown role")
@@ -1899,6 +2055,13 @@ def ask_multi(req: AskRequest, request: Request):
             results=results,
             purpose=step.get("purpose", ""),
         ))
+    # Step 3.3：确定性汇总（替代 LLM 自由文本）
+    steps_results_dict = [
+        {"step": s.step, "question": s.question, "results": s.results}
+        for s in steps_results
+    ]
+    deterministic_analysis = aggregate_multi_step_results(req.question, steps_results_dict)
+
     # 企业合规：多步查询同样要进审计（此前完全缺失，无法溯源）
     record_audit(
         user=actor,
@@ -1912,7 +2075,7 @@ def ask_multi(req: AskRequest, request: Request):
         question=req.question,
         is_complex=multi_step["is_complex"],
         steps=steps_results,
-        final_analysis=multi_step["final_analysis"],
+        final_analysis=deterministic_analysis,  # Step 3.3：确定性汇总
     )
 
 
@@ -2000,12 +2163,34 @@ def drill(req: DrillRequest):
     """KPI 下钻（A4，对标 ThoughtSpot）。
 
     从 KPI 下钻到行级（如"总销售额" → 订单明细）。
+    文章启示吸收 Phase 2.1：声明了 hierarchy 时推导下一钻取层级（确定性，
+    不再靠 LLM 猜层级）；无 hierarchy 回退「KPI → 明细」LLM 路径（兑底，不退化）。
     """
     config = load_config()
     if req.role not in (ROLE_ADMIN, "business", "management") or (req.role == "business" and not (req.user_context or {}).get("store_id") and not (req.user_context or {}).get("region")):
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="invalid role or missing business scope")
-    drill_question = f"{req.kpi_question} 的明细（列出前 {max(1, min(req.limit, 1000))} 行）"
+    limit = max(1, min(req.limit, 1000))
+    drill_question = f"{req.kpi_question} 的明细（列出前 {limit} 行）"
+    drill_level = None
+    # 文章启示吸收 Phase 2.1：hierarchy 推导（泛化：读自 dimension.hierarchy 声明；
+    # 鲁棒：推导失败回退默认 drill 问题，不阻断主流程）。
+    try:
+        from src.knowledge_retrieval import load_semantic_layer
+        from src.query_plan import build_query_plan, derive_drill_level
+        _model = load_semantic_layer(datasource=None)
+        if _model and _model.get("status") != "missing":
+            _plan = build_query_plan(req.kpi_question, model=_model)
+            for _dim in _plan.get("dimensions", []):
+                _next = derive_drill_level(_dim.get("name", ""), _model)
+                if _next:
+                    _next_dim = next((d for d in _model.get("dimensions", []) if d.get("name") == _next), {})
+                    _next_display = _next_dim.get("display_name") or _next
+                    drill_question = f"{req.kpi_question} 按{_next_display}细分（列出前 {limit} 行）"
+                    drill_level = {"from": _dim.get("name"), "to": _next}
+                    break
+    except Exception:  # noqa: BLE001 — 层级推导失败回退默认 drill（不阻断）
+        pass
     sql = generate_sql_with_knowledge(drill_question, config)
     results, final_sql, retry_count = execute_with_retry(
         sql, config, drill_question,
@@ -2015,6 +2200,7 @@ def drill(req: DrillRequest):
     return {
         "kpi_question": req.kpi_question,
         "drill_question": drill_question,
+        "drill_level": drill_level,  # 文章启示吸收 Phase 2.1：层级推导结果（None = 回退明细）
         "sql": final_sql,
         "results": results,
         "row_count": len(results),
@@ -2217,6 +2403,14 @@ def _canvas_conn():
         CREATE TABLE IF NOT EXISTS step_stack (
             conversation_id TEXT PRIMARY KEY,
             stack TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    # Step 3.5：会话上下文持久化表（conversation_id → context JSON）
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS conversation_context (
+            conversation_id TEXT PRIMARY KEY,
+            context TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )
     """)

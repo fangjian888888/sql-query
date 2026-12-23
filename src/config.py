@@ -67,9 +67,13 @@ def get_datasource(config: dict, name: str | None = None) -> dict:
 
 
 def list_datasources(config: dict) -> list[str]:
-    """列出所有数据源名（F1 多数据源）。"""
-    db = config["database"]
-    datasources = db.get("datasources", {})
+    """列出所有数据源名（F1 多数据源）。
+
+    鲁棒性：config 缺失 database/datasources 段时返回空列表（不 KeyError），
+    调用方按「无数据源」降级。
+    """
+    db = config.get("database") or {}
+    datasources = db.get("datasources") or {}
     return list(datasources.keys())
 
 

@@ -57,6 +57,8 @@ SQL_EXECUTION_TOTAL = Counter(
 
 SQL_RETRIES_TOTAL = Counter("sql_retries_total", "SQL regeneration retry attempts")
 SQL_POLICY_REJECTIONS_TOTAL = Counter("sql_policy_rejections_total", "SQL policy rejections")
+# Step 2.3：governed 覆盖率可观测（审计修复：sql_source 写进 trace 但无聚合统计）
+SQL_SOURCE_TOTAL = Counter("sql_source_total", "SQL source distribution (verified/governed/llm)", labelnames=["source"])
 QUERY_ROWS = Histogram("query_result_rows", "Rows returned by analytical queries", buckets=(0, 1, 10, 50, 100, 500, 1000))
 
 # 活跃用户数（Gauge）

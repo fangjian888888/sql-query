@@ -88,14 +88,20 @@ class VectorStore:
 
     def add_samples(self, samples: list[dict]) -> int:
         """添加样例问答（upsert 幂等，重复灌不产生重复）。"""
+        import hashlib
         documents = [f"{s['question']}\n{s.get('explanation', '')}" for s in samples]
         metadatas = [{"sql": s["sql"], "question": s["question"]} for s in samples]
-        ids = [f"sample-{i:04d}" for i in range(len(samples))]
+        # Step 2.7 审计修复：ID 改 question hash（旧版按位置生成，重排即错配）
+        ids = [f"sample-{hashlib.md5(s['question'].encode()).hexdigest()[:12]}" for s in samples]
         self.collection.upsert(documents=documents, metadatas=metadatas, ids=ids)
         return len(samples)
 
-    def search(self, query: str, top_k: int = 3) -> list[dict]:
-        """相似度检索（few-shot）。"""
+    def search(self, query: str, top_k: int = 3, max_distance: float = 0.6) -> list[dict]:
+        """相似度检索（few-shot）。
+
+        Step 2.7 审计修复：加 distance 阈值过滤（旧版 distance 算了就丢，无质量控制）。
+        max_distance: 最大允许距离（超过则不注入）。默认 0.6（过滤明显不相关结果）。
+        """
         count = self.collection.count()
         if count == 0:
             return []
@@ -109,6 +115,8 @@ class VectorStore:
             results["metadatas"][0],
             results["distances"][0],
         ):
+            if dist > max_distance:  # Step 2.7：距离过大，相似度不足，不注入
+                continue
             samples.append({
                 "question": meta.get("question", ""),
                 "sql": meta.get("sql", ""),
@@ -127,12 +135,13 @@ class TableVectorStore:
     提问时向量检索最相关的表（表选择），只注入选中表的结构。
     """
 
-    def __init__(self, persist_dir: str, embedding_fn: OMLXEmbeddingFunction):
+    def __init__(self, persist_dir: str, embedding_fn: OMLXEmbeddingFunction, config: dict | None = None):
         self.client = chromadb.PersistentClient(path=persist_dir)
         self.collection = self.client.get_or_create_collection(
             name="tables",
             embedding_function=embedding_fn,
         )
+        self.config = config  # Step 3.2：FK 闭包扩展需要 config
 
     def add_tables(self, tables: dict[str, str]) -> int:
         """添加表结构（upsert 幂等）。
@@ -146,8 +155,14 @@ class TableVectorStore:
         self.collection.upsert(documents=documents, metadatas=metadatas, ids=ids)
         return len(tables)
 
-    def search_tables(self, query: str, top_k: int = 5) -> list[dict]:
-        """表选择（向量检索最相关的表）。"""
+    def search_tables(self, query: str, top_k: int = 5, max_distance: float = 0.7, expand_fk: bool = True) -> list[dict]:
+        """表选择（向量检索最相关的表 + FK 闭包扩展）。
+
+        Step 3.2 审计修复：
+        - 加距离阈值过滤（旧版无阈值，大库会召回大量无关表）
+        - FK/JOIN 闭包扩展（选中表的关联表也注入，避免 JOIN 断链）
+        - top_k 提到 8（两级召回：先粗筛再扩展）
+        """
         count = self.collection.count()
         if count == 0:
             return []
@@ -161,11 +176,45 @@ class TableVectorStore:
             results["metadatas"][0],
             results["distances"][0],
         ):
+            if dist > max_distance:  # Step 3.2：距离过大，不相关
+                continue
             tables.append({
                 "table_name": meta.get("table_name", ""),
                 "structure": doc,
                 "distance": round(dist, 4),
             })
+
+        # Step 3.2：FK 闭包扩展（选中表的关联表也注入）
+        if expand_fk and tables:
+            try:
+                from src.db import fetch_declared_foreign_keys
+                # 从 config 获取数据库连接信息（self.config 应在初始化时传入）
+                if hasattr(self, 'config'):
+                    fks = fetch_declared_foreign_keys(self.config)
+                    selected_tables = {t["table_name"] for t in tables}
+                    # 找到与选中表有 FK 关系的表
+                    related_tables = set()
+                    for fk in fks:
+                        if fk["from_table"] in selected_tables or fk["to_table"] in selected_tables:
+                            related_tables.add(fk["from_table"])
+                            related_tables.add(fk["to_table"])
+                    # 扩展结果集（去重）
+                    existing_names = {t["table_name"] for t in tables}
+                    for table_name in related_tables - existing_names:
+                        # 从向量库中查找该表的结构
+                        table_results = self.collection.query(
+                            query_texts=[table_name],
+                            n_results=1,
+                        )
+                        if table_results["documents"][0]:
+                            tables.append({
+                                "table_name": table_name,
+                                "structure": table_results["documents"][0][0],
+                                "distance": 1.0,  # FK 扩展的表标记为距离 1.0
+                            })
+            except Exception:  # noqa: BLE001 — FK 扩展失败不阻断主流程
+                pass
+
         return tables
 
     def count(self) -> int:
@@ -246,7 +295,7 @@ def get_table_structure_by_table(config: dict) -> dict[str, str]:
 def get_table_vector_store(config: dict, persist_dir: str | None = None) -> TableVectorStore:
     """获取 TableVectorStore 实例；默认持久化目录与数据源隔离。"""
     path = persist_dir or _default_vector_dir(config)
-    return TableVectorStore(_resolve_active_dir(path), build_embedding_fn(config))
+    return TableVectorStore(_resolve_active_dir(path), build_embedding_fn(config), config=config)
 
 
 def ingest_tables(config: dict, persist_dir: str | None = None) -> int:

@@ -4,8 +4,6 @@ semantic_model:
   status: draft
   owner: semantic-bootstrap(LLM 草稿，待人工审批)
   updated_at: '2026-12-22'
-  effective_from: null
-  effective_to: null
   verification_status: draft
   metrics:
   - name: total_sales_amount

@@ -373,9 +373,17 @@
       }).join('');
       stream.scrollTop = stream.scrollHeight;  // 滚动到底部
       // C1：绑定澄清选项按钮点击事件
+      // Step 1.4 审计修复：组合「选项+原问题」提交（旧版只填选项文本→重复澄清循环）
       stream.querySelectorAll('.clarify-option-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-          document.getElementById('question').value = btn.dataset.opt;
+          const opt = btn.dataset.opt;
+          if (_clarificationCtx && _clarificationCtx.question) {
+            // 组合：选项 + 原问题（如 "最近 30 天" + "环比增长多少" → "最近 30 天环比增长多少"）
+            const combined = opt + _clarificationCtx.question;
+            document.getElementById('question').value = combined;
+          } else {
+            document.getElementById('question').value = opt;
+          }
           ask();
         });
       });
@@ -655,6 +663,7 @@
     // ===== 存入 Canvas 仪表盘：把当前查询（问题+图表+数据）写进画布 localStorage =====
     const CANVAS_STORAGE_KEY = 'sqlquery_canvas_dashboards_v1'; // 与 canvas.html 保持一致
     let lastAskData = null;
+    let _clarificationCtx = null;  // Step 1.4：澄清上下文（原问题+会话ID），选项按钮组合提交用
 
     function saveToCanvas() {
       if (!lastAskData || !lastAskData.results || !lastAskData.results.length) return;
@@ -882,6 +891,8 @@
         // C1：澄清信息 → 系统消息加入对话流（澄清问题 + 选项按钮）
         if (data.clarification && data.clarification.triggered) {
           const c = data.clarification;
+          // Step 1.4：存储澄清上下文（原问题+会话ID），选项按钮组合提交用
+          _clarificationCtx = { question: question, conversationId: currentConversationId };
           addMessage('system', `❓ ${c.question}\n选项：${(c.options || []).join(', ')}`);
         }
 

@@ -588,16 +588,16 @@
   {
     "id": "cl-001",
     "question": "最近销售额",
-    "expected_clarify": true,
+    "expected_clarify": false,
     "category": "clarification_trigger",
-    "explanation": "模糊词（最近）+ 缺时间"
+    "explanation": "R8=A：\"最近\"非比较/趋势/归因意图词，不触发澄清"
   },
   {
     "id": "cl-002",
     "question": "当前库存量",
-    "expected_clarify": true,
+    "expected_clarify": false,
     "category": "clarification_trigger",
-    "explanation": "模糊词（当前）+ 缺时间"
+    "explanation": "R8=A：\"当前\"非比较/趋势/归因意图词，不触发澄清"
   },
   {
     "id": "cl-003",
@@ -637,8 +637,8 @@
   {
     "id": "cl-008",
     "question": "最好卖的商品",
-    "expected_clarify": true,
+    "expected_clarify": false,
     "category": "clarification_trigger",
-    "explanation": "模糊词（最好）+ 缺时间"
+    "explanation": "R8=A：\"最好\"非比较/趋势/归因意图词，不触发澄清"
   }
 ]

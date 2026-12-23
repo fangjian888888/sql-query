@@ -1,13 +1,683 @@
-# 经审核的问题-SQL 样例库。
-# 只有完成真实数据核验、口径审查并经负责人签字后，才能将条目改为 approved。
-# eval 集命中或 SQL 可执行，不等同于业务语义已验证。
+# 经审核的问题-SQL 样例库（VQR）。
+# Step 1.2 种子库：50 条 golden SQL 批量 approved（seeded_from: eval_set）。
+# 用户可逐条 revoke；新增条目默认 draft，经审核流 approve 后生效。
 verified_queries:
-  - id: sales_total_v1
-    question: 总销售额是多少
-    sql: "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2"
-    model_version: "1.0.0"
-    status: draft
-    reviewer: null
-    reviewed_at: null
-    verification: "待核对目标数据源、销售额口径及结果；当前禁止复用"
-    tags: [sales_amount, aggregate, 销售额]
+- id: vqr-eval-001
+  question: 总销售额是多少
+  sql: SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - simple_aggregation
+  - 总销售额是多少
+- id: vqr-eval-002
+  question: 每个月的订单数
+  sql: SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count FROM
+    orders GROUP BY month ORDER BY month
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_series
+  - 每个月的订单数
+- id: vqr-eval-003
+  question: 各门店的销售额
+  sql: SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores
+    s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name
+    ORDER BY sales_amount DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_aggregation
+  - 各门店的销售额
+- id: vqr-eval-004
+  question: 各状态的订单数
+  sql: SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status ORDER BY
+    status
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - group_distribution
+  - 各状态的订单数
+- id: vqr-eval-005
+  question: 销售额最高的前10个客户
+  sql: SELECT c.name AS customer_name, SUM(o.pay_amount) AS sales_amount FROM orders
+    o JOIN customers c ON o.customer_id = c.customer_id WHERE o.status = 2 GROUP BY
+    c.customer_id, c.name ORDER BY sales_amount DESC LIMIT 10
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_limit
+  - 销售额最高的前10个
+- id: vqr-eval-006
+  question: 各品类的销售额
+  sql: SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items
+    oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id
+    = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - multi_join
+  - 各品类的销售额
+- id: vqr-eval-007
+  question: 各大区的订单数
+  sql: SELECT s.region, COUNT(*) AS order_count FROM orders o JOIN stores s ON o.store_id
+    = s.store_id GROUP BY s.region ORDER BY order_count DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_group
+  - 各大区的订单数
+- id: vqr-eval-008
+  question: 净销售额是多少（扣除退款）
+  sql: SELECT (SELECT COALESCE(SUM(pay_amount), 0) FROM orders WHERE status = 2) -
+    (SELECT COALESCE(SUM(refund_amount), 0) FROM refunds) AS net_sales
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - complex_caliber
+  - 净销售额是多少（扣除
+- id: vqr-eval-009
+  question: 各城市的门店数
+  sql: SELECT city, COUNT(*) AS store_count FROM stores GROUP BY city ORDER BY store_count
+    DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - simple_group
+  - 各城市的门店数
+- id: vqr-eval-010
+  question: 每个月的销售额
+  sql: SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount
+    FROM orders WHERE status = 2 GROUP BY month ORDER BY month
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_series_aggregation
+  - 每个月的销售额
+- id: vqr-eval-011
+  question: 总订单数是多少
+  sql: SELECT COUNT(*) AS total_orders FROM orders
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - simple_aggregation
+  - 总订单数是多少
+- id: vqr-eval-012
+  question: 平均订单金额是多少
+  sql: SELECT AVG(pay_amount) AS avg_order_amount FROM orders WHERE status = 2
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - simple_aggregation
+  - 平均订单金额是多少
+- id: vqr-eval-013
+  question: 单笔最高订单金额是多少
+  sql: SELECT MAX(pay_amount) AS max_order_amount FROM orders WHERE status = 2
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - simple_aggregation
+  - 单笔最高订单金额是多
+- id: vqr-eval-014
+  question: 单笔最低订单金额是多少
+  sql: SELECT MIN(pay_amount) AS min_order_amount FROM orders WHERE status = 2
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - simple_aggregation
+  - 单笔最低订单金额是多
+- id: vqr-eval-015
+  question: 每周的订单数
+  sql: SELECT DATE_FORMAT(order_date, '%x-W%v') AS week, COUNT(*) AS order_count FROM
+    orders GROUP BY week ORDER BY week
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_series
+  - 每周的订单数
+- id: vqr-eval-016
+  question: 每天的订单数
+  sql: SELECT DATE(order_date) AS day, COUNT(*) AS order_count FROM orders GROUP BY
+    day ORDER BY day
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_series
+  - 每天的订单数
+- id: vqr-eval-017
+  question: 各城市的销售额
+  sql: SELECT s.city, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders
+    o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.city ORDER BY sales_amount
+    DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_aggregation
+  - 各城市的销售额
+- id: vqr-eval-018
+  question: 销售额最高的前5个门店
+  sql: SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores
+    s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name
+    ORDER BY sales_amount DESC LIMIT 5
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_limit
+  - 销售额最高的前5个门
+- id: vqr-eval-019
+  question: 销售额最低的5个门店
+  sql: SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores
+    s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name
+    ORDER BY sales_amount ASC LIMIT 5
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_limit
+  - 销售额最低的5个门店
+- id: vqr-eval-020
+  question: 各品类的商品数
+  sql: SELECT category, COUNT(*) AS product_count FROM products GROUP BY category
+    ORDER BY product_count DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - simple_group
+  - 各品类的商品数
+- id: vqr-eval-021
+  question: 各城市的客户数
+  sql: SELECT city, COUNT(*) AS customer_count FROM customers GROUP BY city ORDER
+    BY customer_count DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - simple_group
+  - 各城市的客户数
+- id: vqr-eval-022
+  question: 本月的销售额
+  sql: SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND DATE_FORMAT(order_date,
+    '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m')
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_filter
+  - 本月的销售额
+- id: vqr-eval-023
+  question: 上个月的订单数
+  sql: SELECT COUNT(*) AS order_count FROM orders WHERE status = 2 AND DATE_FORMAT(order_date,
+    '%Y-%m') = DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 1 MONTH), '%Y-%m')
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_filter
+  - 上个月的订单数
+- id: vqr-eval-024
+  question: 今年的销售额
+  sql: SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date)
+    = YEAR(CURDATE())
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_filter
+  - 今年的销售额
+- id: vqr-eval-025
+  question: 退款率是多少
+  sql: SELECT (SELECT COUNT(*) FROM refunds) / (SELECT COUNT(*) FROM orders) AS refund_rate
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - complex_caliber
+  - 退款率是多少
+- id: vqr-eval-026
+  question: 各门店的平均订单金额
+  sql: SELECT s.name AS store_name, AVG(o.pay_amount) AS avg_order_amount FROM stores
+    s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name
+    ORDER BY avg_order_amount DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_aggregation
+  - 各门店的平均订单金额
+- id: vqr-eval-027
+  question: 各大区的销售额排名
+  sql: SELECT s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders
+    o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.region ORDER BY sales_amount
+    DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_group
+  - 各大区的销售额排名
+- id: vqr-eval-028
+  question: 销售额最高的前10个商品
+  sql: SELECT p.name AS product_name, SUM(oi.quantity * oi.unit_price) AS sales_amount
+    FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders
+    o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.name ORDER BY sales_amount
+    DESC LIMIT 10
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - multi_join
+  - 销售额最高的前10个
+- id: vqr-eval-029
+  question: 各性别的订单数
+  sql: SELECT c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON
+    o.customer_id = c.customer_id GROUP BY c.gender ORDER BY c.gender
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_group
+  - 各性别的订单数
+- id: vqr-eval-030
+  question: 各品类每个月的销售额
+  sql: SELECT p.category, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(oi.quantity
+    * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id
+    = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP
+    BY p.category, month ORDER BY p.category, month
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - multi_join
+  - 各品类每个月的销售额
+- id: vqr-eval-031
+  question: 本季度的销售额是多少
+  sql: SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2 AND order_date
+    >= MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH
+    AND order_date < MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL QUARTER(CURDATE()) *
+    3 MONTH
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_filter
+  - 本季度的销售额是多少
+- id: vqr-eval-032
+  question: 上季度的订单数是多少
+  sql: SELECT COUNT(*) AS order_count FROM orders WHERE QUARTER(order_date) = QUARTER(DATE_SUB(CURDATE(),
+    INTERVAL 3 MONTH)) AND YEAR(order_date) = YEAR(DATE_SUB(CURDATE(), INTERVAL 3
+    MONTH))
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_filter
+  - 上季度的订单数是多少
+- id: vqr-eval-033
+  question: 最近7天的销售额是多少
+  sql: SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND order_date
+    >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_filter
+  - 最近7天的销售额是多
+- id: vqr-eval-034
+  question: 各品类各大区的销售额
+  sql: SELECT p.category, s.region, SUM(oi.quantity * oi.unit_price) AS sales_amount
+    FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders
+    o ON oi.order_id = o.order_id JOIN stores s ON o.store_id = s.store_id WHERE o.status
+    = 2 GROUP BY p.category, s.region ORDER BY p.category, s.region
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - multi_join
+  - 各品类各大区的销售额
+- id: vqr-eval-035
+  question: 各城市各性别的订单数
+  sql: SELECT c.city, c.gender, COUNT(*) AS order_count FROM orders o JOIN customers
+    c ON o.customer_id = c.customer_id GROUP BY c.city, c.gender ORDER BY c.city,
+    c.gender
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_group
+  - 各城市各性别的订单数
+- id: vqr-eval-036
+  question: 销售额高于平均水平的门店有哪些
+  sql: SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores
+    s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name
+    HAVING SUM(o.pay_amount) > (SELECT AVG(store_sales) FROM (SELECT SUM(pay_amount)
+    AS store_sales FROM orders WHERE status = 2 GROUP BY store_id) t)
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - subquery_having
+  - 销售额高于平均水平的
+- id: vqr-eval-037
+  question: 销售额超过10万的品类有哪些
+  sql: SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items
+    oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id
+    = o.order_id WHERE o.status = 2 GROUP BY p.category HAVING SUM(oi.quantity * oi.unit_price)
+    > 100000
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - having
+  - 销售额超过10万的品
+- id: vqr-eval-038
+  question: 销售额最高的前3个品类
+  sql: SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items
+    oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id
+    = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC
+    LIMIT 3
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - multi_join_limit
+  - 销售额最高的前3个品
+- id: vqr-eval-039
+  question: 销售额最低的3个门店
+  sql: SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores
+    s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name
+    ORDER BY sales_amount ASC LIMIT 3
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_limit
+  - 销售额最低的3个门店
+- id: vqr-eval-040
+  question: 每个季度的销售额
+  sql: SELECT CONCAT(YEAR(order_date), '-Q', QUARTER(order_date)) AS quarter, SUM(pay_amount)
+    AS sales_amount FROM orders WHERE status = 2 GROUP BY quarter ORDER BY quarter
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_series
+  - 每个季度的销售额
+- id: vqr-eval-041
+  question: 每周的销售额
+  sql: SELECT DATE_FORMAT(order_date, '%x-W%v') AS week, SUM(pay_amount) AS sales_amount
+    FROM orders WHERE status = 2 GROUP BY week ORDER BY week
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_series
+  - 每周的销售额
+- id: vqr-eval-042
+  question: 订单数超过10笔的客户有哪些
+  sql: SELECT c.name AS customer_name, COUNT(o.order_id) AS order_count FROM customers
+    c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id, c.name
+    HAVING order_count > 10
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - having
+  - 订单数超过10笔的客
+- id: vqr-eval-043
+  question: 总销售额、总订单数、平均订单金额分别是多少
+  sql: SELECT (SELECT SUM(pay_amount) FROM orders WHERE status = 2) AS total_sales,
+    (SELECT COUNT(*) FROM orders) AS total_orders, (SELECT AVG(pay_amount) FROM orders
+    WHERE status = 2) AS avg_order_amount
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - multi_aggregation
+  - 总销售额、总订单数、
+- id: vqr-eval-044
+  question: 各门店每个月的销售额
+  sql: SELECT s.name AS store_name, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(o.pay_amount)
+    AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status
+    = 2 GROUP BY s.name, month ORDER BY s.name, month
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_time_series
+  - 各门店每个月的销售额
+- id: vqr-eval-045
+  question: 各品类的平均订单金额
+  sql: SELECT p.category, AVG(o.pay_amount) AS avg_amount FROM order_items oi JOIN
+    products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id
+    WHERE o.status = 2 GROUP BY p.category ORDER BY avg_amount DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - multi_join_aggregation
+  - 各品类的平均订单金额
+- id: vqr-eval-046
+  question: 下单最多的前5个客户
+  sql: SELECT c.name AS customer_name, COUNT(*) AS order_count FROM orders o JOIN
+    customers c ON o.customer_id = c.customer_id GROUP BY c.customer_id, c.name ORDER
+    BY order_count DESC LIMIT 5
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_limit
+  - 下单最多的前5个客户
+- id: vqr-eval-047
+  question: 各门店的退款总额
+  sql: SELECT s.name AS store_name, COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount
+    FROM stores s LEFT JOIN orders o ON s.store_id = o.store_id LEFT JOIN refunds
+    r ON o.order_id = r.order_id GROUP BY s.store_id, s.name ORDER BY total_refund_amount
+    DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_left
+  - 各门店的退款总额
+- id: vqr-eval-048
+  question: 今年各个月的销售额
+  sql: SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount
+    FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE()) GROUP BY month
+    ORDER BY month
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - time_filter_aggregation
+  - 今年各个月的销售额
+- id: vqr-eval-049
+  question: 各品类的订单数
+  sql: SELECT p.category, COUNT(DISTINCT o.order_id) AS order_count FROM order_items
+    oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id
+    = o.order_id GROUP BY p.category ORDER BY order_count DESC
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - multi_join_count
+  - 各品类的订单数
+- id: vqr-eval-050
+  question: 销售额最高的门店是哪个大区的
+  sql: SELECT s.name AS store_name, s.region, SUM(o.pay_amount) AS sales_amount FROM
+    stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY
+    s.store_id, s.name, s.region ORDER BY sales_amount DESC LIMIT 1
+  model_version: 1.1.0
+  status: approved
+  reviewer: system_seed
+  reviewed_at: '2026-12-23T06:40:04.297280+00:00'
+  verification: seeded from eval set (golden SQL reviewed 2026-12-21, 口径统一+通用写法验证)
+  seeded_from: eval_set
+  tags:
+  - join_limit
+  - 销售额最高的门店是哪

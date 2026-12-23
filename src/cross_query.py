@@ -114,6 +114,20 @@ def _locate_entity(entity: str, models: dict[str, dict]) -> dict[str, str]:
             continue
         found = any(m.get("fact_table") == entity for m in model.get("metrics", []))
         found = found or any(d.get("table") == entity for d in model.get("dimensions", []))
+        # 文章启示吸收 Phase 2.2：objects source_mapping 作为 entity→表 映射来源
+        # （泛化：声明式对象映射，与 cross_ds_relationships entity 绑定互补；
+        # 鲁棒：仅新增定位路径，不改现有 fact_table/dimension/relationship 定位）。
+        if not found:
+            for obj in model.get("objects", []):
+                if not isinstance(obj, dict):
+                    continue
+                sm = obj.get("source_mapping")
+                if isinstance(sm, dict) and sm.get(ds) == entity:
+                    found = True
+                    break
+                if obj.get("name") == entity:
+                    found = True
+                    break
         if not found:
             for rel in model.get("relationships", []):
                 endpoints = (str(rel.get("from", "")), str(rel.get("to", "")))
@@ -318,13 +332,24 @@ class MultiDatasourceExecutor:
                 graph.setdefault(from_table, []).append((to_table, rel))
                 graph.setdefault(to_table, []).append((from_table, rel))
 
-        # BFS 查找最短路径
+        # BFS 查找最短路径（Step 2.6：加基数检查，many_to_many 路径 fan-out 放大 SUM）
         from collections import deque
         queue = deque([(fact_table, [])])
         visited = {fact_table}
         while queue:
             table, path = queue.popleft()
             if table == dim_table and path:
+                # Step 2.6：检查路径上是否有 many_to_many 关系（fan-out 风险）
+                fanout_rels = [
+                    rel.get("name", "?") for rel in path
+                    if rel.get("cardinality") == "many_to_many"
+                ]
+                if fanout_rels:
+                    logger.warning(
+                        "cross_query join chain contains many_to_many relationship(s) %s; "
+                        "fan-out may amplify SUM aggregates",
+                        fanout_rels,
+                    )
                 # 找到路径，构建 JOIN 链
                 join_chain = []
                 prev_table = fact_table
@@ -534,18 +559,72 @@ def _row_to_dict(row: dict) -> dict:
 # 应用层合并（Application-Level Join）
 # ============================================================
 
+import re as _re
+
+
+def _detect_aggregation_type(expression: str) -> str:
+    """从指标表达式检测聚合类型（Step 2.6 审计修复）。
+
+    返回: "sum" / "count" / "avg" / "count_distinct" / "unknown"
+    用于判断跨库合并时该指标是否可加。
+    """
+    expr_upper = expression.upper().strip()
+    if expr_upper.startswith("COUNT(DISTINCT") or "COUNT( DISTINCT" in expr_upper:
+        return "count_distinct"
+    if expr_upper.startswith("COUNT("):
+        return "count"
+    if expr_upper.startswith("AVG("):
+        return "avg"
+    if expr_upper.startswith("SUM("):
+        return "sum"
+    return "unknown"
+
+
+def _check_mergeable_metrics(
+    metric_types: dict[str, str],
+) -> list[str]:
+    """检查哪些指标不可跨库合并（Step 2.6）。
+
+    AVG 和 COUNT_DISTINCT 不可简单相加：
+    - AVG 跨库合并 = 均值的均值（错），应存 (sum, count) 对再算加权均值
+    - COUNT_DISTINCT 跨库合并会双计共享实体（错）
+
+    返回不可合并的指标名列表（空 = 全部可加）。
+    """
+    non_additive = []
+    for metric_name, agg_type in metric_types.items():
+        if agg_type in ("avg", "count_distinct"):
+            non_additive.append(metric_name)
+    return non_additive
+
+
 def join_aggregations(
     results: dict[str, list[dict]],
     join_keys: list[str],
     final_aggregation: str,
+    metric_types: dict[str, str] | None = None,
 ) -> list[dict]:
     """应用层 join 各库聚合结果（小数据集，非明细）。
 
     按 join_keys（维度名）join，执行最终聚合。
     异构兼容：join 与方言无关（各库已聚合为统一格式）。
+
+    Step 2.6 审计修复：metric_types 参数传入各指标的聚合类型，
+    AVG/COUNT_DISTINCT 等不可加指标显式报错而非静默错算。
     """
     if not results:
         return []
+
+    # Step 2.6：非可加指标拦截（fail loudly 而非 silently wrong）
+    if metric_types:
+        non_additive = _check_mergeable_metrics(metric_types)
+        if non_additive:
+            raise ValueError(
+                f"跨库合并包含不可加指标 {non_additive}（聚合类型: "
+                f"{ {m: metric_types[m] for m in non_additive} }）。"
+                f"AVG 需存 (sum,count) 对再算加权均值；COUNT_DISTINCT 跨库会双计。"
+                f"当前仅支持 SUM/COUNT 类可加指标的跨库合并。"
+            )
 
     # 收集所有聚合结果（按 join_key 索引）
     merged: dict[tuple, dict] = {}
@@ -814,11 +893,17 @@ def _lexical_match_plan(
     泛化：从语义模型动态识别指标/维度，不写死表名。
     """
     from src.knowledge_retrieval import load_semantic_layer
+    from src.config import list_datasources
 
     plan = CrossQueryPlan(question=question, steps=[], join_keys=[], final_aggregation="")
 
+    # 泛化 + 鲁棒：数据源枚举 = models 键 ∪ config 数据源，不硬编码。
+    # models 是实际加载的语义模型集（测试/调用方直接传入），config 是配置集；
+    # 并集保证两者任一来源的数据源都被遍历，新增数据源自动纳入。
+    datasources = list(dict.fromkeys([*models.keys(), *list_datasources(config)]))
+
     # 识别问题涉及的 datasource（通过语义模型匹配）
-    for datasource in ("practice", "supplier"):
+    for datasource in datasources:
         model = models.get(datasource) or load_semantic_layer(datasource=datasource)
         if not model or model.get("status") == "missing":
             continue
@@ -874,7 +959,7 @@ def _lexical_match_plan(
                 plan.steps.append(step)
 
     # 识别 join key（从问题中提取维度词，如"供应商"）
-    for datasource in ("practice", "supplier"):
+    for datasource in datasources:
         model = models.get(datasource) or load_semantic_layer(datasource=datasource)
         if not model or model.get("status") == "missing":
             continue
@@ -908,9 +993,11 @@ def execute_cross_query(
     """
     # 1. 规划跨库查询（加载语义模型，供 LLM 语义理解层使用）
     from src.knowledge_retrieval import load_semantic_layer
+    from src.config import list_datasources
 
     models = {}
-    for ds in ("practice", "supplier"):
+    # 泛化：数据源枚举走 config，不硬编码——新增数据源自动纳入跨库范围。
+    for ds in list_datasources(config):
         models[ds] = load_semantic_layer(datasource=ds)
     plan = plan_cross_datasource_query(question, config, models=models)
     if not plan.is_executable:
@@ -920,8 +1007,14 @@ def execute_cross_query(
     executor = MultiDatasourceExecutor(config)
     results = executor.execute_plan(plan)
 
-    # 3. 应用层合并
-    merged = join_aggregations(results, plan.join_keys, plan.final_aggregation)
+    # 3. 应用层合并（Step 2.6：传入 metric_types 拦截不可加指标）
+    metric_types = {}
+    for ds_model in models.values():
+        for m in (ds_model or {}).get("metrics", []):
+            expr = m.get("expression", "")
+            if expr:
+                metric_types[m.get("name", "")] = _detect_aggregation_type(expr)
+    merged = join_aggregations(results, plan.join_keys, plan.final_aggregation, metric_types=metric_types)
 
     return {
         "status": "ok",

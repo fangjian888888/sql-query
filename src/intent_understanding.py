@@ -136,12 +136,15 @@ def understand_intent(question: str, config: dict) -> dict:
             "suggestion": data.get("suggestion"),
         }
     except Exception:  # noqa: BLE001
-        # 意图判定不可用时 fail closed，避免模型故障导致无约束 SQL 生成。
+        # Step 2.5 审计修复（R3=B）：意图层改 fail-open + 降级标记。
+        # 旧版 fail-closed（answerable=False）→ oMLX 一挂全站瘧痪；
+        # 安全职责已交给 sqlglot AST（sql_policy.py），意图层是可用性增强而非安全闸门。
         return {
-            "intent_type": "out_of_scope",
-            "answerable": False,
-            "reason": "问题可回答性判定暂时不可用",
-            "suggestion": "请稍后重试，或改用明确的历史数据指标、时间范围和维度提问。",
+            "intent_type": "query",
+            "answerable": True,
+            "reason": "意图判定降级（LLM 不可用），安全由 SQL 策略层兖底",
+            "suggestion": None,
+            "intent_degraded": True,
         }
 
 

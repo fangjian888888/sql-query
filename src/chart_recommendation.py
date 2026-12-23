@@ -155,15 +155,20 @@ def _analyze_data_features(results: list[dict]) -> dict[str, Any]:
     # 时间字段：关键词 或 解析率高
     time_fields = [c for c in valid_columns if column_analysis[c]["is_time_like"]]
 
-    # 时序性检测：时间字段值是否单调（≥3 点）
+    # Step 3.4 审计修复：时序性检测改为「可解析率 ≥80%」，去掉单调性要求
+    # 旧版要求时间值单调（排序），未排序的时序数据会被误判为非时序→推荐饼图
+    # 新版只要求 ≥80% 的值可解析为时间，不要求排序（排序交给渲染层）
     is_time_series = False
     if time_fields and len(results) >= _TIME_SERIES_MIN_POINTS:
         tf = time_fields[0]
         values = [r.get(tf) for r in results if r.get(tf) is not None]
         parsed = [_parse_time_value(v) for v in values]
-        if all(p is not None for p in parsed) and len(parsed) >= 2:
-            sorted_parsed = sorted(parsed)
-            is_time_series = (parsed == sorted_parsed or parsed == sorted_parsed[::-1])
+        if len(parsed) >= 2:
+            # 计算可解析率：非 None 的解析结果占比
+            parseable_count = sum(1 for p in parsed if p is not None)
+            parse_rate = parseable_count / len(parsed) if parsed else 0
+            # 可解析率 ≥80% 即视为时序（不要求单调）
+            is_time_series = parse_rate >= 0.8
 
     # 基数分析
     cardinality = {c: column_analysis[c]["distinct_count"] for c in valid_columns}

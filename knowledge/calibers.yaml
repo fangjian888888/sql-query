@@ -1,11 +1,6 @@
 # 口径规则（阶段 3.1）
-# 精确匹配（keywords）+ effective_from/to 版本化（借鉴 graphiti 双时态思想）
-# 检索：按 keywords 匹配，按 as_of 时间过滤（选该时间点生效的版本）
-#
-# 版本化说明：
-#   effective_from: 口径生效日期
-#   effective_to:   口径失效日期（null = 当前生效）
-#   问历史数据时（as_of=某日期），选 effective_from <= as_of < effective_to 的版本
+# 精确匹配（keywords）
+# Step 3.7 审计修复：删除 effective_from/to 双时态字段（R4=B 确认：字段在、机制不在、文档吹着是最差形态）
 
 calibers:
   - id: sales_caliber
@@ -14,8 +9,6 @@ calibers:
     keywords: [销售额, 总销售额, 销售金额, 营收, GMV, 销售收入]
     display: "销售额只算 status=2（已支付）"
     sql_patterns: ["\\bstatus\\s*=\\s*2\\b"]
-    effective_from: "2026-01-01"
-    effective_to: null
     priority: 1
 
   - id: pay_amount_caliber
@@ -24,8 +17,6 @@ calibers:
     keywords: [pay_amount, 实付, 金额, 付款金额, 支付金额]
     display: "pay_amount 含运费不含优惠"
     sql_patterns: ["\\bpay_amount\\b"]
-    effective_from: "2026-01-01"
-    effective_to: null
     priority: 2
 
   - id: net_sales_caliber
@@ -34,8 +25,6 @@ calibers:
     keywords: [净销售额, 扣除退款, 净营收, 退款后]
     display: "净销售额 = 销售额 - 退款"
     sql_patterns: ["\\brefunds\\b"]
-    effective_from: "2026-01-01"
-    effective_to: null
     priority: 3
 
   - id: discount_caliber
@@ -44,8 +33,6 @@ calibers:
     keywords: [优惠, 折扣, discount]
     display: "pay_amount 已扣除优惠"
     sql_patterns: ["\\bdiscount_amount\\b"]
-    effective_from: "2026-01-01"
-    effective_to: null
     priority: 4
 
   - id: order_count_caliber
@@ -54,6 +41,4 @@ calibers:
     keywords: [订单数, 总订单数, 订单量, 订单笔数, 退款率, 退款占比, 订单统计]
     display: "订单数不过滤 status；退款率分母为全部订单"
     sql_patterns: ["\\bCOUNT\\s*\\("]
-    effective_from: "2026-01-01"
-    effective_to: null
     priority: 0

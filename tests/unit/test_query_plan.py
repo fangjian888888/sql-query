@@ -27,10 +27,9 @@ def test_parses_metric_dimension_top_n_and_explicit_source():
     assert [item["name"] for item in plan["dimensions"]] == ["store"]
     assert plan["top_n"] == 5
     assert plan["sort_direction"] == "desc"
-    # 含排序请求：治理编译器无 ORDER BY/LIMIT，计划层必须标记歧义以强制旁路到 LLM。
-    assert plan["status"] == "needs_clarification"
-    assert any(item["type"] == "ranking_order_not_supported" for item in plan["ambiguities"])
-    assert plan["trusted_for_execution"] is False
+    # Step 2.4 审计修复：compiler 已支持 ORDER BY/LIMIT，排序+TopN 不再标记歧义。
+    assert plan["status"] == "parsed"
+    assert not any(item["type"] == "ranking_order_not_supported" for item in plan["ambiguities"])
     assert plan["join_paths"][0]["relationships"] == ["orders_to_stores"]
 
 
@@ -81,12 +80,16 @@ def test_ranking_without_explicit_direction_is_not_guessed():
 
 
 def test_sort_request_bypasses_governed_path():
-    """治理编译器不产出 ORDER BY：任何排序请求（最高/最低/升序/降序）必须旁路到 LLM，
-    否则会返回无序全表冒充排序答案（实测复现过的 P0）。"""
+    """Step 2.4 审计修复：compiler 已支持 ORDER BY/LIMIT，排序请求不再旁路。
+
+    旧版：任何排序请求（最高/最低/升序/降序）必须旁路到 LLM。
+    新版：排序方向明确时治理链路可编译带 ORDER BY 的 SQL，不再旁路。
+    """
     for question in ("销售额最高的门店是哪家", "销售额最低的商品", "按销售额升序列出各门店"):
         plan = build_query_plan(question, model=MODEL)
         assert plan["sort_direction"] is not None, question
-        assert any(item["type"] == "ranking_order_not_supported" for item in plan["ambiguities"]), question
+        # 排序方向明确 → 不再标记 ranking_order_not_supported（compiler 已支持）
+        assert not any(item["type"] == "ranking_order_not_supported" for item in plan["ambiguities"]), question
 
 
 def test_parses_explicit_month_and_grain():
@@ -127,3 +130,32 @@ def test_multiple_metrics_emit_common_grain_warning_without_choosing_one():
     plan = build_query_plan("销售额和支付金额按门店", model=model)
     assert any(item["type"] == "multiple_metrics" for item in plan["ambiguities"])
     assert any(item["type"] == "multi_fact_fanout" for item in plan["grain_findings"])
+
+
+# --- 文章启示吸收 Phase 2.1：drill 层级推导（hierarchy → 下一层级）---
+
+def test_derive_drill_level_from_hierarchy():
+    """drill 下一层级来自 hierarchy 声明（泛化，不硬编码层级）。"""
+    from src.query_plan import derive_drill_level
+    model = {
+        "dimensions": [
+            {"name": "region", "display_name": "大区"},
+            {"name": "city", "display_name": "城市", "hierarchy": {"parent": "region"}},
+            {"name": "store", "display_name": "门店", "hierarchy": {"parent": "city"}},
+        ],
+    }
+    assert derive_drill_level("region", model) == "city"
+    assert derive_drill_level("city", model) == "store"
+    assert derive_drill_level("store", model) is None  # 最细粒度无子级
+    assert derive_drill_level("unknown_dim", model) is None
+
+
+def test_derive_drill_level_robust():
+    """鲁棒：非法输入 / 畸形 hierarchy → None（不崩溃）。"""
+    from src.query_plan import derive_drill_level
+    assert derive_drill_level("", {}) is None
+    assert derive_drill_level("region", None) is None
+    # 畸形 hierarchy（字符串而非 dict）→ 跳过，不崩溃
+    assert derive_drill_level("region", {"dimensions": [{"name": "city", "hierarchy": "region"}]}) is None
+    # 维度缺 name → 跳过
+    assert derive_drill_level("region", {"dimensions": [{"hierarchy": {"parent": "region"}}]}) is None

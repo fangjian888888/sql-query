@@ -40,9 +40,7 @@ _BYPASS_AMBIGUITIES = {
     # governed compiler does not emit ORDER BY, so a full unsorted result
     # would not answer the question.
     "ranking_direction_unspecified",
-    # Any sort request (最高/最低/升序/降序): the compiler has no ORDER BY
-    # support, so the governed path must not answer these at all.
-    "ranking_order_not_supported",
+    # Step 2.4：ranking_order_not_supported 已移除（compiler 现支持 ORDER BY/LIMIT）
 }
 
 # Top-N / ranking-limit requests: the governed compiler has no LIMIT support.
@@ -81,13 +79,16 @@ def try_governed_sql(
             return None
         if not plan.get("metrics"):
             return None
-        # Time-grain aggregation (按月/每月/各月...) is not supported by the
-        # governed compiler (expression dimension grouping is blocked); the
-        # LLM path handles it until a reviewed mechanism exists.
+        # 文章启示吸收 Phase 1：时间粒度聚合（按月/每月/各月...）——
+        # 指标有 time_dimension 契约时不再 bypass，由 recipe.time_grain + compiler
+        # 确定性展开（time_dim_expr 多方言）；无契约仍 bypass 兑底（LLM 路径）。
         if plan.get("grain"):
-            return None
-        if _TOP_N_PATTERN.search(question):
-            return None
+            metric_contracts = {m.get("name"): m for m in model.get("metrics", [])}
+            grain_metric_names = [r.get("name") for r in plan.get("metrics", [])]
+            if not all(metric_contracts.get(n, {}).get("time_dimension") for n in grain_metric_names):
+                return None
+        # Step 2.4 审计修复：compiler 已支持 LIMIT，移除 Top-N bypass。
+        # plan.top_n 已经 query_plan 提取并经 recipe.limit 传入 compiler。
 
         # The governed path may only answer questions it can fully explain in
         # registered vocabulary. A leftover business noun (neither metric, nor
@@ -102,7 +103,16 @@ def try_governed_sql(
 
         from src.term_coverage import find_unresolved_group_anchors
 
-        if find_unresolved_group_anchors(question, plan.get("dimensions", [])):
+        unresolved_anchors = find_unresolved_group_anchors(question, plan.get("dimensions", []))
+        # 文章启示吸收 Phase 1：grain 词（每月/各月/按周...）是时间粒度，
+        # 由 recipe.time_grain + compiler 确定性处理，非维度锚点。
+        # 过滤当前 grain 对应的锚点，避免误报（泛化：grain→时间单位映射）。
+        if plan.get("grain") and unresolved_anchors:
+            _grain_units = {"month": "月", "week": "周", "quarter": "季", "year": "年"}
+            _unit = _grain_units.get(plan["grain"], "")
+            if _unit:
+                unresolved_anchors = [u for u in unresolved_anchors if not u.startswith(_unit)]
+        if unresolved_anchors:
             # A 按/各/每 anchor that resolved to no dimension: the governed
             # path would silently drop the requested grouping.
             return None
@@ -138,7 +148,9 @@ def try_governed_sql(
             return None
 
         store = store or ApprovalStore()
-        approved = store.approved_metrics(datasource)
+        # Step 2.1 审计修复：运行时校验模型版本（旧版不传版本→审批与模型脱钩）
+        _current_version = str(model.get("version", "unknown"))
+        approved = store.approved_metrics(datasource, _current_version)
         metric_names = [fact.get("metric") for fact in recipe.get("facts", [])]
         if not metric_names or any(metric not in approved for metric in metric_names):
             return None

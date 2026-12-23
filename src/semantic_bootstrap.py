@@ -481,8 +481,6 @@ def bootstrap_semantic_draft(datasource: str, config: dict[str, Any], force: boo
             "status": "draft",
             "owner": "semantic-bootstrap(LLM 草稿，待人工审批)",
             "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).date().isoformat(),
-            "effective_from": None,
-            "effective_to": None,
             "verification_status": "draft",
             **cleaned,
         }

@@ -88,6 +88,26 @@ def build_aggregation_recipe(plan: dict[str, Any], model: dict[str, Any]) -> dic
         if not isinstance(expression, str) or not expression.strip() or expression.strip().upper().startswith("UNVERIFIED"):
             blockers.append({"code": "unresolved_expression", "metric": contract.get("name"), "message": f"指标 {contract.get('name')} 表达式未定，不能进入蓝图。"})
 
+    # 文章启示吸收 Phase 1：时间粒度（time_grain）——plan.grain + 指标 time_dimension 契约。
+    # 泛化：field 来自指标契约（不硬编码 order_date）；鲁棒：grain 存在但契约缺失/冲突
+    # → blocker（fail loudly，防静默丢失时间分组产生错答案）。
+    time_grain = None
+    grain = plan.get("grain")
+    if grain and selected:
+        tds = [c.get("time_dimension") for c in selected]
+        if all(isinstance(td, dict) and td.get("field") for td in tds):
+            fields = {td["field"] for td in tds}
+            if len(fields) == 1:
+                time_grain = {"grain": grain, "field": next(iter(fields))}
+            else:
+                blockers.append({"code": "time_grain_conflicting_field", "grain": grain, "fields": sorted(fields), "message": f"时间粒度 {grain} 要求各指标 time_dimension.field 一致。"})
+        else:
+            blockers.append({"code": "time_grain_missing", "grain": grain, "message": f"时间粒度 {grain} 需要指标声明 time_dimension 契约。"})
+    # 时间粒度维度去重：grain 对应维度（如 month）由 time_grain 处理，
+    # 在 allowed 检查前排除，避免表达式维度 blocker + 双重分组。
+    if time_grain:
+        dimensions = [d for d in dimensions if d["name"] != time_grain["grain"]]
+
     # Shared dimensions: every selected dimension must be allowed by every metric.
     shared = []
     for dimension in dimensions:
@@ -144,4 +164,8 @@ def build_aggregation_recipe(plan: dict[str, Any], model: dict[str, Any]) -> dic
         "blockers": blockers,
         "executable": False,
         "model_version": model.get("version"),
+        # Step 2.4：排序/Top-N 支持（审计修复：compiler 无 ORDER BY/LIMIT → governed 覆盖率损失）
+        "order_by": plan.get("sort_direction"),  # "asc"/"desc"/None
+        "limit": plan.get("top_n"),  # int/None
+        "time_grain": time_grain,  # 文章启示吸收 Phase 1：时间粒度契约 {grain, field}
     }

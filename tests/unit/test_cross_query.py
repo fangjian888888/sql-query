@@ -473,3 +473,43 @@ def test_join_aggregations_heterogeneous_dialects():
     north = next(r for r in merged if r["region_key"] == "华北")
     assert north["sales_amount"] == 1000.0
     assert north["purchase_amount"] == 500.0
+
+
+# --- 文章启示吸收 Phase 2.2：objects source_mapping entity 定位 ---
+
+def test_locate_entity_via_source_mapping():
+    """entity 定位走 objects source_mapping（声明式对象映射，补充 cross_ds_relationships）。"""
+    from src.cross_query import _locate_entity
+    # entity 不在 fact_table/dimension.table/relationship，仅在 source_mapping
+    models = {
+        "practice": {
+            "status": "ok", "metrics": [], "dimensions": [], "relationships": [],
+            "objects": [{"name": "supplier", "source_mapping": {"practice": "suppliers", "supplier": "suppliers"}}],
+        },
+    }
+    assert _locate_entity("suppliers", models) == {"practice": "suppliers"}
+
+
+def test_locate_entity_via_object_name():
+    """entity 定位走对象名（cross_ds_relationships 用对象名声明时）。"""
+    from src.cross_query import _locate_entity
+    models = {
+        "supplier": {
+            "status": "ok", "metrics": [], "dimensions": [], "relationships": [],
+            "objects": [{"name": "supplier", "source_mapping": {"supplier": "suppliers"}}],
+        },
+    }
+    assert _locate_entity("supplier", models) == {"supplier": "supplier"}
+
+
+def test_locate_entity_robust_malformed_objects():
+    """鲁棒：objects 畸形（非 dict / source_mapping 非 dict / 缺 name）→ 不崩溃，有效项仍定位。"""
+    from src.cross_query import _locate_entity
+    models = {
+        "practice": {
+            "status": "ok", "metrics": [], "dimensions": [], "relationships": [],
+            "objects": ["not_a_dict", {"name": "x", "source_mapping": "not_a_dict"}, {"source_mapping": {"practice": "t"}}],
+        },
+    }
+    # 第三个 object 无 name 但 source_mapping 匹配 → 定位成功；前两个畸形被跳过
+    assert _locate_entity("t", models) == {"practice": "t"}

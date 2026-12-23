@@ -1,14 +1,13 @@
 """知识检索（阶段 3.3）。
 
 职责：
-- 口径/术语精确匹配（keywords + effective_from/to 版本过滤）
+- 口径/术语精确匹配（keywords）
 - 样例向量相似度（Chroma few-shot）
 - 表关系查 MySQL information_schema（已有，sql_generation 直接读）
 
 检索策略（匹配知识本质）：
 - 口径/术语是"规则/定义" → 精确匹配（keywords），不是模糊语义
 - 样例是"Q&A 对" → 向量相似度（few-shot）
-- 口径版本化 → effective_from/to 过滤（借鉴双时态思想，YAML 自管）
 """
 from __future__ import annotations
 
@@ -81,33 +80,23 @@ def match_dimensions(question: str) -> list[dict]:
 
 
 def match_calibers(question: str, as_of: date | str | None = None) -> list[dict]:
-    """口径精确匹配（keywords + 版本过滤）。
+    """口径精确匹配（keywords）。
+
+    Step 3.7 审计修复：删除 as_of 版本过滤逻辑（R4=B 确认：双时态字段在、机制不在）。
+    as_of 参数保留但忽略（向后兼容调用方）。
 
     Args:
         question: 用户问题
-        as_of: 时间点（选该时刻生效的口径版本；None = 当前生效）
-
-    版本过滤逻辑（借鉴双时态，YAML 自管）：
-        effective_from <= as_of < effective_to 才命中
-        effective_to = null 表示当前生效
+        as_of: 时间点（已废弃，保留参数签名向后兼容）
     """
     calibers = load_calibers()
-    as_of_str = str(as_of) if as_of is not None else None
     matched = []
     for c in calibers:
-        # ① keyword 精确匹配
+        # keyword 精确匹配
         if not any(kw in question for kw in c.get("keywords", [])):
             continue
-        # ② 版本过滤（仅当指定 as_of 时）
-        if as_of_str is not None:
-            eff_from = c.get("effective_from")
-            eff_to = c.get("effective_to")
-            if eff_from and as_of_str < str(eff_from):
-                continue  # 该时刻口径还没生效
-            if eff_to and as_of_str >= str(eff_to):
-                continue  # 该时刻口径已失效
         matched.append(c)
-    # ③ 按 priority 排序（数字小优先）
+    # 按 priority 排序（数字小优先）
     matched.sort(key=lambda x: x.get("priority", 999))
     return matched
 
@@ -181,6 +170,13 @@ def retrieve_knowledge(
     semantic_model = load_semantic_model()
     verified_queries = match_verified_queries(question, semantic_version(semantic_model))
 
+    # Step 1.5：技能复用接线（审计修复：retrieve_skills 零调用→approved 技能永不复用）
+    try:
+        from src.skill_learning import retrieve_skills
+        skills = retrieve_skills(question, top_k=2)
+    except Exception:  # noqa: BLE001 — 技能库故障不阻断主流程
+        skills = []
+
     return {
         "calibers": calibers,
         "terms": terms,
@@ -190,6 +186,7 @@ def retrieve_knowledge(
         "dimensions": dimensions,
         "semantic_version": semantic_version(semantic_model),
         "verified_queries": verified_queries,
+        "skills": skills,
     }
 
 
@@ -226,6 +223,20 @@ def format_knowledge_for_prompt(knowledge: dict[str, Any]) -> str:
         lines = ["## 维度定义（MDL 治理语义层）"]
         for d in knowledge["dimensions"]:
             lines.append(f"- {d['display_name']}（{d['name']}）：{d['column']}（表: {d.get('table', '')}）")
+        parts.append("\n".join(lines))
+
+    # VQR 已验证查询（最高优先级 few-shot，审计修复：旧版检索了但不渲染）
+    if knowledge.get("verified_queries"):
+        lines = ["## 已验证查询（最高优先级参考，口径已审核）"]
+        for vq in knowledge["verified_queries"][:3]:
+            lines.append(f"- 问：{vq['question']}\n  SQL：{vq['sql']}")
+        parts.append("\n".join(lines))
+
+    # Step 1.5：技能复用（approved 技能作为 few-shot，审计修复：旧版零调用）
+    if knowledge.get("skills"):
+        lines = ["## 已验证技能（历史成功模式，参考 SQL 写法）"]
+        for sk in knowledge["skills"][:2]:
+            lines.append(f"- 问：{sk.get('question', '')}\n  SQL：{sk.get('sql', '')}")
         parts.append("\n".join(lines))
 
     return "\n\n".join(parts)

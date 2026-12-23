@@ -91,6 +91,12 @@ dialog.wide{width:min(760px,94%)}.mono{font-family:ui-monospace,Menlo,monospace;
         </div>
       </section>
     </div>
+    <!-- Step 1.5：技能审批队列（审计修复：API 全齐但无 UI） -->
+    <section class="card" id="skillPanel" style="margin-top:16px">
+      <div class="spread"><h2>技能审批</h2><button id="loadSkills">加载候选</button></div>
+      <p style="color:var(--muted,#888);font-size:13px">反馈沉淀的技能候选，审批通过后在 /ask 主链路复用（few-shot 注入）。</p>
+      <div id="skillList" style="margin-top:12px"></div>
+    </section>
   </section>
 </main>
 <dialog id="editor" aria-labelledby="editorTitle">
@@ -800,6 +806,41 @@ run('正在检查登录状态…', async () => {
   const me = await api('/auth/me');
   if (me.authenticated) await authenticate(me);
 });
+
+// Step 1.5：技能审批队列 UI
+async function loadSkillCandidates() {
+  const listEl = document.getElementById('skillList');
+  listEl.innerHTML = '<p style="color:var(--muted,#888)">加载中…</p>';
+  try {
+    const candidates = await api('/admin/skills/candidates');
+    if (!candidates || !candidates.length) {
+      listEl.innerHTML = '<p style="color:var(--muted,#888)">无待审批候选。</p>';
+      return;
+    }
+    listEl.innerHTML = candidates.map(sk => `
+      <div style="border:1px solid var(--border,#333);border-radius:8px;padding:10px;margin-bottom:8px">
+        <div style="font-weight:600">${sk.question || sk.pattern || '(无标题)'}</div>
+        <div style="font-size:12px;color:var(--muted,#888);margin-top:4px">SQL: ${(sk.sql || '').slice(0, 80)}</div>
+        <div style="font-size:12px;color:var(--muted,#888)">类型: ${sk.skill_type || '?'} | 标签: ${(sk.tags || []).join(', ') || '无'}</div>
+        <div style="margin-top:8px;display:flex;gap:8px">
+          <button class="primary" onclick="approveSkill('${sk.id}')" style="padding:4px 12px;font-size:12px">✓ 批准</button>
+          <button onclick="rejectSkill('${sk.id}')" style="padding:4px 12px;font-size:12px">✗ 拒绝</button>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {
+    listEl.innerHTML = `<p style="color:red">加载失败: ${e.message}</p>`;
+  }
+}
+async function approveSkill(id) {
+  await api(`/admin/skills/${id}/approve`, 'POST', {});
+  loadSkillCandidates();
+}
+async function rejectSkill(id) {
+  await api(`/admin/skills/${id}/reject`, 'POST', {});
+  loadSkillCandidates();
+}
+document.getElementById('loadSkills').onclick = loadSkillCandidates;
 </script>
 </body>
 </html>

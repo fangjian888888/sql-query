@@ -46,6 +46,7 @@ API 与身份/数据源上下文
 | `src/cross_query.py` | 跨库组合查询：分库聚合下推 + 应用层合并（异构数据库兼容） |
 | `src/knowledge_retrieval.py` | 口径、术语、语义定义、样例和表结构检索 |
 | `src/semantic_model.py` | 版本化语义模型和已验证查询的加载、校验、匹配 |
+| `src/sql_semantic_validation.py` | SQL 语义校验：拦截「能跑但错」（口径/时间不符），LLM 路径触发一次重生成 |
 | `src/sql_policy.py` | 方言感知 SQL 解析、只读校验、危险操作拒绝和行数上限 |
 | `src/permissions.py` | 角色校验、业务范围约束和列脱敏 |
 | `src/execution.py` | 安全闸门后的数据库执行与有限重试 |
@@ -69,6 +70,8 @@ API 与身份/数据源上下文
 - `knowledge/verified_queries.yaml` 保存已验证查询候选；新条目默认为 `draft`。设为 `approved` 前必须有审核人、审核时间及验证证据。
 - `tests/eval_set.json` 与 `tests/run_eval.py` 提供评测基线；评测报告包含语义模型、策略和评测集版本，并可按类别统计。
 - 向量检索仍是辅助证据，不应覆盖已批准的确定性定义。索引构建、发布及回滚需与语义版本绑定。
+- **文章启示吸收（2026-12）**：语义模型新增 `objects` 层（Object/Property/Link + source_mapping 跨库映射，无 Action/Rule）、`time_dimension` 指标时间契约（field + default_grain，治理 compiler 展开 + LLM prompt 注入双消费）、维度 `hierarchy` 层级声明（drill 确定性推导下一层级）。
+- **SQL 语义校验**（`src/sql_semantic_validation.py`）：LLM 路径高精度校验（口径 sql_patterns / temporal_parse 绝对区间），拦截「能跑但错」触发一次重生成；governed/verified 确定性生成不重复校验。
 
 ## 6. 重要限制与后续工作
 

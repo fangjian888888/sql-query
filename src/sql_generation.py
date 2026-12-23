@@ -135,6 +135,44 @@ def build_prompt(question: str, table_structure: str) -> str:
     )
 
 
+def build_time_grain_hint(config: dict, datasource: str | None = None) -> str:
+    """文章启示吸收 Phase 1.4：time_dimension prompt 注入（R2=C 双消费点——LLM 路径侧）。
+
+    注入指标时间契约（与治理路径 recipe.time_grain 同源），让 LLM 时间聚合用对时间字段。
+    泛化：field/grain 读自指标契约（不硬编码）；方言感知表达式走 time_dim_expr。
+    鲁棒：任何失败返回空串（不阻断主流程）。
+    """
+    try:
+        from src.knowledge_retrieval import load_semantic_layer
+        from src.sql_dialect import time_dim_expr
+        model = load_semantic_layer(datasource=datasource)
+        if not model or model.get("status") == "missing":
+            return ""
+        db_type = config.get("database", {}).get("db_type", "mysql")
+        lines = []
+        for metric in model.get("metrics", []):
+            td = metric.get("time_dimension")
+            if not (isinstance(td, dict) and td.get("field")):
+                continue
+            grain = td.get("default_grain") or "month"
+            desc = f"- 指标 {metric.get('name')}（{metric.get('display_name', '')}）：时间字段 {td['field']}，默认粒度 {grain}"
+            if grain in ("month", "week", "quarter", "day"):
+                try:
+                    desc += f"（聚合表达式：{time_dim_expr(db_type, grain, td['field'])}）"
+                except Exception:  # noqa: BLE001
+                    pass
+            lines.append(desc)
+        if not lines:
+            return ""
+        return (
+            "\n\n## 时间粒度契约（指标时间字段，时间聚合必须遵守）\n"
+            + "\n".join(lines)
+            + "\n- 问题含「每月/每周/每季度」等时间粒度时，按上述时间字段/聚合表达式 GROUP BY"
+        )
+    except Exception:  # noqa: BLE001 — 时间契约注入失败不阻断主流程
+        return ""
+
+
 def call_omlx(prompt: str, config: dict, timeout: int = 60, enable_thinking: bool = False, max_tokens: int = 800) -> str:
     """调 oMLX chat completions（OpenAI 兼容）。
 
@@ -279,15 +317,61 @@ def generate_sql_with_knowledge(question: str, config: dict, as_of=None, datasou
         else:
             table_structure = get_table_structure(config)
         knowledge_text = format_knowledge_for_prompt(knowledge)
-        # 无命中时降级回写死 BUSINESS_RULES
-        if not knowledge_text.strip():
-            knowledge_text = get_semantic_rules(config)
+        # Step 2.9 审计修复：删除死分支（旧版无命中时赋值 get_semantic_rules，
+        # 然后下方又无条件前置一遍→规则重复两次）。现在统一由下方前置。
     except Exception:  # noqa: BLE001
         # 检索失败降级（不阻断主流程）
         table_structure = get_table_structure(config)
-        knowledge_text = get_semantic_rules(config)
+        knowledge_text = ""  # Step 2.9：下方统一前置 get_semantic_rules，此处不再重复赋值
 
     knowledge_text = get_semantic_rules(config) + "\n\n" + knowledge_text
+
+    # Step 1.3：temporal_parse 注入主 prompt（审计修复：高质量时间解析闲置在治理链路）
+    # 解析成功 → 注入绝对半开区间硬约束；解析失败但含时间表达 → 注入警示
+    from src.temporal_parse import parse_temporal_range, has_temporal_expression
+
+    temporal_constraint = ""
+    try:
+        parsed_time = parse_temporal_range(question)
+        if parsed_time:
+            temporal_constraint = (
+                f"\n\n## 时间约束（确定性解析，必须遵守）\n"
+                f"- 问题中的时间表达「{parsed_time['expression']}」解析为绝对区间：[{parsed_time['start']}, {parsed_time['end_exclusive']})\n"
+                f"- SQL 的 WHERE 时间过滤必须使用此区间（半开区间：>= start AND < end_exclusive）\n"
+                f"- 禁止自行推算时间范围，直接使用上述绝对日期"
+            )
+        elif has_temporal_expression(question):
+            temporal_constraint = (
+                "\n\n## 时间约束警示\n"
+                "- 问题含时间表达但无法确定性解析，必须显式处理时间过滤（不要忽略时间条件）"
+            )
+    except Exception:  # noqa: BLE001 — 时间解析故障不阻断主流程
+        pass
+    knowledge_text = knowledge_text + temporal_constraint
+
+    # 文章启示吸收 Phase 1.4：time_dimension prompt 注入（R2=C 双消费点——LLM 路径侧）。
+    # 与治理路径 recipe.time_grain 同源；build_time_grain_hint 独立函数（可单测）。
+    knowledge_text = knowledge_text + build_time_grain_hint(config, datasource)
+
+    # Step 3.1：值 grounding（对低基数列采样 distinct 值，辅助 LLM 理解列语义）
+    value_hints = ""
+    try:
+        from src.value_grounding import get_value_hints_for_prompt
+        # 从 knowledge 中提取选中的表名和列名
+        if knowledge.get("tables"):
+            for table_info in knowledge["tables"]:
+                table_name = table_info.get("table_name", "")
+                # 从 structure 文本中提取列名（简化：取所有反引号内的内容）
+                import re
+                columns = re.findall(r'`(\w+)`', table_info.get("structure", ""))
+                if table_name and columns:
+                    hints = get_value_hints_for_prompt(config, table_name, columns[:10])
+                    if hints:
+                        value_hints += f"\n\n## 值参考（{table_name} 表的低基数列采样）\n{hints}"
+    except Exception:  # noqa: BLE001 — 值采样失败不阻断主流程
+        pass
+    knowledge_text = knowledge_text + value_hints
+
     prompt = PROMPT_TEMPLATE.format(
         table_structure=table_structure,
         business_rules=knowledge_text,
@@ -329,9 +413,33 @@ def generate_sql_with_knowledge(question: str, config: dict, as_of=None, datasou
 def regenerate_sql_with_error(bad_sql: str, error: str, question: str, config: dict) -> str:
     """错误喂回 LLM 重新生成 SQL（阶段 2.1 自纠错）。
 
-    把执行报错信息 + 原 SQL + 问题 + schema/口径 喂回模型，让它修正。
+    Step 2.8 审计修复：纠错 prompt 带回首轮检索的口径/样例知识（旧版丢失知识上下文）。
     """
     table_structure = get_table_structure(config)
+
+    # Step 2.8：重新检索知识（口径/样例），确保纠错 prompt 有首轮同样的口径提示
+    knowledge_hint = ""
+    try:
+        from src.knowledge_retrieval import retrieve_knowledge, format_knowledge_for_prompt
+        knowledge = retrieve_knowledge(question, config)
+        knowledge_text = format_knowledge_for_prompt(knowledge)
+        if knowledge_text.strip():
+            knowledge_hint = f"\n\n## 业务口径与样例（必须遵守）\n{knowledge_text}"
+    except Exception:  # noqa: BLE001 — 检索失败不阻断纠错
+        pass
+
+    # Step 2.8：错误类型检测 + 定向修复提示
+    error_hint = ""
+    error_lower = error.lower()
+    if "unknown column" in error_lower or "no such column" in error_lower:
+        error_hint = "\n- 提示：列名不存在，检查表结构中的实际列名（注意别名和表前缀）"
+    elif "syntax" in error_lower or "parse" in error_lower:
+        error_hint = "\n- 提示：SQL 语法错误，检查关键字拼写和括号匹配"
+    elif "table" in error_lower and "doesn't exist" in error_lower:
+        error_hint = "\n- 提示：表不存在，检查表名拼写"
+    elif "division by zero" in error_lower:
+        error_hint = "\n- 提示：除零错误，用 NULLIF 或 CASE 保护分母"
+
     prompt = f"""下面的 SQL 执行报错了，请修正它，生成正确的 SQL。
 
 ## 原 SQL
@@ -339,11 +447,12 @@ def regenerate_sql_with_error(bad_sql: str, error: str, question: str, config: d
 
 ## 报错信息
 {error}
+{error_hint}
 
 ## 用户问题
 {question}
 
-{table_structure}
+{table_structure}{knowledge_hint}
 
 {'' if config.get('datasource_name') else BUSINESS_RULES}
 
@@ -408,6 +517,11 @@ def generate_insights(question: str, sql: str, results: list[dict], config: dict
 def generate_sql_multi_step(question: str, config: dict) -> dict:
     """多步推理（A1，对标 ThoughtSpot Spotter 3）。
 
+    Step 3.3 审计修复：
+    - 环比/同比/占比改单 SQL（窗口函数）路径，从 complex_keywords 移除
+    - 真多步问题改为 observe-revise：每步结果注入下一步生成 prompt
+    - 最终汇总用确定性代码而非 LLM 自由文本
+
     复杂问题分解为多步查询。
     例："对比华北和华东的销售额" → Step1: 查华北，Step2: 查华东，Step3: 对比
 
@@ -416,8 +530,9 @@ def generate_sql_multi_step(question: str, config: dict) -> dict:
     """
     import json as _json
 
-    # 检测复杂问题（含"对比/vs/差异/占比"等）
-    complex_keywords = ["对比", "比较", "vs", "差异", "差距", "环比", "同比", "占比", "排名变化"]
+    # Step 3.3：环比/同比/占比可单 SQL 解决（窗口函数），从 complex_keywords 移除
+    # 保留真正需要多步的关键词：对比/比较/vs/差异/差距/排名变化
+    complex_keywords = ["对比", "比较", "vs", "差异", "差距", "排名变化"]
     is_complex = any(kw in question for kw in complex_keywords)
 
     if not is_complex:
@@ -465,3 +580,67 @@ def generate_sql_multi_step(question: str, config: dict) -> dict:
             "is_complex": False,
             "final_analysis": "",
         }
+
+
+def aggregate_multi_step_results(question: str, steps_results: list[dict]) -> str:
+    """Step 3.3：多步推理确定性汇总（替代 LLM 自由文本）。
+
+    根据问题类型（对比/比较/vs/差异/差距/排名变化）执行确定性聚合：
+    - 对比类：提取各步骤的关键指标，计算差异
+    - 排名变化：比较排名顺序
+    - 其他：拼接各步骤结果摘要
+
+    Args:
+        question: 原始问题
+        steps_results: 各步骤执行结果，格式 [{"step": 1, "question": ..., "results": [...]}]
+
+    Returns:
+        确定性汇总文本
+    """
+    if not steps_results:
+        return ""
+
+    # 提取各步骤的结果摘要
+    summaries = []
+    for sr in steps_results:
+        step_num = sr.get("step", "?")
+        step_question = sr.get("question", "")
+        results = sr.get("results", [])
+        if not results:
+            summaries.append(f"步骤{step_num}（{step_question}）：无结果")
+            continue
+        # 提取第一行数据作为摘要（简化）
+        first_row = results[0] if results else {}
+        summary = f"步骤{step_num}（{step_question}）：{len(results)}行"
+        if first_row:
+            # 提取数值字段
+            numeric_fields = {k: v for k, v in first_row.items() if isinstance(v, (int, float))}
+            if numeric_fields:
+                summary += f"，首行：{numeric_fields}"
+        summaries.append(summary)
+
+    # 对比类问题：计算差异
+    if any(kw in question for kw in ["对比", "比较", "vs", "差异", "差距"]):
+        if len(steps_results) >= 2:
+            # 尝试提取数值并计算差异
+            first_results = steps_results[0].get("results", [])
+            second_results = steps_results[1].get("results", [])
+            if first_results and second_results:
+                first_row = first_results[0]
+                second_row = second_results[0]
+                # 找共同数值字段
+                common_numeric = {
+                    k: (first_row[k], second_row[k])
+                    for k in first_row.keys()
+                    if k in second_row and isinstance(first_row[k], (int, float)) and isinstance(second_row[k], (int, float))
+                }
+                if common_numeric:
+                    diff_parts = []
+                    for field, (v1, v2) in common_numeric.items():
+                        diff = v1 - v2
+                        diff_parts.append(f"{field}: {v1} vs {v2} (差异 {diff:+.2f})")
+                    if diff_parts:
+                        return " | ".join(summaries) + f"\n对比：{'; '.join(diff_parts)}"
+
+    # 默认：拼接摘要
+    return " | ".join(summaries)

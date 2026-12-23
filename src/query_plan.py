@@ -178,12 +178,8 @@ def build_query_plan(question: str, datasource: str | None = None, model: dict |
 
     if "排名" in question and sort_direction is None:
         ambiguities.append({"type": "ranking_direction_unspecified", "message": "请明确按高到低还是低到高；若业务默认降序，需在语义契约中显式配置。"})
-    if sort_direction is not None:
-        # The governed compiler does not emit ORDER BY (query_compiler.py has no
-        # sort support). A sorted request cannot be answered by the governed
-        # path; bypass to the LLM rather than returning unsorted data that
-        # silently ignores 最高/最低/升序/降序.
-        ambiguities.append({"type": "ranking_order_not_supported", "message": "治理链路不支持排序，改由 LLM 生成带 ORDER BY 的 SQL。"})
+    # Step 2.4 审计修复：compiler 已支持 ORDER BY/LIMIT，移除 ranking_order_not_supported bypass。
+    # 排序方向明确时（最高/最低/升序/降序）治理链路可编译带 ORDER BY 的 SQL。
     ambiguities.extend(grain_findings)
 
     return {
@@ -211,3 +207,25 @@ def build_query_plan(question: str, datasource: str | None = None, model: dict |
         "trusted_for_execution": False,
         "semantic_version": semantic.get("version", "unknown"),
     }
+
+
+def derive_drill_level(dimension_name: str, model: dict[str, Any]) -> str | None:
+    """文章启示吸收 Phase 2.1：从 hierarchy 声明推导 drill 下一层级（泛化，不硬编码）。
+
+    返回 dimension_name 的子维度名（hierarchy.parent == dimension_name 的维度）。
+    例：region → city → store（city.parent=region、store.parent=city）。
+    无子维度（最细粒度）或未声明 hierarchy → None（drill 回退 LLM 路径兑底）。
+
+    鲁棒：model/dimension_name 非法或 hierarchy 畸形 → None（不崩溃）。
+    """
+    if not dimension_name or not isinstance(model, dict):
+        return None
+    for dim in model.get("dimensions", []):
+        if not isinstance(dim, dict):
+            continue
+        h = dim.get("hierarchy")
+        if isinstance(h, dict) and h.get("parent") == dimension_name:
+            child = dim.get("name")
+            if isinstance(child, str) and child:
+                return child
+    return None

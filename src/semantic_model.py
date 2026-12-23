@@ -22,17 +22,53 @@ def load_semantic_model(path: Path | str = _DEFAULT_MODEL) -> dict[str, Any]:
     model.setdefault("status", "draft")
     model.setdefault("owner", "")
     model.setdefault("updated_at", "")
-    model.setdefault("effective_from", "")
-    model.setdefault("effective_to", None)
+    # Step 3.7 审计修复：删除 effective_from/to setdefault（R4=B 确认：双时态字段在、机制不在）
     model.setdefault("synonyms", {})
     model.setdefault("default_filters", [])
     model.setdefault("access_tags", {})
-    for key in ("metrics", "dimensions", "relationships"):
+    for key in ("metrics", "dimensions", "relationships", "objects"):
         if not isinstance(model.get(key, []), list):
             raise ValueError(f"semantic model '{key}' must be a list")
     model["metrics"] = model.get("metrics", [])
     model["dimensions"] = model.get("dimensions", [])
     model["relationships"] = model.get("relationships", [])
+    # 文章启示吸收 Phase 0：objects 层（Object/Property/Link + source_mapping）。
+    # 全字段可选——无 objects 的旧 YAML 保持有效（向后兼容）。
+    model["objects"] = model.get("objects", [])
+    # 文章启示吸收 Phase 0：time_dimension（指标时间契约）/ hierarchy（维度层级）
+    # 为可选字段。鲁棒性分层：
+    #   - 缺省（None）= 合法「未配置」→ 消费点降级兑底（grain 仍 bypass / drill 回退 LLM）；
+    #   - 畸形（非 dict / 缺必填子键）= 配置 bug → loader fail loudly（ValueError），
+    #     避免静默接受后在消费点 AttributeError 崩溃。
+    for metric in model["metrics"]:
+        if not isinstance(metric, dict):
+            continue
+        metric.setdefault("time_dimension", None)
+        td = metric["time_dimension"]
+        if td is not None:
+            if not isinstance(td, dict):
+                raise ValueError(
+                    f"metric '{metric.get('name')}' time_dimension must be a mapping or null, "
+                    f"got {type(td).__name__}"
+                )
+            if not td.get("field"):
+                raise ValueError(f"metric '{metric.get('name')}' time_dimension missing required 'field'")
+    for dimension in model["dimensions"]:
+        if not isinstance(dimension, dict):
+            continue
+        dimension.setdefault("hierarchy", None)
+        h = dimension["hierarchy"]
+        if h is not None:
+            if not isinstance(h, dict):
+                raise ValueError(
+                    f"dimension '{dimension.get('name')}' hierarchy must be a mapping or null, "
+                    f"got {type(h).__name__}"
+                )
+            if not h.get("parent"):
+                raise ValueError(f"dimension '{dimension.get('name')}' hierarchy missing required 'parent'")
+    for obj in model["objects"]:
+        if isinstance(obj, dict) and not obj.get("name"):
+            raise ValueError("semantic model object missing required 'name'")
     return model
 
 
@@ -74,18 +110,41 @@ def semantic_version(model: dict[str, Any]) -> str:
     return str(model.get("version", "unknown"))
 
 
-def match_verified_queries(question: str, model_version: str | None = None) -> list[dict[str, Any]]:
-    """返回词项重合度排序的已验证查询；仅 approved 条目可作为可复用查询。"""
-    tokens = {token.casefold() for token in question.split() if token.strip()}
+def _char_ngrams(text: str, n: int = 2) -> set[str]:
+    """字符 n-gram（中文相似度计算）。
+
+    修复（审计 P0）：旧版用 question.split() 分词，中文无空格→整句变单 token→永不命中。
+    字符 2-gram 对中文友好："总销售额" → {"总销", "销售", "售额"}。
+    """
+    text = text.casefold().strip()
+    if len(text) < n:
+        return {text} if text else set()
+    return {text[i:i + n] for i in range(len(text) - n + 1)}
+
+
+def match_verified_queries(question: str, model_version: str | None = None,
+                           top_k: int = 3) -> list[dict[str, Any]]:
+    """返回字符 n-gram 相似度排序的已验证查询；仅 approved 条目可作为可复用查询。
+
+    修复（审计 P0）：中文分词从 question.split()（永不命中）改为字符 2-gram Jaccard 相似度。
+    """
+    q_ngrams = _char_ngrams(question)
+    if not q_ngrams:
+        return []
     ranked = []
     for entry in load_verified_queries():
         if entry.get("status") not in {"approved", "draft"}:
             continue
         if model_version and entry.get("model_version") != model_version:
             continue
-        text = " ".join([entry.get("question", ""), *entry.get("tags", [])]).casefold()
-        score = sum(1 for token in tokens if token in text)
-        if score:
+        text = " ".join([entry.get("question", ""), *entry.get("tags", [])])
+        e_ngrams = _char_ngrams(text)
+        if not e_ngrams:
+            continue
+        # Jaccard 相似度
+        overlap = len(q_ngrams & e_ngrams)
+        score = overlap / max(len(q_ngrams), len(e_ngrams))
+        if score > 0:
             ranked.append((score, entry))
     ranked.sort(key=lambda item: item[0], reverse=True)
-    return [entry for _, entry in ranked]
+    return [entry for _, entry in ranked[:top_k]]

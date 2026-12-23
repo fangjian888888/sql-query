@@ -11,9 +11,13 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from src.query_filter import FilterError, build_fact_predicates, validate_user_filters
+from src.sql_dialect import time_dim_expr
 from src.sql_policy import SQLPolicyError, validate_readonly_sql
 
 _ALLOWED_JOIN_TYPES = {"left", "inner"}
+
+# 时间粒度聚合的内部列别名（CTE 内 GROUP BY 键，外层 SELECT 重命名为 grain 名）。
+_TIME_KEY_ALIAS = "__time_key__"
 
 
 def _refuse(reason_code: str, message: str, **details: Any) -> dict[str, Any]:
@@ -37,16 +41,22 @@ def _display_is_plain_column(column: Any) -> bool:
     )
 
 
-def _fact_cte(index: int, fact: dict[str, Any], keys: list[tuple[str, str]], user_predicates: list[str]) -> str:
+def _fact_cte(index: int, fact: dict[str, Any], keys: list[tuple[str, str]], user_predicates: list[str], time_expr: str | None = None) -> str:
     select_parts = [f"{column} AS `{dimension}_key`" for dimension, column in keys]
+    if time_expr:
+        # 文章启示吸收 Phase 1：时间粒度聚合（time_dim_expr 展开，如 DATE_FORMAT(order_date,'%Y-%m')）。
+        select_parts.append(f"{time_expr} AS `{_TIME_KEY_ALIAS}`")
     select_parts.append(f"{fact['expression']} AS `{fact['metric']}`")
     sql = f"SELECT {', '.join(select_parts)} FROM {fact['fact_table']}"
     conditions = [f"({condition})" for condition in (fact.get("default_filters") or [])]
     conditions.extend(f"({predicate})" for predicate in user_predicates)
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
-    if keys:
-        sql += " GROUP BY " + ", ".join(column for _, column in keys)
+    group_cols = [column for _, column in keys]
+    if time_expr:
+        group_cols.append(time_expr)
+    if group_cols:
+        sql += " GROUP BY " + ", ".join(group_cols)
     return sql
 
 
@@ -153,10 +163,28 @@ def compile_recipe(
             )
         display_columns[dimension] = raw
 
+    # 文章启示吸收 Phase 1：时间粒度聚合（time_grain recipe 字段）。
+    # 泛化：时间表达式由 time_dim_expr 按方言展开（field 来自指标 time_dimension 契约）；
+    # 鲁棒：仅单事实支持（多事实时间对齐是结构决策，v1 拒绝而非静默错）；grain 白名单防注入。
+    time_grain = recipe.get("time_grain") or {}
+    time_expr: str | None = None
+    if time_grain:
+        if len(facts) > 1:
+            return _refuse(
+                "time_grain_multi_fact_unsupported",
+                "时间粒度聚合暂仅支持单事实；多事实时间对齐须单独审核。",
+            )
+        tg_field = time_grain.get("field")
+        tg_grain = time_grain.get("grain")
+        if not isinstance(tg_field, str) or not tg_field or tg_grain not in ("month", "week", "quarter", "day", "year"):
+            return _refuse("time_grain_invalid", f"时间粒度契约非法：{time_grain!r}")
+        db_type = (config or {}).get("database", {}).get("db_type", "mysql")
+        time_expr = time_dim_expr(db_type, tg_grain, tg_field)
+
     # Build one CTE per fact.
     ctes = []
     for index, fact in enumerate(facts):
-        ctes.append(_fact_cte(index, fact, fact_keys[index], fact_predicates[index]))
+        ctes.append(_fact_cte(index, fact, fact_keys[index], fact_predicates[index], time_expr=time_expr))
 
     base_index = 0
     base_alias = "t0"
@@ -190,6 +218,10 @@ def compile_recipe(
     for index, fact in enumerate(facts):
         select_parts.append(f"t{index}.`{fact['metric']}`")
 
+    # 时间粒度列：从 base CTE 选出（别名 = grain 名，如 month）。
+    if time_expr:
+        select_parts.insert(0, f"{base_alias}.`{_TIME_KEY_ALIAS}` AS `{time_grain['grain']}`")
+
     body = f"SELECT {', '.join(select_parts)} FROM agg_0 AS {base_alias}"
     body += (" " + " ".join(join_clauses)) if join_clauses else ""
     body += (" " + " ".join(dimension_joins)) if dimension_joins else ""
@@ -198,6 +230,20 @@ def compile_recipe(
         sql = "WITH " + ", ".join(f"agg_{i} AS ({content})" for i, content in enumerate(ctes)) + " " + body
     else:  # pragma: no cover - facts is never empty here
         sql = body
+
+    # Step 2.4：ORDER BY / LIMIT 编译（审计修复：旧版无排序支持→ranking/Top-N 全 bypass）
+    order_by = recipe.get("order_by")
+    limit = recipe.get("limit")
+    if order_by and facts:
+        # 按第一个指标列排序（排名类问题的常见模式）
+        metric_col = f"`{facts[0]['metric']}`"
+        direction = "ASC" if order_by == "asc" else "DESC"
+        sql += f" ORDER BY {metric_col} {direction}"
+    if limit:
+        try:
+            sql += f" LIMIT {int(limit)}"
+        except (ValueError, TypeError):
+            pass  # 非法 limit 忽略（策略层兖底）
 
     result: dict[str, Any] = {"ok": True, "sql": sql, "dialect": "mysql", "join_type": join_type}
     if config is not None:

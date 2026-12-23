@@ -122,3 +122,26 @@ def test_approved_metric_releases_governed_sql(tmp_path, monkeypatch):
     result = try_governed_sql("各门店销售额", "practice", load_config(), store=store)
     assert result is not None
     assert result.get("sql", "").upper().startswith("WITH")  # 治理编译器结构
+
+
+# --- 文章启示吸收 Phase 1：time_dimension 解除 grain bypass ---
+
+def test_time_grain_with_contract_returns_governed_sql(tmp_path):
+    """grain + time_dimension 契约 → governed 不再 bypass，SQL 含时间分组（真实模型）。"""
+    from src.semantic_model import load_semantic_model, semantic_version
+    store = ApprovalStore(path=tmp_path / "approvals.sqlite3")
+    store.record_metric_decision("practice", "sales_amount", semantic_version(load_semantic_model()),
+                                 "tester", "approved", evidence="unit-test")
+    result = try_governed_sql("每月销售额", "practice", load_config(), store=store)
+    assert result is not None, "有 time_dimension 契约时 grain 问题不应 bypass"
+    sql = result["sql"]
+    assert "GROUP BY DATE_FORMAT(order_date, '%Y-%m')" in sql
+    assert "AS `month`" in sql
+
+
+def test_time_grain_without_contract_bypasses(tmp_path, monkeypatch):
+    """grain + 指标无 time_dimension → 仍 bypass（兜底，不静默错）。"""
+    monkeypatch.setattr("src.knowledge_retrieval.load_semantic_layer",
+                        lambda datasource=None, path=None: SUPPLIER_MODEL)
+    store = _store_with(tmp_path, ["purchase_amount"])
+    assert try_governed_sql("每月采购额", "supplier", load_config(), store=store) is None

@@ -72,3 +72,22 @@ semantic_model:
       to: purchase_orders.purchase_order_id
       type: many_to_one
       join_sql: supplier_payments JOIN purchase_orders ON supplier_payments.purchase_order_id = purchase_orders.purchase_order_id
+  # 文章启示吸收 Phase 0：objects 层（与 practice 对称；跨库实体 supplier 双库声明）。
+  objects:
+    - name: supplier
+      display_name: 供应商
+      datasource: supplier
+      table: suppliers
+      properties: [supplier]
+      links: []
+      source_mapping: {practice: suppliers, supplier: suppliers}
+    - name: purchase_order
+      display_name: 采购订单
+      datasource: supplier
+      table: purchase_orders
+      properties: []
+      links:
+      - to: supplier
+        type: many_to_one
+        via: purchase_orders.supplier_id = suppliers.supplier_id
+      source_mapping: {supplier: purchase_orders}
