@@ -127,6 +127,7 @@ semantic_model:
     fact_table: reviews
     expression: COUNT(*)
     grain: review
+    time_dimension: {field: review_date, default_grain: month}
     allowed_dimensions:
     - category
     - customer
@@ -147,6 +148,7 @@ semantic_model:
     fact_table: reviews
     expression: AVG(reviews.rating)
     grain: review
+    time_dimension: {field: review_date, default_grain: month}
     allowed_dimensions:
     - category
     - customer
@@ -186,6 +188,7 @@ semantic_model:
     fact_table: payments
     expression: COUNT(DISTINCT payments.payment_id)
     grain: payment
+    time_dimension: {field: payment_date, default_grain: month}
     allowed_dimensions:
     - payment_method
     - month
