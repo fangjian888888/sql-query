@@ -1282,7 +1282,7 @@ def admin_save_datasource(payload: dict, claims: dict = Depends(_admin_claims)):
     if not isinstance(raw, dict):
         raise HTTPException(400, "缺少连接参数")
     settings = {k: raw.get(k) for k in ("db_type", "host", "port", "user", "database")}
-    if settings["db_type"] not in ("mysql", "postgres") or type(settings["port"]) is not int or not 1 <= settings["port"] <= 65535:
+    if settings["db_type"] not in ("mysql", "postgres", "oracle", "kingbase", "dameng") or type(settings["port"]) is not int or not 1 <= settings["port"] <= 65535:
         raise HTTPException(400, "数据库类型或端口不正确")
     if not all(isinstance(settings[k], str) and settings[k].strip() for k in ("host", "user", "database")):
         raise HTTPException(400, "主机、用户名和数据库名不能为空")

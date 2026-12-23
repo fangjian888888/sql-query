@@ -98,7 +98,7 @@ dialog.wide{width:min(760px,94%)}.mono{font-family:ui-monospace,Menlo,monospace;
     <h2 id="editorTitle"></h2><p id="editorHint"></p>
     <div class="fields">
       <label>数据源名称<input name="name" required pattern="[A-Za-z0-9_\-]+" placeholder="字母、数字、下划线或短横线"></label>
-      <label>数据库类型<select name="db_type"><option value="mysql">MySQL</option><option value="postgres">PostgreSQL</option></select></label>
+      <label>数据库类型<select name="db_type" id="ds-db-type"><option value="mysql">MySQL</option><option value="postgres">PostgreSQL</option><option value="oracle">Oracle</option><option value="kingbase">金仓 KingbaseES</option><option value="dameng">达梦 DM8</option></select></label>
       <label>主机地址<input name="host" required placeholder="db.example.com"></label>
       <label>端口<input name="port" type="number" min="1" max="65535" required value="3306"></label>
       <label>数据库 / Schema<input name="database" required></label>
@@ -301,7 +301,7 @@ function node(tag, text, className = '') {
   el.textContent = text; el.className = className;
   return el;
 }
-const dbType = config => config.db_type === 'postgres' ? 'PostgreSQL' : 'MySQL';
+const dbType = config => ({mysql:'MySQL', postgres:'PostgreSQL', oracle:'Oracle', kingbase:'金仓 KingbaseES', dameng:'达梦 DM8'}[config.db_type] || 'MySQL');
 const configManaged = () => current?.managed_by === 'config';
 function renderSources() {
   $('count').textContent = sources.length;
@@ -714,7 +714,8 @@ function openEditor(source) {
 $('add').onclick = () => openEditor(null);
 $('edit').onclick = () => openEditor(current);
 $('credential').onchange = credentialMode;
-fields.db_type.onchange = () => { fields.port.value = fields.db_type.value === 'postgres' ? 5432 : 3306; };
+const DS_PORTS = {mysql:3306, postgres:5432, oracle:1521, kingbase:54321, dameng:5236};
+fields.db_type.onchange = () => { fields.port.value = DS_PORTS[fields.db_type.value] || 3306; };
 $('cancel').onclick = () => editor.close();
 editor.oncancel = event => { if (busy) event.preventDefault(); };
 editor.onclose = () => { form.reset(); editing = null; };

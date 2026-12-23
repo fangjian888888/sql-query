@@ -408,3 +408,68 @@ def test_key_domain_overlap_low_ratio_unlikely(monkeypatch):
     _patch_probe_db(monkeypatch, list(range(1, 11)), list(range(100, 120)))
     result = probe_key_domain_overlap({}, "a", "id", {}, "b", "id")
     assert result["verdict_hint"] == "unlikely"
+
+
+# ---------------------------------------------------------------------------
+# 异构方言游标适配（Oracle / 达梦元组游标转 dict）
+# ---------------------------------------------------------------------------
+
+class _FakeDictCursor:
+    """模拟游标：fetchall 返回预设行，description 提供列名。"""
+
+    def __init__(self, rows, description=None):
+        self._rows = rows
+        self.description = description or []
+
+    def fetchall(self):
+        return self._rows
+
+
+def test_fetch_rows_as_dicts_dict_cursor():
+    """字典游标（MySQL/PG）直接返回 dict 列表。"""
+    from src.cross_query import _fetch_rows_as_dicts
+    rows = [{"a": 1, "b": 2}, {"a": 3, "b": 4}]
+    cur = _FakeDictCursor(rows)
+    assert _fetch_rows_as_dicts(cur) == rows
+
+
+def test_fetch_rows_as_dicts_tuple_cursor():
+    """元组游标（Oracle/达梦）用 description 转 dict。"""
+    from src.cross_query import _fetch_rows_as_dicts
+    rows = [("S001", 1000.0), ("S002", 2000.0)]
+    description = [("SUPPLIER_KEY",), ("SALES_AMOUNT",)]
+    cur = _FakeDictCursor(rows, description)
+    result = _fetch_rows_as_dicts(cur)
+    assert result == [
+        {"SUPPLIER_KEY": "S001", "SALES_AMOUNT": 1000.0},
+        {"SUPPLIER_KEY": "S002", "SALES_AMOUNT": 2000.0},
+    ]
+
+
+def test_fetch_rows_as_dicts_empty():
+    """空结果返回空列表。"""
+    from src.cross_query import _fetch_rows_as_dicts
+    cur = _FakeDictCursor([])
+    assert _fetch_rows_as_dicts(cur) == []
+
+
+def test_join_aggregations_heterogeneous_dialects():
+    """异构跨库合并：不同方言的聚合结果（已转 dict）能正确合并。
+
+    验证 join_aggregations 与方言无关（各库聚合为统一格式后合并）。
+    """
+    # 模拟 MySQL 库（小写列名）和 Oracle 库（大写列名）的聚合结果
+    # 经 _fetch_rows_as_dicts 转换后都是 dict，join_aggregations 按 {dim}_key 合并
+    results = {
+        "mysql_ds": [
+            {"region_key": "华北", "sales_amount": 1000.0},
+            {"region_key": "华东", "sales_amount": 2000.0},
+        ],
+        "oracle_ds": [
+            {"region_key": "华北", "purchase_amount": 500.0},
+        ],
+    }
+    merged = join_aggregations(results, ["region"], "SUM")
+    north = next(r for r in merged if r["region_key"] == "华北")
+    assert north["sales_amount"] == 1000.0
+    assert north["purchase_amount"] == 500.0

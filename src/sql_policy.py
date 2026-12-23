@@ -63,10 +63,12 @@ class SQLPolicy:
 
 def _dialect(config: dict) -> str:
     db_type = config.get("database", {}).get("db_type", "mysql").lower()
-    mapping = {"mysql": "mysql", "postgres": "postgres", "postgresql": "postgres"}
-    if db_type not in mapping:
-        raise SQLPolicyError(f"Unsupported SQL dialect: {db_type}")
-    return mapping[db_type]
+    # 方言映射委托 sql_dialect（金仓→postgres，达梦→oracle）
+    from src.sql_dialect import get_sqlglot_dialect
+    try:
+        return get_sqlglot_dialect(db_type)
+    except ValueError as exc:
+        raise SQLPolicyError(f"Unsupported SQL dialect: {db_type}") from exc
 
 
 def validate_readonly_sql(sql: str, config: dict) -> str:
@@ -75,6 +77,10 @@ def validate_readonly_sql(sql: str, config: dict) -> str:
         raise SQLPolicyError("SQL must be a non-empty string")
 
     dialect = _dialect(config)
+    # 函数白名单按方言隔离（金仓→PG 函数，达梦→Oracle 函数）
+    from src.sql_dialect import get_builtin_functions
+    _db_type = config.get("database", {}).get("db_type", "mysql").lower()
+    allowed_funcs = get_builtin_functions(_db_type)
     try:
         statements = sqlglot.parse(sql, read=dialect)
     except Exception as exc:  # parser errors are security failures
@@ -110,7 +116,7 @@ def validate_readonly_sql(sql: str, config: dict) -> str:
         name = (function.name or "").upper()
         if name in forbidden_functions:
             raise SQLPolicyError(f"Function {name} is not allowed")
-        if name not in KNOWN_BUILTIN_FUNCTIONS:
+        if name not in allowed_funcs:
             raise SQLPolicyError(f"Unknown function {name} is not allowed")
 
     if config.get("datasource_name"):

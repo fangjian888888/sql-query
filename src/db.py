@@ -66,7 +66,10 @@ def get_connection(config: dict, cursor_class=None, tuple_cursor: bool = False):
             cursor_factory=cursor_class,
         )
     else:
-        raise ValueError(f"不支持的 db_type: {db_type}（支持 mysql / postgres）")
+        # 国产数据库（Oracle / 金仓 / 达梦）：委托方言抽象层
+        # 金仓复用 postgres（PG 内核），达梦/Oracle 复用 oracle 方言
+        from src.sql_dialect import connect as dialect_connect
+        return dialect_connect(db_type, db, cursor_class=cursor_class, tuple_cursor=tuple_cursor)
 
 
 def get_tuple_connection(config: dict):
@@ -81,9 +84,9 @@ def get_tuple_connection(config: dict):
     方言校验与转发，因此不会在缺少可选驱动时提前报错。
     """
     db_type = config["database"].get("db_type", "mysql")
-    if db_type not in ("mysql", "postgres"):
+    if db_type not in ("mysql", "postgres", "oracle", "kingbase", "dameng"):
         # fail-closed：未知方言不得静默走 MySQL 分支
-        raise ValueError(f"不支持的 db_type: {db_type}（支持 mysql / postgres）")
+        raise ValueError(f"不支持的 db_type: {db_type}（支持 mysql / postgres / oracle / kingbase / dameng）")
     return get_connection(config, tuple_cursor=True)
 
 
@@ -126,7 +129,8 @@ def fetch_schema_rows(config: dict, allowed_tables: list[str] | None = None):
     conn = get_tuple_connection(config)
     try:
         with conn.cursor() as cur:
-            if db_type == "postgres":
+            if db_type in ("postgres", "kingbase"):
+                # PostgreSQL / 金仓（PG 内核，复用 pg_class/pg_attribute）
                 cur.execute(
                     "SELECT c.relname, obj_description(c.oid, 'pg_class') "
                     "FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid "
@@ -141,7 +145,15 @@ def fetch_schema_rows(config: dict, allowed_tables: list[str] | None = None):
                     "WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 "
                     "ORDER BY c.relname, a.attnum"
                 )
+            elif db_type in ("oracle", "dameng"):
+                # Oracle / 达梦（ALL_TABLES / ALL_TAB_COLUMNS，Oracle 兼容）
+                from src.sql_dialect import schema_queries
+                (tables_sql, columns_sql), params = schema_queries(db_type, db.get("database", ""))
+                cur.execute(tables_sql, params)
+                tables = _pair_rows(cur.fetchall())
+                cur.execute(columns_sql, params)
             else:
+                # MySQL
                 cur.execute(
                     "SELECT TABLE_NAME, TABLE_COMMENT FROM information_schema.TABLES "
                     "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME",
@@ -182,7 +194,8 @@ def fetch_declared_foreign_keys(config: dict) -> list[dict[str, str]]:
     conn = get_tuple_connection({"database": db})
     try:
         with conn.cursor() as cur:
-            if db_type == "postgres":
+            if db_type in ("postgres", "kingbase"):
+                # PostgreSQL / 金仓（pg_constraint）
                 cur.execute(
                     "SELECT con.conname, c.relname, a.attname, frel.relname, fa.attname "
                     "FROM pg_constraint con "
@@ -193,7 +206,13 @@ def fetch_declared_foreign_keys(config: dict) -> list[dict[str, str]]:
                     "JOIN pg_namespace n ON n.oid = c.relnamespace "
                     "WHERE con.contype = 'f' AND n.nspname = 'public'"
                 )
+            elif db_type in ("oracle", "dameng"):
+                # Oracle / 达梦（ALL_CONSTRAINTS / ALL_CONS_COLUMNS，Oracle 兼容）
+                from src.sql_dialect import foreign_key_query
+                fk_sql, _ = foreign_key_query(db_type)
+                cur.execute(fk_sql, (db.get("database", "").upper(),))
             else:
+                # MySQL
                 cur.execute(
                     "SELECT kcu.CONSTRAINT_NAME, kcu.TABLE_NAME, kcu.COLUMN_NAME, "
                     "kcu.REFERENCED_TABLE_NAME, kcu.REFERENCED_COLUMN_NAME "

@@ -479,19 +479,14 @@ class MultiDatasourceExecutor:
         max_rows = int(self.config.get("sql_policy", {}).get("max_rows", 1000))
         sql = enforce_row_limit(sql, {"database": {"db_type": dialect}}, max_rows=max_rows)
 
-        # 执行（异构方言）
-        if dialect == "postgres":
-            from psycopg2.extras import RealDictCursor
-
-            conn = get_connection({"database": ds_config}, cursor_class=RealDictCursor)
-        else:
-            import pymysql
-
-            conn = get_connection({"database": ds_config}, cursor_class=pymysql.cursors.DictCursor)
+        # 执行（异构方言：MySQL/PG 字典游标，Oracle/达梦元组游标转 dict）
+        from src.sql_dialect import connect as dialect_connect, dict_cursor_class
+        cursor_cls = dict_cursor_class(dialect)  # MySQL→DictCursor, PG→RealDictCursor, Oracle/达梦→None
+        conn = dialect_connect(dialect, ds_config, cursor_class=cursor_cls)
         try:
             with conn.cursor() as cur:
                 cur.execute(sql)
-                rows = cur.fetchall()
+                rows = _fetch_rows_as_dicts(cur)
                 return [_row_to_dict(row) for row in rows]
         finally:
             conn.close()
@@ -502,6 +497,21 @@ class MultiDatasourceExecutor:
         for step in plan.steps:
             results[step.datasource] = self.execute_aggregation(step)
         return results
+
+
+def _fetch_rows_as_dicts(cur) -> list[dict]:
+    """把游标结果统一为 dict 列表（异构方言兼容）。
+
+    MySQL/PG 字典游标直接返回 dict；Oracle/达梦元组游标用 cursor.description 转 dict。
+    """
+    rows = cur.fetchall()
+    if not rows:
+        return []
+    if isinstance(rows[0], dict):
+        return list(rows)
+    # Oracle/达梦：元组游标，用 description 获取列名
+    cols = [d[0] for d in cur.description]
+    return [dict(zip(cols, row)) for row in rows]
 
 
 def _row_to_dict(row: dict) -> dict:

@@ -214,7 +214,7 @@ def test_get_tuple_connection_rejects_unknown_db_type(monkeypatch):
     monkeypatch.setattr(db_mod, "get_connection", _fake_get_connection)
 
     with pytest.raises(ValueError):
-        db_mod.get_tuple_connection({"database": {"db_type": "oracle"}})
+        db_mod.get_tuple_connection({"database": {"db_type": "sqlite"}})
     assert not called, "未知方言不得触达连接层"
 
 

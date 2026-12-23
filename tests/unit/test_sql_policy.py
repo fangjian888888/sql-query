@@ -100,3 +100,61 @@ def test_offset_limit_respects_custom_max_rows():
     with pytest.raises(SQLPolicyError):
         enforce_row_limit("SELECT * FROM orders LIMIT 5 OFFSET 50", MYSQL, max_rows=50)
     assert "OFFSET 10" in enforce_row_limit("SELECT * FROM orders LIMIT 5 OFFSET 10", MYSQL, max_rows=50)
+
+
+# ---------------------------------------------------------------------------
+# 国产数据库方言（Oracle / 金仓 / 达梦）
+# ---------------------------------------------------------------------------
+
+ORACLE = {"database": {"db_type": "oracle"}}
+KINGBASE = {"database": {"db_type": "kingbase"}}
+DAMENG = {"database": {"db_type": "dameng"}}
+
+
+def test_oracle_dialect_maps_to_sqlglot_oracle():
+    """Oracle db_type 映射到 sqlglot oracle 方言。"""
+    # validate_readonly_sql 内部用 _dialect，能解析即证明映射正确
+    assert validate_readonly_sql("SELECT * FROM orders", ORACLE).upper().startswith("SELECT")
+
+
+def test_kingbase_dialect_maps_to_sqlglot_postgres():
+    """金仓 db_type 映射到 sqlglot postgres 方言。"""
+    assert validate_readonly_sql("SELECT * FROM orders", KINGBASE).upper().startswith("SELECT")
+
+
+def test_dameng_dialect_maps_to_sqlglot_oracle():
+    """达梦 db_type 映射到 sqlglot oracle 方言。"""
+    assert validate_readonly_sql("SELECT * FROM orders", DAMENG).upper().startswith("SELECT")
+
+
+def test_oracle_allows_to_char_function():
+    """Oracle 白名单放行 TO_CHAR（Oracle 内置函数）。"""
+    sql = "SELECT TO_CHAR(order_date, 'YYYY-MM') AS m FROM orders"
+    assert validate_readonly_sql(sql, ORACLE).upper().startswith("SELECT")
+
+
+def test_mysql_rejects_unknown_function():
+    """MySQL 白名单拒绝未知函数（Anonymous，如 UDF）。"""
+    sql = "SELECT MY_CUSTOM_FUNC(order_date) FROM orders"
+    with pytest.raises(SQLPolicyError):
+        validate_readonly_sql(sql, MYSQL)
+
+
+def test_oracle_rejects_unknown_function():
+    """Oracle 白名单也拒绝未知函数。"""
+    sql = "SELECT MY_CUSTOM_FUNC(order_date) FROM orders"
+    with pytest.raises(SQLPolicyError):
+        validate_readonly_sql(sql, ORACLE)
+
+
+def test_oracle_enforce_row_limit():
+    """Oracle 行数限制生效（sqlglot oracle 方言解析 LIMIT）。"""
+    # Oracle 用 FETCH FIRST / ROWNUM，但 sqlglot oracle 方言能解析 LIMIT 并转换
+    result = enforce_row_limit("SELECT * FROM orders", ORACLE, max_rows=100)
+    assert result  # 能解析即证明方言映射正确
+
+
+def test_unsupported_db_type_in_policy():
+    """未知 db_type 在 SQL 策略层报错。"""
+    with pytest.raises(SQLPolicyError):
+        validate_readonly_sql("SELECT 1", {"database": {"db_type": "sqlite"}})

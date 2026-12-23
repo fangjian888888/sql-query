@@ -33,7 +33,7 @@ class DatasourceRegistry:
     def put(self, name: str, config: dict[str, Any], *, enabled: bool = True, is_default: bool = False) -> None:
         if not name or len(name) > 64 or not all(c.isalnum() or c in "-_" for c in name):
             raise ValueError("datasource name must use letters, digits, '-' or '_'")
-        if config.get("db_type", "mysql") not in {"mysql", "postgres"}:
+        if config.get("db_type", "mysql") not in {"mysql", "postgres", "oracle", "kingbase", "dameng"}:
             raise ValueError("unsupported db_type")
         for key in ("host", "port", "user", "database"):
             if not config.get(key):

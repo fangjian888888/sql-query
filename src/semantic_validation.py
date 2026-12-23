@@ -7,8 +7,11 @@ import re
 _ALLOWED_CARDINALITIES = {"one_to_one", "one_to_many", "many_to_one", "many_to_many"}
 
 # SQL 函数名（表达式校验时剥离 FUNC( 形式，避免误判为列引用）。
-# 覆盖 MySQL/PG 常用日期/字符串/聚合函数；未收录的新函数会导致误报，
+# 覆盖 MySQL/PG/Oracle 常用日期/字符串/聚合函数；未收录的新函数会导致误报，
 # 可按需扩充（与 sql_policy 的函数白名单教训一致）。
+# 多方言：合并三方言白名单（金仓→PG，达梦→Oracle），确保各方言函数都被覆盖。
+from src.sql_dialect import MYSQL_FUNCTIONS, POSTGRES_FUNCTIONS, ORACLE_FUNCTIONS
+
 _SQL_FUNCTION_NAMES = {
     "DATE_FORMAT", "DATE", "YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR",
     "CONCAT", "CONCAT_WS", "SUBSTRING", "SUBSTR", "TRIM", "UPPER", "LOWER",
@@ -16,7 +19,7 @@ _SQL_FUNCTION_NAMES = {
     "EXTRACT", "UNIX_TIMESTAMP", "FROM_UNIXTIME", "STR_TO_DATE", "LAST_DAY",
     "SUM", "COUNT", "AVG", "MIN", "MAX", "ROUND", "ABS", "CEIL", "FLOOR",
     "IFNULL", "NULLIF", "COALESCE", "IF", "CASE", "CAST", "GREATEST", "LEAST",
-}
+} | MYSQL_FUNCTIONS | POSTGRES_FUNCTIONS | ORACLE_FUNCTIONS
 
 # 其他非列关键字（不作为列名校验）。
 _SQL_KEYWORDS = {"AS", "AND", "OR", "NOT", "NULL", "WHEN", "THEN", "ELSE", "END"}

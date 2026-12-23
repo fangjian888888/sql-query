@@ -13,6 +13,8 @@ from typing import Any
 import pymysql
 import requests
 
+from src.sql_dialect import get_dialect_display
+
 # ============================================================
 # 业务口径（阶段 1 MVP 写死；阶段 3 接 graphiti 动态检索）
 # 这些是练习库故意埋的"坑"，测模型能否理解
@@ -88,13 +90,18 @@ def get_semantic_rules(config: dict) -> str:
     def _dim_expr(name: str, fallback: str) -> str:
         return (dims.get(name) or {}).get("column") or fallback
 
+    # 时间维度表达式按方言生成（金仓→PG，达梦/Oracle→Oracle）
+    from src.sql_dialect import time_dim_expr
+    _db_type = config.get("database", {}).get("db_type", "mysql")
     # 先提取到局部变量：f-string 表达式内不能写反斜杠转义
-    month_expr = _dim_expr("month", "DATE_FORMAT(order_date, '%Y-%m')")
-    week_expr = _dim_expr("week", "DATE_FORMAT(order_date, '%x-W%v')")
-    quarter_expr = _dim_expr("quarter", "CONCAT(YEAR(order_date), '-Q', QUARTER(order_date))")
-    day_expr = _dim_expr("day", "DATE(order_date)")
+    month_expr = _dim_expr("month", time_dim_expr(_db_type, "month", "order_date"))
+    week_expr = _dim_expr("week", time_dim_expr(_db_type, "week", "order_date"))
+    quarter_expr = _dim_expr("quarter", time_dim_expr(_db_type, "quarter", "order_date"))
+    day_expr = _dim_expr("day", time_dim_expr(_db_type, "day", "order_date"))
+    # MySQL 特定的季度说明符坑（%q/%Q 不存在）；其他方言无此坑
+    _quarter_note = "（注意 MySQL DATE_FORMAT 没有 %q/%Q 季度说明符）" if _db_type == "mysql" else ""
     lines.append(
-        "- 时间序列标签必须使用以下表达式，禁止自创格式（注意 MySQL DATE_FORMAT 没有 %q/%Q 季度说明符）："
+        f"- 时间序列标签必须使用以下表达式，禁止自创格式{_quarter_note}："
         f"月={month_expr}；周={week_expr}；季度={quarter_expr}；日={day_expr}"
     )
     lines.append(
@@ -285,7 +292,7 @@ def generate_sql_with_knowledge(question: str, config: dict, as_of=None, datasou
         table_structure=table_structure,
         business_rules=knowledge_text,
         question=question,
-        dialect="PostgreSQL" if config.get("database", {}).get("db_type") == "postgres" else "MySQL",
+        dialect=get_dialect_display(config.get("database", {}).get("db_type", "mysql")),
     )
     # F9：多轮追问（A1：注入 N 轮历史上下文，理解"那...呢？"）
     if context:
@@ -343,7 +350,7 @@ def regenerate_sql_with_error(bad_sql: str, error: str, question: str, config: d
 {get_semantic_rules(config)}
 
 ## 要求
-- 生成修正后的 {('PostgreSQL' if config.get('database', {}).get('db_type') == 'postgres' else 'MySQL')} SQL
+- 生成修正后的 {get_dialect_display(config.get('database', {}).get('db_type', 'mysql'))} SQL
 - 用 markdown 代码块包裹（```sql ... ```）
 - 不要解释，不要多余文字"""
     response = call_omlx(prompt, config)
