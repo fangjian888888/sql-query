@@ -1240,6 +1240,36 @@ def admin_list_vqrs(status: str | None = None, limit: int = 1000, claims: dict =
     from src.verified_query_store import list_vqrs
     entries = list_vqrs(status=status, limit=limit)
     return {"total": len(entries), "verified_queries": entries}
+@app.get("/admin/asset-mining/high-frequency-questions")
+def admin_mining_high_frequency_questions(limit: int = 100, claims: dict = Depends(_admin_claims)):
+    """挖掘高频问题（从 feedback / usage 记录）。"""
+    from src.asset_mining import mine_high_frequency_questions
+    questions = mine_high_frequency_questions(limit=limit)
+    return {"total": len(questions), "questions": questions}
+@app.get("/admin/asset-mining/llm-path-questions")
+def admin_mining_llm_path_questions(limit: int = 100, claims: dict = Depends(_admin_claims)):
+    """挖掘走 LLM 兜底的高频问题（喂养优先级清单）。"""
+    from src.asset_mining import mine_llm_path_questions
+    questions = mine_llm_path_questions(limit=limit)
+    return {"total": len(questions), "questions": questions, "priority": "high" if questions else "low"}
+@app.get("/admin/asset-mining/candidate-dimensions")
+def admin_mining_candidate_dimensions(limit: int = 50, claims: dict = Depends(_admin_claims)):
+    """挖掘候选维度（从 SQL 的 WHERE/GROUP BY 子句）。"""
+    from src.asset_mining import mine_candidate_dimensions
+    dimensions = mine_candidate_dimensions(limit=limit)
+    return {"total": len(dimensions), "dimensions": dimensions}
+@app.get("/admin/asset-mining/candidate-metrics")
+def admin_mining_candidate_metrics(limit: int = 50, claims: dict = Depends(_admin_claims)):
+    """挖掘候选指标（从 SQL 的聚合函数）。"""
+    from src.asset_mining import mine_candidate_metrics
+    metrics = mine_candidate_metrics(limit=limit)
+    return {"total": len(metrics), "metrics": metrics}
+@app.get("/admin/asset-mining/feeding-priority-list")
+def admin_mining_feeding_priority_list(limit: int = 20, claims: dict = Depends(_admin_claims)):
+    """生成喂养优先级清单（综合高频问题 + LLM 路径问题 + 候选维度/指标/口径）。"""
+    from src.asset_mining import generate_feeding_priority_list
+    priority_list = generate_feeding_priority_list(limit=limit)
+    return {"total": len(priority_list), "priority_list": priority_list}
 @app.post("/admin/verified-queries/{verified_id}/approve")
 def admin_approve_verified_query(verified_id: str, payload: dict, claims: dict = Depends(_admin_claims)):
     """VQR 审核流：draft → approved（Step 1.2 审计修复：旧版无路由）。"""
