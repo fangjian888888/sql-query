@@ -230,6 +230,11 @@ http://localhost:8032
 | /admin/vqr/candidates | GET | 待审批候选队列（v4.1） |
 | /admin/verified-queries/{id}/approve | POST | 审核通过（v4） |
 | /admin/verified-queries/{id}/reject | POST | 拒绝/下线（v4） |
+| /admin/asset-mining/high-frequency-questions | GET | 挖掘高频问题（v4.1） |
+| /admin/asset-mining/llm-path-questions | GET | 挖掘 LLM 路径问题（v4.1） |
+| /admin/asset-mining/candidate-dimensions | GET | 挖掘候选维度（v4.1） |
+| /admin/asset-mining/candidate-metrics | GET | 挖掘候选指标（v4.1） |
+| /admin/asset-mining/feeding-priority-list | GET | 生成喂养优先级清单（v4.1） |
 | /admin/semantic-model | GET | 语义模型与健康检查结论 |
 | /admin/evolve-history | GET | 自进化历史 |
 | /admin/self-evolve | POST | 触发自进化分析（产出建议，不自动落地） |

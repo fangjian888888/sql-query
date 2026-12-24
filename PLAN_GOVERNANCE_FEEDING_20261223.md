@@ -1,9 +1,11 @@
 # 治理机制喂养管线修复计划
 
 > 版本：1.0 ｜ 日期：2026-12-23 ｜ 范围基线：2026-12-23 治理机制审计（反馈→VQR 断链 + 审核带宽瓶颈）
-> 状态：第一梯队已完成（2026-12-24），采用方案 B（统一存储）
+> 状态：第一/二/三梯队已完成（2026-12-24），采用方案 B（统一存储）
 > 
-> **完成状态**：第一梯队已完成（2026-12-24），采用方案 B（统一存储）
+> **完成状态**：第一/二/三梯队已完成（2026-12-24），采用方案 B（统一存储）
+> 
+> **第一梯队**：接通反馈→VQR 候选断链
 > - ✅ 新建 `src/verified_query_store.py`（对称于技能管线）
 > - ✅ 改造 `src/records.py`（新增 `migrate_legacy_yaml` 方法）
 > - ✅ 改造 `src/semantic_model.py`（`load_verified_queries` 改从 SQLite 读）
@@ -11,7 +13,25 @@
 > - ✅ 改造 `src/web_main.py`（`/feedback` 端点同时写 VQR 候选）
 > - ✅ 新增 `GET /admin/vqr` + `GET /admin/vqr/candidates` 端点
 > - ✅ 修复 `POST /admin/verified-queries/{id}/reject`（改调 `verified_query_store.reject_vqr`）
-> - ✅ 测试：502 通过 / 2 失败（既有问题，与重构无关）
+> 
+> **第二梯队**：置信度分层审核 + 批量操作
+> - ✅ 给 VQR 候选添加 `confidence` 字段（默认 0.7）
+> - ✅ `list_candidates` 按置信度降序排序（高置信候选优先审核）
+> - ✅ 新增 `batch_approve_vqrs` / `batch_reject_vqrs` 函数
+> - ✅ 新增 `POST /admin/vqr-candidates/batch-approve` 端点
+> - ✅ 新增 `POST /admin/vqr-candidates/batch-reject` 端点
+> 
+> **第三梯队**：需求驱动挖掘 + 覆盖率看板
+> - ✅ 新建 `src/asset_mining.py`（需求驱动挖掘模块）
+> - ✅ `mine_high_frequency_questions`：挖掘高频问题
+> - ✅ `mine_llm_path_questions`：挖掘 LLM 路径问题
+> - ✅ `mine_candidate_dimensions`：挖掘候选维度
+> - ✅ `mine_candidate_metrics`：挖掘候选指标
+> - ✅ `mine_candidate_calibers`：挖掘候选口径规则
+> - ✅ `generate_feeding_priority_list`：生成喂养优先级清单
+> - ✅ 新增 5 个 asset-mining API 端点
+> 
+> **测试**：502 通过 / 2 失败（既有问题，与改动无关）
 > 关联：[TECHNICAL_SPEC.md](./TECHNICAL_SPEC.md) §3.5 VQR ｜ [PLAN_FIX_20261223.md](./PLAN_FIX_20261223.md)（已完成的 Tier 1-3）
 
 ---

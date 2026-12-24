@@ -291,6 +291,27 @@ H1 数据特征驱动：全量扫描列分析（NULL率/类型一致性/基数/�
 
 ---
 
+### 3.9 资产挖掘（v4.1 新增，需求驱动挖掘 + 覆盖率看板）
+**问题**：盲目喂资产（不知道「该喂什么」），导致资产库与实际需求脱节。
+**方案**（`asset_mining.py`，需求驱动而非盲目喂）：
+- **高频问题挖掘**：从 feedback / usage 记录统计问题出现次数，生成高频问题列表
+- **LLM 路径问题挖掘**：统计走 LLM 兜底的高频问题（`SQL_SOURCE_TOTAL` 已在测 verified/governed/llm 占比），生成喂养优先级清单
+- **候选维度挖掘**：统计 WHERE/GROUP BY 高频列 → 候选维度
+- **候选指标挖掘**：统计高频聚合（SUM/COUNT/AVG/MIN/MAX）→ 候选指标
+- **候选口径规则挖掘**：统计被反复纠正的口径 → 候选口径规则
+- **喂养优先级清单**：综合所有挖掘结果，生成「该喂什么」的优先级清单
+
+**关键设计**：
+- **需求驱动而非盲目喂**：先挖「该喂什么」，再决定喂什么
+- **`SQL_SOURCE_TOTAL` 定位喂养优先级**：用它定位「哪些高频问题还在走 LLM 兜底」，那就是喂养优先级清单
+
+**API 端点**：
+- `GET /admin/asset-mining/high-frequency-questions` — 挖掘高频问题
+- `GET /admin/asset-mining/llm-path-questions` — 挖掘 LLM 路径问题
+- `GET /admin/asset-mining/candidate-dimensions` — 挖掘候选维度
+- `GET /admin/asset-mining/candidate-metrics` — 挖掘候选指标
+- `GET /admin/asset-mining/feeding-priority-list` — 生成喂养优先级清单
+
 ## 4. 技术栈
 
 ### 4.1 后端
