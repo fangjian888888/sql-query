@@ -39,6 +39,7 @@ def save_vqr(
     status: str = "candidate",
     reviewer: str = "",
     verification: str = "",
+    confidence: float = 0.7,
 ) -> dict:
     """沉淀已验证查询（问题-SQL 对）。
 
@@ -50,6 +51,7 @@ def save_vqr(
         status: 状态（candidate/approved/retired）
         reviewer: 审核人
         verification: 验证说明
+        confidence: 置信度（默认 0.7，反馈学习时可根据信号强度调整）
 
     Returns:
         保存的 VQR 条目
@@ -69,6 +71,7 @@ def save_vqr(
         "reviewer": reviewer,
         "reviewed_at": datetime.now(timezone.utc).isoformat() if reviewer else "",
         "verification": verification,
+        "confidence": confidence,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "use_count": 0,
     }
@@ -124,9 +127,52 @@ def reject_vqr(vqr_id: str, reviewer: str) -> dict:
 
 
 def list_candidates(limit: int = 1000) -> list[dict]:
-    """列出待审批候选（审批工作队列）。"""
+    """列出待审批候选（审批工作队列，按置信度降序）。
+
+    第二梯队：置信度分层审核——高置信候选进「优先审核」队列，低置信候选进「暂缓」队列。
+    """
     entries = [e for e in _store().load(_VQR_KIND) if e.get("status") == "candidate"]
+    # 按置信度降序排序（高置信候选优先审核）
+    entries.sort(key=lambda e: e.get("confidence", 0.7), reverse=True)
     return entries[-limit:]
+
+
+def batch_approve_vqrs(vqr_ids: list[str], reviewer: str, verification: str) -> dict:
+    """批量审核通过（candidate → approved）。
+
+    第二梯队：批量操作缓解审核带宽瓶颈——单管理员审核带宽瓶颈的教训。
+    批量操作不取消人工闸门（每条仍需显式点击，只是点击更高效）。
+    """
+    store = _store()
+    entries = store.load(_VQR_KIND)
+    approved_count = 0
+    for entry in entries:
+        if entry.get("id") in vqr_ids or entry.get("legacy_id") in vqr_ids:
+            entry["status"] = "approved"
+            entry["reviewer"] = reviewer
+            entry["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+            entry["verification"] = verification
+            approved_count += 1
+    store.save_all(_VQR_KIND, entries)
+    return {"approved_count": approved_count, "total_requested": len(vqr_ids)}
+
+
+def batch_reject_vqrs(vqr_ids: list[str], reviewer: str) -> dict:
+    """批量拒绝（candidate → archived）。
+
+    第二梯队：批量操作缓解审核带宽瓶颈。
+    """
+    store = _store()
+    entries = store.load(_VQR_KIND)
+    archived_count = 0
+    for entry in entries:
+        if entry.get("id") in vqr_ids or entry.get("legacy_id") in vqr_ids:
+            entry["status"] = "archived"
+            entry["reviewer"] = reviewer
+            entry["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+            archived_count += 1
+    store.save_all(_VQR_KIND, entries)
+    return {"archived_count": archived_count, "total_requested": len(vqr_ids)}
 
 
 def vqr_stats() -> dict:

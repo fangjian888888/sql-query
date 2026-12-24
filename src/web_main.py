@@ -1191,10 +1191,49 @@ def admin_record_semantic_approval(payload: dict, claims: dict = Depends(_admin_
 
 @app.get("/admin/vqr/candidates")
 def admin_vqr_candidates(limit: int = 50, claims: dict = Depends(_admin_claims)):
-    """VQR 待审批候选队列（学习闭环：反馈 → candidate → 审批 → 可复用）。"""
+    """VQR 待审批候选队列（学习闭环：反馈 → candidate → 审批 → 可复用）。
+
+    第二梯队：按置信度降序排序——高置信候选进「优先审核」队列，低置信候选进「暂缓」队列。
+    """
     from src.verified_query_store import list_candidates
     candidates = list_candidates(limit=limit)
     return {"total": len(candidates), "candidates": candidates}
+@app.post("/admin/vqr-candidates/batch-approve")
+def admin_vqr_batch_approve(payload: dict, claims: dict = Depends(_admin_claims)):
+    """批量审核通过（candidate → approved）。
+
+    第二梯队：批量操作缓解审核带宽瓶颈——单管理员审核带宽瓶颈的教训。
+    批量操作不取消人工闸门（每条仍需显式点击，只是点击更高效）。
+    """
+    from src.verified_query_store import batch_approve_vqrs
+    reviewer = str(claims.get("sub") or "unknown")
+    vqr_ids = payload.get("ids", [])
+    verification = str(payload.get("verification", "")).strip()
+    if not verification:
+        return JSONResponse({"status": "error", "message": "需要 verification（验证说明）。"}, status_code=400)
+    if not vqr_ids:
+        return JSONResponse({"status": "error", "message": "需要 ids（候选 ID 列表）。"}, status_code=400)
+    result = batch_approve_vqrs(vqr_ids, reviewer, verification)
+    # 批量操作写审计（每条候选单独记录）
+    for vqr_id in vqr_ids:
+        _audit_store.append("vqr_candidate_approval", {"verified_id": vqr_id, "decision": "approved", "decided_by": reviewer})
+    return {"status": "ok", "result": result}
+@app.post("/admin/vqr-candidates/batch-reject")
+def admin_vqr_batch_reject(payload: dict, claims: dict = Depends(_admin_claims)):
+    """批量拒绝（candidate → archived）。
+
+    第二梯队：批量操作缓解审核带宽瓶颈。
+    """
+    from src.verified_query_store import batch_reject_vqrs
+    reviewer = str(claims.get("sub") or "unknown")
+    vqr_ids = payload.get("ids", [])
+    if not vqr_ids:
+        return JSONResponse({"status": "error", "message": "需要 ids（候选 ID 列表）。"}, status_code=400)
+    result = batch_reject_vqrs(vqr_ids, reviewer)
+    # 批量操作写审计（每条候选单独记录）
+    for vqr_id in vqr_ids:
+        _audit_store.append("vqr_candidate_approval", {"verified_id": vqr_id, "decision": "archived", "decided_by": reviewer})
+    return {"status": "ok", "result": result}
 @app.get("/admin/vqr")
 def admin_list_vqrs(status: str | None = None, limit: int = 1000, claims: dict = Depends(_admin_claims)):
     """列出已验证查询（统一存储重构：从 SQLite 读取）。"""
