@@ -72,15 +72,18 @@ def load_semantic_model(path: Path | str = _DEFAULT_MODEL) -> dict[str, Any]:
     return model
 
 
-def load_verified_queries(path: Path | str = _DEFAULT_QUERIES) -> list[dict[str, Any]]:
-    p = Path(path)
-    if not p.exists():
-        return []
-    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    entries = data.get("verified_queries", [])
-    if not isinstance(entries, list):
-        raise ValueError("verified_queries must be a list")
-    return entries
+def load_verified_queries(path: Path | str | None = None) -> list[dict[str, Any]]:
+    """加载已验证查询（统一存储重构：从 SQLite 读取，不再依赖 YAML 文件）。
+
+    Args:
+        path: 已废弃（统一存储重构后忽略）。保留参数仅为向后兼容。
+
+    Returns:
+        已验证查询条目列表
+    """
+    # 统一存储重构：从 SQLite 读取（verified_query_store 模块）
+    from src.verified_query_store import list_vqrs
+    return list_vqrs()
 
 
 def validate_verified_queries(entries: list[dict[str, Any]]) -> None:

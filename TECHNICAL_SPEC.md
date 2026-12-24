@@ -101,8 +101,8 @@ sql-query 是一个 **Agentic Analytics 平台**，让业务用户用自然语�
 │  └─ permissions.py            权限过滤（行级/列级脱敏）        │
 ├─────────────────────────────────────────────────────────┤
 │  存储层（SQLite + YAML + 向量库）                           │
-│  ├─ data/*.sqlite3            审批/审计/对话/步骤栈/仪表盘/监控 │
-│  ├─ knowledge/*.yaml          语义模型/口径/术语/已验证查询（VQR）│
+│  ├─ data/*.sqlite3            审批/审计/对话/步骤栈/仪表盘/监控/VQR │
+│  ├─ knowledge/*.yaml          语义模型/口径/术语               │
 │  └─ chromadb                  向量索引（知识检索）            │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -253,16 +253,14 @@ H1 数据特征驱动：全量扫描列分析（NULL率/类型一致性/基数/�
 - **时序检测**（v4）：可解析率 ≥80% 即判定（去掉单调性要求，修复未排序时序 → 饼图误判）
 - **评测验证**：20 条用例，准确率 100%
 
-### 3.5 VQR 已验证查询库（v4 新增，对标 Snowflake Cortex Analyst）
-
+### 3.5 VQR 已验证查询库（v4 新增，对标 Snowflake Cortex Analyst；v4.1 统一存储重构）
 **问题**：同类问题每次重新生成，即使曾生成过正确 SQL 也不沉淀为资产。
-
-**方案**（`verified_query_retrieval.py` + `knowledge/verified_queries.yaml`）：
-
+**方案**（`verified_query_store.py` + SQLite，对称于技能管线）：
 - **50 条 approved 种子**：从评测集 golden SQL 批量导入（reviewer=system_seed），支持逐条 revoke
 - **逐字精确匹配** → 直接复用 SQL（`sql_source=verified`，confidence=1.0），不重新生成
 - **保守策略**：相似度匹配（token 重叠）代码保留但**故意不可达**——"相似不等于语义等价"，在线复用只开精确路径，待语义等价评测建立后再放开
-- **审核流**：新增条目默认 draft → `/admin/verified-queries/{id}/approve|reject` 审核后才生效
+- **审核流**：新增条目默认 candidate → `/admin/vqr/candidates` 列出候选 → `/admin/verified-queries/{id}/approve|reject` 审核后才生效
+- **反馈学习**：`feedback=like` 时同时写 VQR 候选（对称于技能管线），`feedback=dislike` 时不生成 VQR 候选
 - **回退**：未命中 → 走 governed/LLM 生成路径
 
 ### 3.6 知识注入三件套（v4 新增，文章启示吸收）
@@ -321,7 +319,8 @@ H1 数据特征驱动：全量扫描列分析（NULL率/类型一致性/基数/�
 | 存储 | 用途 |
 |---|---|
 | SQLite（WAL） | 审批/审计/对话/步骤栈/仪表盘/数据源注册/监控/技能 |
-| YAML | 语义模型/口径/术语/已验证查询（版本化、可 diff） |
+| YAML | 语义模型/口径/术语（版本化、可 diff） |
+| SQLite | 已验证查询（VQR）、审批/审计/对话/步骤栈/仪表盘/监控 |
 | chromadb | 向量索引（知识检索） |
 
 ---
@@ -377,20 +376,34 @@ calibers:
     # （字段在、机制不在、文档吹着是最差形态——as_of 无调用方传值）
 ```
 
-### 5.3 已验证查询库（knowledge/verified_queries.yaml，v4）
+### 5.3 已验证查询库（SQLite，v4.1 统一存储重构）
+**存储**：`data/operations.sqlite3` 的 `state_records` 表，kind=`"verified_query"`。
 
-```yaml
-verified_queries:
-  - id: vqr-eval-001
-    question: 总销售额是多少
-    sql: SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2
-    model_version: 1.1.0        # 绑定语义模型版本
-    status: approved            # draft（新增默认）| approved | retired
-    reviewer: system_seed       # 审核流写入
-    reviewed_at: '2026-12-23T06:40:04+00:00'
-    verification: seeded from eval set (golden SQL reviewed)
-    tags: [simple_aggregation, 总销售额是多少]
+**数据结构**（JSON 序列化存储）：
+```json
+{
+  "id": "vqr-eval-001",
+  "question": "总销售额是多少",
+  "sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2",
+  "model_version": "1.1.0",
+  "status": "approved",
+  "reviewer": "system_seed",
+  "reviewed_at": "2026-12-23T06:40:04+00:00",
+  "verification": "seeded from eval set (golden SQL reviewed)",
+  "tags": ["simple_aggregation", "总销售额是多少"]
+}
 ```
+
+**状态流转**：
+- `candidate`：新增条目默认（反馈学习产生）
+- `approved`：审核通过（进入线上复用池）
+- `archived`：拒绝/下线（退出候选区）
+
+**API 端点**：
+- `GET /admin/vqr` — 列出已验证查询
+- `GET /admin/vqr/candidates` — 列出待审批候选
+- `POST /admin/verified-queries/{id}/approve` — 审核通过
+- `POST /admin/verified-queries/{id}/reject` — 拒绝/下线
 
 ### 5.4 SQLite 表结构
 
@@ -428,7 +441,10 @@ verified_queries:
 | | `GET/POST /admin/semantic-approvals` | 审批列表/记录（版本绑定） |
 | | `GET/POST /admin/semantic-relationships` | 关系清单/编辑 |
 | | `POST /admin/join-choices` | join 类型决策审批入口（v4） |
-| **VQR** | `GET /admin/verified-queries` | 已验证查询列表（v4） |
+| **VQR** | `GET /admin/vqr` | 已验证查询列表（v4.1 统一存储） |
+| | `GET /admin/vqr/candidates` | 待审批候选队列（v4.1） |
+| | `POST /admin/verified-queries/{id}/approve` | 审核通过（v4） |
+| | `POST /admin/verified-queries/{id}/reject` | 拒绝/下线（v4） |
 | | `POST /admin/verified-queries/{id}/approve\|reject` | 审核流（draft → approved，v4） |
 | **数据源** | `GET/POST /admin/datasources` | 列表/新增（先验证再保存，凭据加密） |
 | | `POST /admin/datasources/{name}/test` | 连接测试 |
@@ -485,289 +501,17 @@ verified_queries:
 - 审批记录：谁批的（decided_by）/ 依据（evidence）/ 模型版本（model_version）
 - **版本绑定**（v4 修复双重失效）：记录侧按数据源加载对应模型取版本（修 supplier 记成 practice 版本 bug）；governed_answer 运行时校验 model_version（不一致 → 审批失效）；指标关键变更（expression/default_filters/grain）自动写 revoked
 
-### 7.4 VQR 审核流（v4）
-
+### 7.4 VQR 审核流（v4.1 统一存储重构）
 ```
-新增问题-SQL 对（默认 draft）
+反馈学习（feedback=like）
+  → 生成 VQR 候选（status=candidate，/admin/vqr/candidates 列出）
   → 人工审核（/admin/verified-queries/{id}/approve|reject）
   → approved 后在线精确匹配复用（sql_source=verified）
-  → 支持逐条 revoke（口径变化时下线）
+  → 支持逐条 revoke（口径变化时下线，status=archived）
 ```
+**反馈学习规则**：
+- `feedback=like`：同时写技能候选 + VQR 候选（正面信号→沉淀"答对了"）
+- `feedback=dislike`：只写技能候选，不生成 VQR 候选（负面信号→学"怎么答"）
 
----
+**存储**：SQLite（`data/operations.sqlite3`，kind=`"verified_query"`），对称于技能管线。
 
-## 8. 多轮对话与澄清
-
-### 8.1 指代消解（规则引擎）
-
-| 类型 | 示例 | 机制 |
-|---|---|---|
-| **代词** | "它的销售额是多少？" | 它/这个/那个 → 上轮业务实体（优先非表名） |
-| **省略句** | "各门店的呢？" | 补全谓语/宾语 → "各门店的销售额是多少？" |
-| **比较级** | "比上月增长多少？" | 推断比较对象 = 上轮结果（跨轮对比） |
-
-**降级**：消解失败返回原问题（不阻断）。
-
-### 8.2 澄清状态机（自实现 + 惰性超时，v4）
-
-```python
-# 三态：pending / answered / cancelled
-sm = ClarificationStateMachine()
-sm.start("conv-1", "您想查哪个门店？", ["华北店", "华东店"])  # pending + started_at
-sm.answer("conv-1", "华北店")   # answered
-# 超时：惰性判断——get_state/is_pending 时检查 started_at + timeout，
-# 超时自动标记 cancelled（无后台任务，/ask 同步端点安全）
-```
-
-**为什么不用 LangGraph**：复杂度不匹配（3 状态简单状态机）、依赖成本（零 LangChain 依赖）、自实现更轻（<150 行）。
-
-**为什么惰性超时**（v4 审计修复）：旧版 `asyncio.create_task` 定时器在 /ask 同步端点中被 `asyncio.run` 立即杀死 → 超时永不生效、pending 永驻 → 每会话只澄清一次。改为读取时惰性检查，无需后台任务。
-
-### 8.3 对话流（ChatGPT 式）
-
-```
-┌─────────────────────────────────────┐
-│  [会话选择器] [＋ 新对话]              │
-├─────────────────────────────────────┤
-│                    [你：最近销售额]   │  ← user（右侧蓝色）
-│  [助手：SQL: ... 1 行结果]            │  ← assistant（左侧深色）
-│  ┌─ 系统：❓ 您想查询哪个时间范围？─┐  │
-│  │ [最近 7 天][最近 30 天][本月]... │  │  ← system（居中虚线）+ 选项按钮
-│  └────────────────────────────────┘  │
-└─────────────────────────────────────┘
-```
-
----
-
-## 9. 可视化体系
-
-### 9.1 图表推荐（双信号融合）
-
-```
-H1 数据特征：全量扫描列分析
-  ├─ NULL 率（>50% 视为无效列）
-  ├─ 类型一致性（<80% 视为混合类型）
-  ├─ 基数（distinct count）
-  └─ 时序性（时间字段可解析率 ≥80%，v4 去掉单调性要求）
-
-H2 意图映射："趋势"→line、"占比"→pie、"对比"→bar
-
-融合规则：
-  1. 时序 + 趋势意图 → line（强一致）
-  2. 时序 + 其他意图 → line（时序优先）
-  3. 2 列低基数 + 占比意图 → pie
-  4. 2 列低基数 + 对比意图 → bar（意图覆盖）
-  5. 其他冲突 → 数据特征优先
-```
-
-### 9.2 图表类型适配（12 种）
-
-| 类型 | 数据需求 | 适配规则 |
-|---|---|---|
-| bar/pie/line/area | x/y 双字段 | 标准 |
-| scatter | x/y 双数值 | 散点坐标 |
-| funnel | name/value | 漏斗层级 |
-| gauge | 单值 | 仪表盘指针 |
-| radar | 多维（≥3 数值） | 雷达轴 |
-| heatmap | 矩阵 | 热力格 |
-| treemap | 层级 | 树图块 |
-| sankey | 流向 | 桑基边 |
-
----
-
-## 10. 质量保障
-
-### 10.1 测试体系
-
-| 层级 | 规模 | 覆盖 |
-|---|---|---|
-| 单元测试 | 62 个测试文件 | 各模块纯函数（推荐/消解/状态机/解析器/方言/grounding/语义校验） |
-| 集成测试 | 9 个测试文件 | API 端点 + 数据库交互 + 安全 + 跨库 |
-| e2e | 1 个测试文件 | 端到端链路 |
-| **总计** | **504 个测试** | 全过（2026-12-23） |
-
-### 10.2 评测体系（eval v2）
-
-| 评测集 | 用例数 | 说明 |
-|---|---|---|
-| SQL 生成（有 golden） | 50 | 执行结果比对（类型感知 normalize：数值容差/日期归一/列对齐） |
-| 图表推荐 | 20 | 准确率 100%（门禁 ≥90%） |
-| 追问理解 | 12 | 门禁 ≥85% |
-| 澄清触发 | 8 | 门禁 ≥80%（规则 R8=A） |
-| **总计** | **90** | **总体 94.4%（85/90），release gate PASS（阈值 0.9）** |
-
-- `run_eval.py`（v4 重写）：无 golden_sql 条目分流到子评测（修 KeyError 崩溃）；类别门禁集成（`evaluation.check_release_gate`）
-- 评测报告带版本戳：semantic_model 1.1.0 / sql_policy readonly-v1 / eval v2
-
-### 10.3 关键测试用例
-
-- `test_sql_dialect.py`：方言抽象层（v4）
-- `test_value_grounding.py` / `test_temporal_parse.py` / `test_sql_semantic_validation.py`：知识注入三件套（v4）
-- `test_governed_answer.py` / `test_query_compiler.py`：治理放行 + 确定性编译
-- `test_chart_recommendation.py`：图表推荐准确率
-- `test_multiturn_evaluation.py`：追问理解 + 澄清触发
-- `test_semantic_bootstrap.py`：关系发现管线
-- `test_cross_query.py`：跨库查询 + 键域探针 + 合并数学
-
----
-
-## 11. 部署运维
-
-### 11.1 部署方式
-
-```bash
-# 一键启动
-./main.sh start    # 启动服务（端口 8032）
-./main.sh restart  # 重启
-./main.sh stop     # 停止
-
-# 访问
-open http://localhost:8032/        # 问数页
-open http://localhost:8032/admin   # 管理页
-open http://localhost:8032/canvas  # 仪表盘页
-```
-
-### 11.2 配置（config/config.yaml，节选）
-
-```yaml
-admin:
-  username: admin
-  session_ttl_seconds: 3600
-  # 密码存 data/auth.sqlite3（scrypt 哈希），改密走 /auth/password，不改 YAML
-
-database:
-  db_type: mysql          # mysql | postgres | oracle | kingbase | dameng（v4 方言层）
-  host: localhost
-  port: 3307
-  datasources:
-    practice: {host: localhost, port: 3307, ...}
-
-conversation:
-  max_turns: 10          # 多轮上下文轮数
-
-clarification:
-  timeout_seconds: 300   # 澄清超时（惰性判断，5 分钟）
-
-omlx:
-  base_url: http://127.0.0.1:8099
-  model: 主模型
-  api_key: "***"
-```
-
-**生产环境变量**：
-
-| 变量 | 用途 |
-|---|---|
-| `SQL_QUERY_SESSION_SECRET` | 会话签名密钥（不配置则重启会话失效，只适合本地单进程） |
-| `SQL_QUERY_COOKIE_SECURE=1` | HTTPS 下启用 Secure cookie |
-| `SQL_QUERY_CREDENTIAL_KEY` | 数据源凭据 Fernet 加密密钥 |
-| `SQL_QUERY_DB_*` | 数据源密码（避免明文入 YAML） |
-
-### 11.3 监控
-
-- `GET /health`：健康检查（status/version）
-- `GET /metrics`：Prometheus 指标（含 `SQL_SOURCE_TOTAL` 治理覆盖率，v4）
-- `GET /admin/perf`：性能统计
-- `GET /admin/errors`：错误日志
-- `web.log`：结构化日志（JSON）
-
----
-
-## 12. 业界对标
-
-### 12.1 对标产品
-
-| 产品 | 定位 | 本项目差异 |
-|---|---|---|
-| **ThoughtSpot** | 搜索驱动分析（92%+ 准确率） | 本项目治理闭环更完整（审批放行机制） |
-| **Snowflake Cortex Analyst** | Semantic Views + NL2SQL + VQR | 本项目跨库能力更强（异构跨源）；VQR 采用更保守的精确匹配策略 |
-| **Databricks Genie** | Unity Catalog + NL2SQL | 本项目自包含（无生态绑定） |
-| **Tableau Pulse** | 自动洞察 + 追问 | 本项目澄清交互更主动（状态机） |
-| **Wren AI** | MDL 语义层 + 开源 | 本项目治理能力领先（探针裁决） |
-| **观远/网易数帆** | 国内 ChatBI | 本项目跨库 + 治理闭环 + 国产数据库方言差异化 |
-
-### 12.2 差异化能力（商业产品都没有或很弱）
-
-1. **显式治理闭环**：发现 → 体检 → 审批 → 放行 + fail-closed 门禁 + 审批审计 + 版本绑定
-2. **数据驱动关系验证**：基数探针自动裁决 join 对错（商业产品靠人工建模）
-3. **异构跨库组合查询**：聚合下推 + MDM 键域探针（商业产品绑定自家生态）
-4. **主动澄清状态机**：自实现轻量状态机（商业产品是被动提示）
-5. **三级确定性可观测**：sql_source（verified/governed/llm）全链路计数，治理覆盖率量化
-
-### 12.3 诚实差距
-
-| 维度 | 本项目 | 商业产品 |
-|---|---|---|
-| 规模 | 13K 行 / 1 人 | 数十万行 / 数百人团队 |
-| 评测 | 90 条（自建自答） | 数千条持续评测 + 生产 feedback loop |
-| 企业级 | 单管理员 / SQLite | SSO / 行级权限 / 高可用 |
-| 生态 | 无插件市场 | SDK / 社区 / 网络效应 |
-
-**一句话总结**：*架构理念领先业界半代（治理前置 + 数据驱动验证 + 三级确定性），工程实现是个人项目的天花板，距离商业产品差的是企业级成熟度（评测/权限/运维/生态），不是架构。*
-
----
-
-## 附录 A：模块清单（59 个）
-
-<details>
-<summary>展开查看</summary>
-
-| 模块 | 职责 |
-|---|---|
-| web_main.py | FastAPI 应用 + 67 端点（问数/治理/VQR/对话/仪表盘/监控） |
-| auth_routes.py | 认证路由（login/me/password/logout） |
-| cross_query.py | 跨库查询执行器（聚合下推 + BFS join + 合并数学） |
-| semantic_bootstrap.py | 语义模型自动发现（FK→命名推断→探针→LLM） |
-| sql_generation.py | SQL 生成（知识驱动 + 自纠错 + 确定性汇总） |
-| semantic_health.py | 语义体检（结构→物理映射→基数探针） |
-| governed_answer.py | 治理 SQL 放行（全指标已审批 + model_version 校验） |
-| query_compiler.py | 确定性编译（CTE per fact + 时间展开 + ORDER BY/LIMIT） |
-| approval_store.py | 审批记录（SQLite，版本绑定） |
-| clarification_state.py | 澄清状态机（同步 + 惰性超时） |
-| coreference.py | 指代消解（代词/省略句/比较级） |
-| intent_understanding.py | 意图理解（fail-open） |
-| chart_recommendation.py | 图表推荐（形态驱动 + 意图映射） |
-| clarification.py | 澄清触发（规则 R8） |
-| verified_query_retrieval.py | VQR 已验证查询检索（精确匹配复用） |
-| value_grounding.py | 值 grounding（低基数列采样注入） |
-| temporal_parse.py | 中文时间解析（绝对半开区间） |
-| sql_semantic_validation.py | SQL 语义校验（口径/时间一致，一次重生成） |
-| sql_dialect.py | 方言抽象层（MySQL/PG/Oracle/金仓/达梦） |
-| sql_policy.py | 只读 AST 闸门（单 SELECT/函数白名单/行数上限） |
-| semantic_model.py | 语义模型加载/校验（loader 类型校验 fail loudly） |
-| semantic_validation.py | 语义模型 schema 校验（列引用/基数/重名） |
-| knowledge_retrieval.py | 知识检索（口径/术语/样例/few-shot） |
-| vector_store.py / vector_index.py | 向量检索（距离阈值 + FK 闭包）/ 版本化索引发布 |
-| permissions.py | 权限过滤（行级/列级脱敏） |
-| execution.py / db.py | SQL 执行（超时/行数）/ 连接管理 |
-| report_planner.py / report_transform.py / report_validator.py / report_export.py | 智能报表（规划/转换/校验/导出） |
-| result_profiler.py / presentation.py | 结果画像 / 呈现 |
-| monitoring.py / scheduler.py / notify.py / actions.py | 监控/调度/webhook/行动 |
-| self_evolve.py / skill_learning.py | 自进化 / 技能学习（候选审核） |
-| evaluation.py | 评测（release gate） |
-| metrics.py / logging_config.py / records.py / audit_store.py | Prometheus / 日志 / 记录 / 审计 |
-| forecasting.py / whatif_analysis.py / autonomous_analysis.py | 预测 / 情景分析 / 自主分析 |
-| datasource_registry.py / config.py / main.py / mcp_server.py | 数据源注册 / 配置 / CLI / MCP server |
-| term_coverage.py / query_filter.py / query_plan.py / query_recipe.py / reasoning_trace.py | 术语覆盖 / 查询过滤 / 计划 / 配方 / 推理轨迹 |
-
-</details>
-
-## 附录 B：关键设计决策记录
-
-| 决策 | 选择 | 理由 |
-|---|---|---|
-| 语义层 vs 直写 SQL | 语义层 + 治理 | 准确性（"看起来很合理的错数"更危险） |
-| LangGraph vs 自实现状态机 | 自实现 | 复杂度不匹配（3 状态）、依赖成本、代码量 <150 行 |
-| LLM 指代消解 vs 规则引擎 | 规则引擎 | 可测试、零延迟、降级可控 |
-| 探针裁决 vs LLM 猜 join | 探针裁决 | 数据驱动验证（LLM 猜的 11 条错配全被剔除） |
-| 服务端存储 vs localStorage | 服务端 + 降级 | 持久化可靠（换浏览器/清缓存不丢） |
-| ECharts 主题 vs 设计系统 | ECharts 主题 + 微调 | 零设计成本、效果立竿见影 |
-| **VQR 精确匹配 vs 相似度复用**（v4） | 精确匹配（相似度代码保留但不可达） | 相似不等于语义等价；在线复用只开最小安全路径，待语义等价评测建立再放开 |
-| **asyncio 定时器 vs 惰性超时**（v4） | 惰性超时 | /ask 同步端点 asyncio.run 杀死后台任务 → 超时永不生效；读取时检查无需后台任务 |
-| **意图层 fail-closed vs fail-open**（v4） | fail-open + intent_degraded 标记 | 意图层纯 LLM 单点，oMLX 挂全站瘫不可接受；安全交 sql_policy 闸门兜底 |
-| **新增 3 方言 vs 映射 2 别名**（v4） | 金仓→postgres、达梦→oracle | 金仓 PG 内核、达梦 Oracle 兼容；sqlglot 原生支持 oracle/postgres，改造成本最小化 |
-| **口径双时态保留 vs 删除**（v4） | 删除 effective_from/to | 字段在、机制不在（as_of 无调用方传值）、文档吹着是最差形态 |
-
----
-
-*本说明书基于代码真实状态编制（2026-12-22 初版，2026-12-23 修订至 v4.0.0），所有数据可验证（504 测试 / 90 题评测 94.4% / 36 次提交）。*

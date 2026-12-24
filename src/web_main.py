@@ -698,7 +698,29 @@ def submit_feedback(req: FeedbackRequest):
     from src.skill_learning import learn_from_feedback
 
     learn_result = learn_from_feedback(req.question, req.sql, req.feedback, req.comment or "")
-    return {"status": "ok", "message": "反馈已记录", "skill_learning": learn_result}
+    # 统一存储重构：feedback=like 时同时写 VQR 候选（负面信号→学"怎么答"，正面信号→沉淀"答对了"）
+    vqr_result = None
+    if req.feedback == "like":
+        from src.verified_query_store import save_vqr
+        # 获取当前语义模型版本
+        from src.semantic_model import load_semantic_model, semantic_version
+        model = load_semantic_model()
+        model_version = semantic_version(model)
+        # 生成 VQR 候选（status=candidate，需审核后才进入线上复用池）
+        vqr_result = save_vqr(
+            question=req.question,
+            sql=req.sql,
+            model_version=model_version,
+            tags=["from_feedback", req.feedback],
+            status="candidate",
+        )
+    
+    return {
+        "status": "ok",
+        "message": "反馈已记录",
+        "skill_learning": learn_result,
+        "vqr_candidate": vqr_result,
+    }
 
 
 @app.post("/admin/refresh-vectors")
@@ -1167,6 +1189,18 @@ def admin_record_semantic_approval(payload: dict, claims: dict = Depends(_admin_
             "decision": decision, "decided_by": decided_by, "model_version": model_version}
 
 
+@app.get("/admin/vqr/candidates")
+def admin_vqr_candidates(limit: int = 50, claims: dict = Depends(_admin_claims)):
+    """VQR 待审批候选队列（学习闭环：反馈 → candidate → 审批 → 可复用）。"""
+    from src.verified_query_store import list_candidates
+    candidates = list_candidates(limit=limit)
+    return {"total": len(candidates), "candidates": candidates}
+@app.get("/admin/vqr")
+def admin_list_vqrs(status: str | None = None, limit: int = 1000, claims: dict = Depends(_admin_claims)):
+    """列出已验证查询（统一存储重构：从 SQLite 读取）。"""
+    from src.verified_query_store import list_vqrs
+    entries = list_vqrs(status=status, limit=limit)
+    return {"total": len(entries), "verified_queries": entries}
 @app.post("/admin/verified-queries/{verified_id}/approve")
 def admin_approve_verified_query(verified_id: str, payload: dict, claims: dict = Depends(_admin_claims)):
     """VQR 审核流：draft → approved（Step 1.2 审计修复：旧版无路由）。"""
@@ -1185,34 +1219,15 @@ def admin_approve_verified_query(verified_id: str, payload: dict, claims: dict =
 
 @app.post("/admin/verified-queries/{verified_id}/reject")
 def admin_reject_verified_query(verified_id: str, payload: dict, claims: dict = Depends(_admin_claims)):
-    """VQR 审核流：→ retired（拒绝/下线）。"""
-    import yaml
-    from pathlib import Path
-    from datetime import datetime, timezone
-
+    """VQR 审核流：candidate → archived（拒绝/下线，统一存储重构：调用 verified_query_store）。"""
+    from src.verified_query_store import reject_vqr
     reviewer = str(claims.get("sub") or "unknown")
-    vqr_path = Path(__file__).resolve().parent.parent / "knowledge" / "verified_queries.yaml"
-    if not vqr_path.exists():
-        return JSONResponse({"status": "error", "message": "verified_queries.yaml 不存在"}, status_code=404)
-    with open(vqr_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
-    entries = data.get("verified_queries", [])
-    found = False
-    for entry in entries:
-        if entry.get("id") == verified_id:
-            entry["status"] = "retired"
-            entry["reviewer"] = reviewer
-            entry["reviewed_at"] = datetime.now(timezone.utc).isoformat()
-            found = True
-            break
-    if not found:
-        return JSONResponse({"status": "error", "message": f"未找到 verified_id={verified_id}"}, status_code=404)
-    with open(vqr_path, "w", encoding="utf-8") as f:
-        yaml.dump(data, f, allow_unicode=True, sort_keys=False)
-    _audit_store.append("vqr_approval", {"verified_id": verified_id, "decision": "retired", "decided_by": reviewer})
-    return {"status": "ok", "verified_id": verified_id, "decision": "retired", "decided_by": reviewer}
-
-
+    try:
+        vqr = reject_vqr(verified_id, reviewer)
+    except ValueError as exc:
+        return JSONResponse({"status": "error", "message": str(exc)}, status_code=404)
+    _audit_store.append("vqr_approval", {"verified_id": verified_id, "decision": "archived", "decided_by": reviewer})
+    return {"status": "ok", "verified_id": verified_id, "decision": "archived", "decided_by": reviewer}
 @app.post("/admin/join-choices")
 def admin_record_join_choice(payload: dict, claims: dict = Depends(_admin_claims)):
     """Step 2.2：多事实查询 join 类型审批（审计修复：旧版 record_join_choice 只有测试调用，生产不可达）。"""

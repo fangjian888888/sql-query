@@ -1,6 +1,6 @@
 # sql-query API 文档
 
-> 覆盖全部 47 个 HTTP 端点（`src/web_main.py` 43 个 + `src/auth_routes.py` 4 个）。
+> 覆盖全部 73 个 HTTP 端点（`src/web_main.py` 69 个 + `src/auth_routes.py` 4 个）。
 > 端点清单由代码自动核对，与实现保持同步。
 
 ## Web 登录与外部数据源（单管理员）
@@ -226,6 +226,10 @@ http://localhost:8032
 | /admin/traces | GET | 推理轨迹列表 |
 | /admin/trace/audit | POST | 轨迹核验（evidence 完整性打分） |
 | /admin/skills | GET | 技能库（候选 / 已批准） |
+| /admin/vqr | GET | 已验证查询列表（v4.1 统一存储） |
+| /admin/vqr/candidates | GET | 待审批候选队列（v4.1） |
+| /admin/verified-queries/{id}/approve | POST | 审核通过（v4） |
+| /admin/verified-queries/{id}/reject | POST | 拒绝/下线（v4） |
 | /admin/semantic-model | GET | 语义模型与健康检查结论 |
 | /admin/evolve-history | GET | 自进化历史 |
 | /admin/self-evolve | POST | 触发自进化分析（产出建议，不自动落地） |

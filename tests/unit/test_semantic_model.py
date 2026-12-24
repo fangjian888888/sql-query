@@ -12,7 +12,30 @@ def test_loads_versioned_semantic_model():
     assert model["relationships"]
 
 
-def test_loads_verified_query_repository():
+def test_loads_verified_query_repository(tmp_path, monkeypatch):
+    # 统一存储重构：先填充临时数据库（模拟迁移后的状态）
+    from src.records import RecordStore
+    tmp_db = tmp_path / "ops.sqlite3"
+    monkeypatch.setattr("src.records._DEFAULT_PATH", tmp_db)
+    
+    # 填充测试数据（模拟 50 条种子库）
+    store = RecordStore()
+    test_entries = [
+        {
+            "id": f"vqr-eval-{i:03d}",
+            "question": f"测试问题 {i}",
+            "sql": f"SELECT {i}",
+            "model_version": "1.1.0",
+            "status": "approved",
+            "tags": ["test"],
+            "verification": "test verification",
+            "reviewer": "test_reviewer",
+            "reviewed_at": "2026-12-24T00:00:00+00:00",
+        }
+        for i in range(1, 51)
+    ]
+    store.save_all("verified_query", test_entries)
+    
     entries = load_verified_queries()
     validate_verified_queries(entries)
     # Step 1.2 种子库：50 条 golden SQL 批量 approved（seeded_from: eval_set）

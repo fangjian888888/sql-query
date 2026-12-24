@@ -108,6 +108,32 @@ class RecordStore:
         path.rename(path.with_suffix(path.suffix + ".migrated"))
         return len(items)
 
+    def migrate_legacy_yaml(self, kind: str, yaml_path: Path | str, list_key: str = "verified_queries") -> int:
+        """把旧 YAML 的列表键一次性灌入；成功后重命名为 .migrated（幂等：不存在则跳过）。
+
+        与 migrate_legacy_json 对称，但 YAML 结构是 {list_key: [...]} 而非裸数组。
+        迁移时为每条记录添加 legacy_id 字段（保留原 id 供引用解析）。
+
+        Returns:
+            迁移条数（0 = 无旧文件或已迁移）。
+        """
+        import yaml
+
+        path = Path(yaml_path)
+        if not path.exists():
+            return 0
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        items = data.get(list_key, [])
+        if not isinstance(items, list):
+            return 0
+        # 保留原 id（vqr-eval-001 格式），同时添加 legacy_id 字段供引用解析
+        for item in items:
+            if isinstance(item, dict) and item.get("id"):
+                item["legacy_id"] = item["id"]
+        self.save_all(kind, items)
+        path.rename(path.with_suffix(path.suffix + ".migrated"))
+        return len(items)
+
 
 def get_store() -> RecordStore:
     """模块级共享入口（同库 operations.sqlite3，与 AuditStore 并存）。"""

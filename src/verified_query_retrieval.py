@@ -1,7 +1,7 @@
 """Verified query retrieval 已验证查询检索（P0-2，对标 Snowflake VQR）。
 
 Verified Query Repository（VQR）：
-- verified_queries.yaml（审核过的问题-SQL 对）
+- SQLite（verified_query_store：审核过的问题-SQL 对）
 - 相似问题直接复用已验证 SQL（不是重新生成）
 - 低置信度问题回退到生成
 
@@ -64,7 +64,6 @@ def retrieve_verified_query(question: str, config: dict, threshold: float = 0.7)
         if score > best_score:
             best_score = score
             best_match = entry
-
     # 置信度阈值
     if best_score >= threshold and best_match:
         return {
@@ -78,10 +77,8 @@ def retrieve_verified_query(question: str, config: dict, threshold: float = 0.7)
 
 def list_verified_queries(status: str | None = None) -> list[dict]:
     """列出已验证查询（P0-2）。
-
     Args:
         status: 状态过滤（approved/draft/retired；None = 全部）
-
     Returns:
         已验证查询列表
     """
@@ -92,50 +89,30 @@ def list_verified_queries(status: str | None = None) -> list[dict]:
 
 
 def approve_verified_query(verified_id: str, reviewer: str, verification: str) -> bool:
-    """审核已验证查询（draft → approved）（P0-2）。
-
+    """审核已验证查询（candidate → approved）（统一存储重构：调用 verified_query_store）。
     Args:
         verified_id: 已验证查询 ID
         reviewer: 审核人
         verification: 验证说明
-
     Returns:
         是否成功
     """
-    import yaml
-    from pathlib import Path
-
-    vqr_path = Path(__file__).resolve().parent.parent / "knowledge" / "verified_queries.yaml"
-    if not vqr_path.exists():
+    from src.verified_query_store import approve_vqr
+    try:
+        approve_vqr(verified_id, reviewer, verification)
+        return True
+    except ValueError:
         return False
-
-    with open(vqr_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
-
-    entries = data.get("verified_queries", [])
-    for entry in entries:
-        if entry.get("id") == verified_id:
-            from datetime import datetime, timezone
-            entry["status"] = "approved"
-            entry["reviewer"] = reviewer
-            entry["reviewed_at"] = datetime.now(timezone.utc).isoformat()
-            entry["verification"] = verification
-            with open(vqr_path, "w", encoding="utf-8") as f:
-                yaml.dump(data, f, allow_unicode=True, sort_keys=False)
-            return True
-    return False
 
 
 if __name__ == "__main__":
     # 独立测试
     print("=== P0-2 Verified query retrieval 已验证查询检索测试 ===\n")
-
     # 列出已验证查询
     entries = list_verified_queries()
     print(f"已验证查询总数: {len(entries)}")
     for e in entries:
         print(f"  - {e['id']}: {e['question']} (status: {e['status']})")
-
     # 检索已验证查询
     print("\n--- 检索测试 ---")
     result = retrieve_verified_query("总销售额是多少", {})
