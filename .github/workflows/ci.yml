@@ -34,9 +34,17 @@ jobs:
         # unit + integration 全部走 TestClient 与 mock，无需外部服务。
         run: python3 -m pytest tests/unit tests/integration -m "not slow" -q
 
+      - name: Validate eval set schema
+        # 校验评测集文件结构是否符合 schema
+        run: |
+          python3 -m pip install jsonschema
+          python3 -m jsonschema -i tests/eval_set.json tests/eval_set.schema.json
+
       - name: Check docs
         run: |
           test -f README.md
           test -f DEPLOYMENT.md
           test -f USER_GUIDE.md
           test -f API.md
+          test -f docs/CHANGELOG.md
+          test -f docs/commit-convention.md
