@@ -63,11 +63,12 @@ def _validate_draft_against_schema(
     config: dict[str, Any] | None = None,
     excluded_keys: set[tuple] | None = None,
     sample_limit: int = 1000,
+    coverage_threshold: float = 0.5,
 ) -> tuple[dict[str, Any], list[str]]:
     """结构兜底 + 关系探针裁决：LLM 草稿中的物理引用必须真实存在；编造的表/列剔除或标记。
 
     关系三重裁决：端点引用真实存在 → 未与系统发现重复 → 基数探针通过
-    （值域覆盖率 >= 0.5）。config 为 None 时跳过探针（纯结构校验，供测试）。
+    （值域覆盖率 >= coverage_threshold，默认 0.5）。config 为 None 时跳过探针（纯结构校验，供测试）。
 
     Returns:
         (清洗后的草稿, 剔除说明列表)。
@@ -134,9 +135,9 @@ def _validate_draft_against_schema(
             except Exception as exc:  # noqa: BLE001
                 removed.append(f"relationships[{r.get('name')}]: 探针执行失败（{type(exc).__name__}），剔除")
                 continue
-            if probe["coverage"] < 0.5:
+            if probe["coverage"] < coverage_threshold:
                 removed.append(
-                    f"relationships[{r.get('name')}]: 探针裁决未通过（值域覆盖率 {probe['coverage']:.0%} < 0.5，疑似错配），剔除")
+                    f"relationships[{r.get('name')}]: 探针裁决未通过（值域覆盖率 {probe['coverage']:.0%} < {coverage_threshold:.0%}，疑似错配），剔除")
                 continue
             r = {**r, "evidence": {"source": "llm_probe", **probe}}
         relationships.append(r)
@@ -183,6 +184,8 @@ def _probe_relationship(
     - observed: 两侧键在采样内的唯一性 → 1:1 / many_to_one / one_to_many / many_to_many；
     - coverage: 左键非空值域在右键键域中的占比 → 悬挂值（脏数据/错配）检测。
     SQL 为 MySQL/PG 兼容写法（NULL 计数用 COUNT(*)-COUNT(col)，避免布尔 SUM）。
+    采样去偏：随机采样（ORDER BY RAND()/random()）而非物理顺序 LIMIT，
+    避免有序数据（按时间/区域）导致 distinct 统计有偏；右表按键域 distinct 采样。
     """
     from src.db import get_tuple_connection
 
@@ -190,22 +193,24 @@ def _probe_relationship(
     conn = get_tuple_connection({"database": db})
     q = _quote_ident
     limit = max(1, int(sample_limit))
+    # 方言感知随机采样：MySQL 用 RAND()，PG 用 random()
+    rand_fn = "random()" if str(db.get("db_type", "mysql")).lower() in ("postgresql", "postgres", "pg") else "RAND()"
     try:
         with conn.cursor() as cur:
             cur.execute(
                 f"SELECT COUNT(*), COUNT(DISTINCT {q(from_column)}), COUNT(*) - COUNT({q(from_column)}) "
-                f"FROM (SELECT * FROM {q(from_table)} LIMIT {limit}) t"
+                f"FROM (SELECT * FROM {q(from_table)} ORDER BY {rand_fn} LIMIT {limit}) t"
             )
             lrow = cur.fetchone()
             cur.execute(
                 f"SELECT COUNT(*), COUNT(DISTINCT {q(to_column)}), COUNT(*) - COUNT({q(to_column)}) "
-                f"FROM (SELECT * FROM {q(to_table)} LIMIT {limit}) t"
+                f"FROM (SELECT * FROM {q(to_table)} ORDER BY {rand_fn} LIMIT {limit}) t"
             )
             rrow = cur.fetchone()
             cur.execute(
                 f"SELECT COUNT(DISTINCT l.k) FROM "
-                f"(SELECT {q(from_column)} AS k FROM {q(from_table)} WHERE {q(from_column)} IS NOT NULL LIMIT {limit}) l "
-                f"JOIN (SELECT {q(to_column)} AS k2 FROM {q(to_table)} WHERE {q(to_column)} IS NOT NULL LIMIT {limit}) r "
+                f"(SELECT {q(from_column)} AS k FROM {q(from_table)} WHERE {q(from_column)} IS NOT NULL ORDER BY {rand_fn} LIMIT {limit}) l "
+                f"JOIN (SELECT DISTINCT {q(to_column)} AS k2 FROM {q(to_table)} WHERE {q(to_column)} IS NOT NULL) r "
                 f"ON l.k = r.k2"
             )
             jrow = cur.fetchone()
@@ -268,6 +273,7 @@ def _discover_relationships(
     config: dict[str, Any],
     schema: dict[str, list[tuple[str, str, str]]],
     sample_limit: int = 1000,
+    coverage_threshold: float = 0.5,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """系统关系发现管线：声明 FK 采信 → 命名推断候选 → 探针裁决。
 
@@ -320,7 +326,7 @@ def _discover_relationships(
         except Exception:  # noqa: BLE001
             rejected += 1
             continue
-        if probe["coverage"] >= 0.5:
+        if probe["coverage"] >= coverage_threshold:
             key = _rel_key(cand["from_table"], cand["from_column"], cand["to_table"], cand["to_column"])
             if key not in accepted:
                 accepted[key] = {
@@ -419,6 +425,9 @@ def bootstrap_semantic_draft(datasource: str, config: dict[str, Any], force: boo
 1. metrics：识别数值度量（金额/数量/次数等），每个指标包含：
    name(英文标识), display_name(中文), fact_table, expression(如 SUM(table.column) 或 COUNT(DISTINCT table.column)),
    grain, description, unit；expression 只能引用 schema 中真实存在的 table.column；
+   若事实表可按门店/大区归属（存在 store_id / region 类列，或经外键可达），
+   补充 scope_columns: {"store": "table.column", "region": "table.column"}（键可缺省其一，值必须是 schema 中真实存在的 table.column）；
+   无门店/大区归属的事实表不要编造 scope_columns；
 2. dimensions：识别可分组维度（状态/类别/日期/地区/实体外键等），每个维度包含：
    name(英文标识), display_name(中文), table, column(格式 table.column；日期维度可用表达式如 DATE_FORMAT(table.col,'%Y-%m')),
    description；日期维度建议补充 month/quarter/week/day 粒度；
