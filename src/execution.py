@@ -33,18 +33,20 @@ def execute_sql(sql: str, config: dict, max_rows: int | None = None) -> list[dic
             pass
         raise
     db_type = config["database"].get("db_type", "mysql")
-    if db_type == "postgres":
-        # PostgreSQL：RealDictCursor（字典游标）
-        from psycopg2.extras import RealDictCursor
-        conn = get_connection(config, cursor_class=RealDictCursor)
-    else:
-        # MySQL：DictCursor
-        conn = get_connection(config, cursor_class=pymysql.cursors.DictCursor)
+    # 游标类按方言分发：MySQL→DictCursor，PG/金仓→RealDictCursor，
+    # Oracle/达梦→默认元组游标（dict_cursor_class 返回 None），结果按 description 转 dict。
+    from src.sql_dialect import dict_cursor_class
+
+    cursor_cls = dict_cursor_class(db_type)
+    conn = get_connection(config, cursor_class=cursor_cls) if cursor_cls is not None else get_connection(config)
     try:
         with conn.cursor() as cur:
             cur.execute(sql)
             rows = cur.fetchall()
-            return [_row_to_dict(row) for row in rows]
+            if rows and isinstance(rows[0], dict):
+                return [_row_to_dict(row) for row in rows]
+            cols = [d[0] for d in cur.description] if cur.description else []
+            return [_row_to_dict(dict(zip(cols, row))) for row in rows]
     finally:
         conn.close()
 
@@ -108,9 +110,28 @@ def execute_with_retry(
                 record_query(len(results), attempt)
             except Exception:
                 pass
+            # 结果合理性检查：执行成功但结果为空 → 触发一次语义复核重生成
+            # （过滤条件过严是常见原因；复核后无论结果如何都返回，不无限重试）
+            if not results and attempt == 0:
+                try:
+                    reviewed_sql = regenerate_sql_with_error(
+                        current_sql,
+                        "执行成功但结果为空，检查过滤条件是否过严（status/时间范围/连接条件）",
+                        question, config,
+                    )
+                    if reviewed_sql and reviewed_sql != current_sql:
+                        reviewed_effective = sql_transform(reviewed_sql) if sql_transform else reviewed_sql
+                        reviewed_results = execute_sql(reviewed_effective, config)
+                        return reviewed_results, reviewed_effective, attempt + 1
+                except Exception:  # noqa: BLE001 — 复核失败不阻断，返回原空结果
+                    pass
             return results, effective_sql, attempt
         except Exception as e:  # noqa: BLE001
             last_error = e
+            # 权限拒绝是确定性结论：不重试、不重新生成 SQL（避免绕过权限）。
+            from src.permissions import PermissionError as _PermErr
+            if isinstance(e, _PermErr):
+                break
             if attempt >= max_retries or _is_non_retryable(e):
                 break
             # 错误喂回 LLM 重新生成 SQL
