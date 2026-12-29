@@ -284,6 +284,55 @@ def eval_clarification_trigger(item: dict, verbose: bool = True) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# 分层加权评分（SQL 生成 50% + 意图理解 20% + 澄清触发 15% + 治理 15%）
+# ---------------------------------------------------------------------------
+
+# track 划分（互斥，覆盖全部评测通道）
+TRACK_WEIGHTS = {
+    "sql_generation": 0.50,   # 普通 SQL 类题目（golden_sql 评测）
+    "intent": 0.20,           # 意图理解：图表推荐 + 追问理解
+    "clarification": 0.15,    # 澄清触发：clarification_trigger + negative + cross_db
+    "governance": 0.15,       # 治理：口径/模糊时间/NULL 边界类 SQL 题目
+}
+
+_INTENT_CATEGORIES = {"chart_recommendation", "followup_understanding"}
+_CLARIFICATION_CATEGORIES = {"clarification_trigger", "negative", "cross_db"}
+_GOVERNANCE_CATEGORIES = {"complex_caliber", "ambiguous_time", "null_boundary"}
+
+
+def _track_of(category: str) -> str:
+    """按 category 映射到评测 track。"""
+    if category in _INTENT_CATEGORIES:
+        return "intent"
+    if category in _CLARIFICATION_CATEGORIES:
+        return "clarification"
+    if category in _GOVERNANCE_CATEGORIES:
+        return "governance"
+    return "sql_generation"
+
+
+def compute_weighted_accuracy(details: list[dict]) -> dict:
+    """分层加权准确率：按 track 分组统计，加权平均。
+
+    返回 {"weighted_accuracy": float, "tracks": {track: {total, correct, accuracy, weight}}}
+    """
+    tracks: dict[str, dict] = {}
+    for item in details:
+        track = _track_of(item.get("category", ""))
+        stat = tracks.setdefault(track, {"total": 0, "correct": 0})
+        stat["total"] += 1
+        stat["correct"] += int(bool(item.get("correct")))
+    weighted = 0.0
+    for track, weight in TRACK_WEIGHTS.items():
+        stat = tracks.get(track, {"total": 0, "correct": 0})
+        acc = round(stat["correct"] / stat["total"], 4) if stat["total"] else 0.0
+        stat["accuracy"] = acc
+        stat["weight"] = weight
+        weighted += weight * acc
+    return {"weighted_accuracy": round(weighted, 4), "tracks": tracks}
+
+
+# ---------------------------------------------------------------------------
 # 主流程：分流 + 汇总 + 门禁
 # ---------------------------------------------------------------------------
 
@@ -368,6 +417,11 @@ def run_eval(config: dict, eval_set_path: str, verbose: bool = True,
         "eval_version": "v2",
     })
 
+    # 分层加权评分（SQL 50% + 意图 20% + 澄清 15% + 治理 15%）
+    weighted = compute_weighted_accuracy(details)
+    report["weighted_accuracy"] = weighted["weighted_accuracy"]
+    report["tracks"] = weighted["tracks"]
+
     # 类别门禁（参考阈值，非硬门禁）
     if min_accuracy is not None:
         gate_passed, gate_failures = check_release_gate(
@@ -388,7 +442,10 @@ def run_eval(config: dict, eval_set_path: str, verbose: bool = True,
     if verbose:
         print(f"\n{'='*60}")
         print(f"总体准确率: {report['correct']}/{report['total']} = {accuracy:.1%}")
+        print(f"分层加权准确率: {report['weighted_accuracy']:.1%}")
         print(f"{'='*60}")
+        for track, stat in sorted(report.get("tracks", {}).items()):
+            print(f"  [{track}] 权重 {stat['weight']:.0%}: {stat['correct']}/{stat['total']} = {stat['accuracy']:.1%}")
         for cat, stat in sorted(report.get("categories", {}).items()):
             print(f"  {cat}: {stat['correct']}/{stat['total']} = {stat['accuracy']:.1%}")
 

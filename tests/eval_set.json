@@ -1688,22 +1688,139 @@
       "difficulty": "hard",
       "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
       "golden_sql": "SELECT COUNT(*) AS zero_refund_count\nFROM refunds\nWHERE refund_amount = 0;"
+    },
+    {
+      "id": "ja-364",
+      "question": "各个城市的门店平均每天能出多少单？",
+      "golden_sql": "SELECT\n    s.city AS city,\n    COUNT(DISTINCT s.store_id) AS store_cnt,\n    COUNT(o.order_id) AS total_orders,\n    ROUND(\n        COUNT(o.order_id)\n        / NULLIF(COUNT(DISTINCT s.store_id), 0)\n        / NULLIF(COUNT(DISTINCT DATE(o.order_date)), 0)\n    , 2) AS avg_daily_orders_per_store\nFROM stores s\nLEFT JOIN orders o\n       ON o.store_id = s.store_id\n      AND o.status = 2\nGROUP BY s.city\nORDER BY avg_daily_orders_per_store DESC;",
+      "category": "join_aggregation",
+      "risk": "medium",
+      "difficulty": "medium",
+      "explanation": "中低风险类别 join_aggregation：JOIN 聚合：按门店/客户/品类等维度分组的聚合统计，需要 JOIN 关联 o……"
+    },
+    {
+      "id": "ja-365",
+      "question": "今年各品类商品的复购率怎么样？买过两次以上的客户占比",
+      "golden_sql": "WITH cust_cat AS (\n    SELECT\n        p.category,\n        o.customer_id,\n        COUNT(DISTINCT o.order_id) AS order_cnt\n    FROM orders o\n    JOIN order_items oi ON oi.order_id = o.order_id\n    JOIN products p      ON p.product_id = oi.product_id\n    WHERE o.order_date >= DATE_FORMAT(CURDATE(), '%Y-01-01')\n      AND o.order_date <  DATE_FORMAT(CURDATE() + INTERVAL 1 YEAR, '%Y-01-01')\n    GROUP BY p.category, o.customer_id\n)\nSELECT\n    category AS 品类,\n    COUNT(*) AS 购买客户数,\n    SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) AS 复购客户数,\n    ROUND(\n        SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) * 100.0 / COUNT(*),\n        2\n    ) AS 复购率_pct,\n    ROUND(AVG(order_cnt), 2) AS 人均购买次数\nFROM cust_cat\nGROUP BY category\nORDER BY 复购率_pct DESC;",
+      "category": "join_aggregation",
+      "risk": "medium",
+      "difficulty": "medium",
+      "explanation": "中低风险类别 join_aggregation：JOIN 聚合：按门店/客户/品类等维度分组的聚合统计，需要 JOIN 关联 o……"
+    },
+    {
+      "id": "ja-366",
+      "question": "各个大区客户的客单价和下单频次有什么差异？",
+      "golden_sql": "SELECT\n    s.region                                   AS 大区,\n    COUNT(DISTINCT o.order_id)                  AS 订单数,\n    COUNT(DISTINCT o.customer_id)               AS 客户数,\n    ROUND(SUM(o.pay_amount), 2)                AS 销售额,\n    ROUND(SUM(o.pay_amount) / COUNT(DISTINCT o.order_id), 2)                          AS 客单价,\n    ROUND(SUM(o.pay_amount) / COUNT(DISTINCT o.customer_id), 2)                      AS 客户平均消费额,\n    ROUND(COUNT(DISTINCT o.order_id) / COUNT(DISTINCT o.customer_id), 2)              AS 人均下单频次,\n    ROUND(SUM(o.discount_amount) / SUM(o.pay_amount) * 100, 2)                      AS 折扣占比\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\nGROUP BY s.region\nORDER BY 客单价 DESC;",
+      "category": "join_aggregation",
+      "risk": "medium",
+      "difficulty": "medium",
+      "explanation": "中低风险类别 join_aggregation：JOIN 聚合：按门店/客户/品类等维度分组的聚合统计，需要 JOIN 关联 o……"
+    },
+    {
+      "id": "gd-001",
+      "question": "帮我统计一下各订单状态分别有多少单",
+      "golden_sql": "SELECT status, COUNT(*) AS order_count\nFROM orders\nGROUP BY status\nORDER BY order_count DESC;",
+      "category": "group_distribution",
+      "risk": "low",
+      "difficulty": "easy",
+      "explanation": "中低风险类别 group_distribution：分组分布：按状态/类型/渠道等分类字段分组计数（如各订单状态数量、各支付方式笔数……"
+    },
+    {
+      "id": "gd-002",
+      "question": "看看现在库存里各品类的商品数量各是多少",
+      "golden_sql": "SELECT\n    p.category AS category,\n    COUNT(DISTINCT i.product_id) AS product_count,\n    COALESCE(SUM(i.stock_quantity), 0) AS total_stock_quantity\nFROM inventory i\nJOIN products p ON p.product_id = i.product_id\nGROUP BY p.category\nORDER BY product_count DESC, category;",
+      "category": "group_distribution",
+      "risk": "low",
+      "difficulty": "easy",
+      "explanation": "中低风险类别 group_distribution：分组分布：按状态/类型/渠道等分类字段分组计数（如各订单状态数量、各支付方式笔数……"
+    },
+    {
+      "id": "tf-001",
+      "question": "2025年全年各门店的销售额排名，帮我拉一下",
+      "golden_sql": "SELECT\n    s.store_id,\n    s.name                                   AS store_name,\n    s.city,\n    COUNT(o.order_id)                        AS order_count,\n    SUM(o.pay_amount)                       AS total_sales,\n    SUM(o.discount_amount)                  AS total_discount,\n    RANK() OVER (ORDER BY SUM(o.pay_amount) DESC) AS sales_rank\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\n  AND o.order_date >= '2025-01-01'\n  AND o.order_date <  '2026-01-01'\nGROUP BY s.store_id, s.name, s.city\nORDER BY total_sales DESC;",
+      "category": "time_filter",
+      "risk": "low",
+      "difficulty": "easy",
+      "explanation": "中低风险类别 time_filter：时间过滤：带明确年份/时间段条件的查询（如 2025 年的销售额、2026 年上……"
+    },
+    {
+      "id": "tf-002",
+      "question": "2025年双十一当天的客单价跟平时比高多少",
+      "golden_sql": "SELECT\n    d11.aov                                   AS `双十一当天客单价`,\n    normal_days.aov                           AS `平时客单价`,\n    ROUND(d11.aov - normal_days.aov, 2)        AS `客单价差额`,\n    CONCAT(ROUND((d11.aov - normal_days.aov) / normal_days.aov * 100, 2), '%') AS `客单价提升幅度`\nFROM\n    (SELECT SUM(pay_amount) / COUNT(*) AS aov\n     FROM orders\n     WHERE order_date >= '2025-11-11 00:00:00'\n       AND order_date <  '2025-11-12 00:00:00') AS d11,\n    (SELECT SUM(pay_amount) / COUNT(*) AS aov\n     FROM orders\n     WHERE order_date >= '2025-01-01 00:00:00'\n       AND order_date <  '2026-01-01 00:00:00'\n       AND DATE(order_date) <> '2025-11-11') AS normal_days;",
+      "category": "time_filter",
+      "risk": "low",
+      "difficulty": "easy",
+      "explanation": "中低风险类别 time_filter：时间过滤：带明确年份/时间段条件的查询（如 2025 年的销售额、2026 年上……"
+    },
+    {
+      "id": "sa-004",
+      "question": "2025年全年一共下了多少笔订单？",
+      "golden_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE YEAR(order_date) = 2025",
+      "category": "simple_aggregation",
+      "risk": "low",
+      "difficulty": "easy",
+      "explanation": "简单聚合：按年份过滤的订单计数"
+    },
+    {
+      "id": "sa-005",
+      "question": "所有订单的平均金额是多少？",
+      "golden_sql": "SELECT AVG(pay_amount) AS avg_amount FROM orders",
+      "category": "simple_aggregation",
+      "risk": "low",
+      "difficulty": "easy",
+      "explanation": "简单聚合：订单金额平均值"
+    },
+    {
+      "id": "sa-006",
+      "question": "一共有多少个客户注册了？",
+      "golden_sql": "SELECT COUNT(*) AS customer_count FROM customers",
+      "category": "simple_aggregation",
+      "risk": "low",
+      "difficulty": "easy",
+      "explanation": "简单聚合：客户总数计数"
+    },
+    {
+      "id": "ts-003",
+      "question": "2025年每个月的订单数",
+      "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count FROM orders WHERE YEAR(order_date) = 2025 GROUP BY month ORDER BY month",
+      "category": "time_series",
+      "risk": "medium",
+      "difficulty": "medium",
+      "explanation": "时间序列：按月分组的订单计数"
+    },
+    {
+      "id": "ts-004",
+      "question": "2026年每个季度的销售额",
+      "golden_sql": "SELECT QUARTER(order_date) AS quarter, SUM(pay_amount) AS sales_amount FROM orders WHERE YEAR(order_date) = 2026 GROUP BY quarter ORDER BY quarter",
+      "category": "time_series",
+      "risk": "medium",
+      "difficulty": "medium",
+      "explanation": "时间序列：按季度分组的销售额"
+    },
+    {
+      "id": "ts-005",
+      "question": "按月统计各门店的订单数",
+      "golden_sql": "SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS month, s.name AS store_name, COUNT(*) AS order_count FROM orders o JOIN stores s ON o.store_id = s.store_id GROUP BY month, s.name ORDER BY month, s.name",
+      "category": "time_series",
+      "risk": "medium",
+      "difficulty": "medium",
+      "explanation": "时间序列：按月+门店分组的订单计数（JOIN）"
     }
   ],
   "stats": {
-    "total": 187,
+    "total": 200,
     "by_category": {
-      "simple_aggregation": 8,
-      "time_series": 7,
-      "join_aggregation": 5,
-      "group_distribution": 1,
+      "simple_aggregation": 11,
+      "time_series": 10,
+      "join_aggregation": 8,
+      "group_distribution": 3,
       "join_limit": 6,
       "multi_join": 4,
       "join_group": 4,
       "complex_caliber": 2,
       "simple_group": 3,
       "time_series_aggregation": 1,
-      "time_filter": 6,
+      "time_filter": 8,
       "subquery_having": 1,
       "having": 2,
       "multi_join_limit": 1,
@@ -1723,12 +1840,12 @@
     },
     "by_risk": {
       "high": 90,
-      "medium": 72,
-      "low": 25
+      "medium": 78,
+      "low": 32
     },
     "by_difficulty": {
-      "easy": 15,
-      "medium": 122,
+      "easy": 22,
+      "medium": 128,
       "hard": 50
     }
   }
