@@ -353,6 +353,19 @@ def generate_sql_with_knowledge(question: str, config: dict, as_of=None, datasou
         question=question,
         dialect=get_dialect_display(config.get("database", {}).get("db_type", "mysql")),
     )
+    # 技能复用（自进化闭环最后一米）：approved 技能以 few-shot 样例注入 prompt
+    # 限 top-2、SQL 截断 500 字符；检索失败不阻断主流程。
+    try:
+        from src.skill_learning import retrieve_skills
+        skills = retrieve_skills(question, top_k=2)
+        if skills:
+            skill_lines = []
+            for sk in skills:
+                sk_sql = (sk.get("sql") or "")[:500]
+                skill_lines.append(f"- 问题「{sk.get('question', '')}」→ SQL：{sk_sql}")
+            prompt += "\n\n## 已验证技能样例（优先参考其口径与写法）\n" + "\n".join(skill_lines)
+    except Exception:  # noqa: BLE001 — 技能检索失败不阻断主流程
+        pass
     # F9：多轮追问（A1：注入 N 轮历史上下文，理解"那...呢？"）
     if context:
         # context 现在是 list[dict]（N 轮历史）或 dict（旧格式兼容）
