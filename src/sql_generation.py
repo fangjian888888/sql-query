@@ -2,7 +2,8 @@
 
 职责：提问 → prompt 模板（schema + 口径）→ 调 oMLX「主模型」→ 产出 SQL。
 
-阶段 1 MVP：口径写死（BUSINESS_RULES）；阶段 3 接 graphiti 动态检索。
+口径来源：语义模型（practice_semantic.yaml）动态生成（get_semantic_rules），
+不再硬编码 BUSINESS_RULES。
 表结构从 MySQL information_schema 动态读取（切真实库时 prompt 自动适配）。
 """
 from __future__ import annotations
@@ -14,31 +15,6 @@ import pymysql
 import requests
 
 from src.sql_dialect import get_dialect_display
-
-# ============================================================
-# 业务口径（阶段 1 MVP 写死；阶段 3 接 graphiti 动态检索）
-# 这些是练习库故意埋的"坑"，测模型能否理解
-# ============================================================
-BUSINESS_RULES = """## 业务口径（必须遵守）
-1. 订单状态 status：1=待支付 2=已支付 3=已退款 4=已取消
-   - **统计销售额只算 status=2（已支付）的订单**
-2. pay_amount 是实付金额（元），**含运费不含优惠**，仅 status=2 时有意义
-3. 退款单独存在 refunds 表：**净销售额 = 销售额(status=2) - 退款金额**
-4. 表关系（JOIN）：
-   - orders.customer_id → customers.customer_id（多对一）
-   - orders.store_id → stores.store_id（多对一）
-   - order_items.order_id → orders.order_id（多对一）
-   - order_items.product_id → products.product_id
-5. 时间字段：orders.order_date 是下单时间（datetime）
-6. 商品品类销售额、商品订单数必须通过 order_items.quantity/unit_price 聚合，按订单统计使用 COUNT(DISTINCT orders.order_id)。不得用 orders.pay_amount 代替商品销售额。
-7. 客户城市来自 customers.city；门店城市来自 stores.city，两者不能混用。
-8. “订单数”按语义模型定义不过滤 status，除非问题明确要求已支付/订单状态；销售额指标始终按 status=2。
-9. 周、季度时序必须输出唯一稳定的 year-week / year-quarter 标签，不能把 YEAR 与 WEEK/QUARTER 拆成多列，除非用户明确要求。
-10. 供应商数据库（supplier_db）表关系（JOIN）：
-    - supplier_products.supplier_id → suppliers.supplier_id（多对一）
-    - purchase_orders.supplier_id → suppliers.supplier_id（多对一）
-    - purchase_order_items.purchase_order_id → purchase_orders.purchase_order_id（多对一）
-    - **purchase_order_items 没有 supplier_id**；关联供应商需通过 purchase_orders（purchase_order_items → purchase_orders → suppliers）"""
 
 PROMPT_TEMPLATE = """你是 {dialect} SQL 生成专家。根据下面的数据库结构和业务口径，为用户问题生成一条 {dialect} SQL。
 
@@ -123,16 +99,6 @@ def get_semantic_rules(config: dict) -> str:
     )
     lines.append("- 查询只能使用本次 schema 中展示的表列；字段或关系不确定时不要生成 SQL，应明确说明无法确认。")
     return "\n".join(lines)
-
-
-def build_prompt(question: str, table_structure: str) -> str:
-    """构建 prompt（表结构 + 口径 + 问题）。"""
-    return PROMPT_TEMPLATE.format(
-        table_structure=table_structure,
-        business_rules=BUSINESS_RULES,
-        question=question,
-        dialect="MySQL",
-    )
 
 
 def build_time_grain_hint(config: dict, datasource: str | None = None) -> str:
@@ -282,9 +248,18 @@ def parse_llm_json(response: str) -> Any:
 
 
 def generate_sql(question: str, config: dict) -> str:
-    """提问 → SQL（阶段 1.2 核心入口，写死 BUSINESS_RULES）。"""
+    """提问 → SQL（旧入口，口径改用语义模型动态生成）。"""
     table_structure = get_table_structure(config)
-    prompt = build_prompt(question, table_structure)
+    try:
+        business_rules = get_semantic_rules(config)
+    except Exception:  # noqa: BLE001 — 语义模型缺失时降级为空规则，不阻断
+        business_rules = ""
+    prompt = PROMPT_TEMPLATE.format(
+        table_structure=table_structure,
+        business_rules=business_rules,
+        question=question,
+        dialect="MySQL",
+    )
     response = call_omlx(prompt, config)
     sql = extract_sql(response)
     return sql
@@ -294,7 +269,7 @@ def generate_sql_with_knowledge(question: str, config: dict, as_of=None, datasou
     """提问 → SQL（阶段 3.4：知识驱动）。
 
     用 knowledge_retrieval 检索口径/术语/样例，替代写死的 BUSINESS_RULES。
-    检索失败或无命中时降级回 BUSINESS_RULES（不阻断主流程）。
+    检索失败或无命中时降级回语义模型规则（get_semantic_rules，不阻断主流程）。
 
     Args:
         as_of: 时间点（口径版本化，选该时刻生效的口径；None = 当前生效）
@@ -453,8 +428,6 @@ def regenerate_sql_with_error(bad_sql: str, error: str, question: str, config: d
 {question}
 
 {table_structure}{knowledge_hint}
-
-{'' if config.get('datasource_name') else BUSINESS_RULES}
 
 {get_semantic_rules(config)}
 
