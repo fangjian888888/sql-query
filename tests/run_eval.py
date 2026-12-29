@@ -309,6 +309,9 @@ def run_eval(config: dict, eval_set_path: str, verbose: bool = True,
     with open(eval_set_path, encoding="utf-8") as f:
         eval_set = json.load(f)
 
+    # 兼容 v1（list）与 v2（{version, questions, stats}）两种格式
+    items = eval_set.get("questions", []) if isinstance(eval_set, dict) else eval_set
+
     # 分流
     buckets: dict[str, list[dict]] = {
         "sql_generation": [],
@@ -317,7 +320,7 @@ def run_eval(config: dict, eval_set_path: str, verbose: bool = True,
         "clarification_trigger": [],
         "unknown": [],
     }
-    for item in eval_set:
+    for item in items:
         cat = _classify_item(item)
         buckets[cat].append(item)
 

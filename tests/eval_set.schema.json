@@ -1,0 +1,136 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Evaluation Set Schema",
+  "description": "评测集文件结构定义（v2.0）",
+  "type": "object",
+  "required": ["version", "questions", "stats"],
+  "properties": {
+    "version": {
+      "type": "string",
+      "description": "评测集版本号（语义化版本）",
+      "pattern": "^\\d+\\.\\d+$"
+    },
+    "questions": {
+      "type": "array",
+      "description": "题目列表",
+      "items": {
+        "type": "object",
+        "required": ["id", "question", "category", "risk", "difficulty"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "题目唯一标识（类别前缀-三位序号）",
+            "pattern": "^[a-z][a-z0-9_]*-\\d{3}$"
+          },
+          "question": {
+            "type": "string",
+            "description": "用户问题"
+          },
+          "golden_sql": {
+            "type": "string",
+            "description": "标准 SQL（可选，chart/followup/clarification 类无）"
+          },
+          "category": {
+            "type": "string",
+            "description": "类别（SQL 功能导向）",
+            "enum": [
+              "simple_aggregation",
+              "time_series",
+              "join_aggregation",
+              "group_distribution",
+              "join_limit",
+              "multi_join",
+              "join_group",
+              "complex_caliber",
+              "simple_group",
+              "time_series_aggregation",
+              "time_filter",
+              "subquery_having",
+              "having",
+              "multi_join_limit",
+              "multi_aggregation",
+              "join_time_series",
+              "multi_join_aggregation",
+              "join_left",
+              "time_filter_aggregation",
+              "multi_join_count",
+              "chart_recommendation",
+              "followup_understanding",
+              "clarification_trigger",
+              "negative",
+              "cross_db",
+              "ambiguous_time",
+              "null_boundary"
+            ]
+          },
+          "risk": {
+            "type": "string",
+            "description": "风险等级",
+            "enum": ["high", "medium", "low"]
+          },
+          "difficulty": {
+            "type": "string",
+            "description": "难度等级",
+            "enum": ["easy", "medium", "hard"]
+          },
+          "explanation": {
+            "type": "string",
+            "description": "题目说明"
+          },
+          "expected_chart": {
+            "type": "string",
+            "description": "期望图表类型（chart_recommendation 类）"
+          },
+          "expected_clarify": {
+            "type": "boolean",
+            "description": "是否触发澄清（clarification_trigger 类）"
+          }
+        }
+      }
+    },
+    "categories": {
+      "type": "object",
+      "description": "类别统计（动态生成）",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": ["total", "by_category", "by_difficulty", "by_risk"],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "description": "题目总数"
+        },
+        "by_category": {
+          "type": "object",
+          "description": "按类别统计",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "by_difficulty": {
+          "type": "object",
+          "description": "按难度统计",
+          "properties": {
+            "easy": {"type": "integer", "minimum": 0},
+            "medium": {"type": "integer", "minimum": 0},
+            "hard": {"type": "integer", "minimum": 0}
+          }
+        },
+        "by_risk": {
+          "type": "object",
+          "description": "按风险统计",
+          "properties": {
+            "high": {"type": "integer", "minimum": 0},
+            "medium": {"type": "integer", "minimum": 0},
+            "low": {"type": "integer", "minimum": 0}
+          }
+        }
+      }
+    }
+  }
+}
