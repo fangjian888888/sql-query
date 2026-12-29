@@ -12,6 +12,7 @@ semantic_model:
     display_name: 销售额
     datasource: practice
     fact_table: orders
+    scope_columns: {store: orders.store_id, region: stores.region}
     expression: SUM(orders.pay_amount)
     grain: order
     time_dimension: {field: order_date, default_grain: month}
@@ -37,6 +38,7 @@ semantic_model:
     display_name: 订单数
     datasource: practice
     fact_table: orders
+    scope_columns: {store: orders.store_id, region: stores.region}
     expression: COUNT(DISTINCT orders.order_id)
     grain: order
     time_dimension: {field: order_date, default_grain: month}
@@ -62,6 +64,7 @@ semantic_model:
     display_name: 净销售额
     datasource: practice
     fact_table: orders
+    scope_columns: {store: orders.store_id, region: stores.region}
     # Step 3.6：派生指标释放（从 UNVERIFIED 改为已验证 SQL，参考 vqr-eval-008）
     expression: '(SELECT COALESCE(SUM(pay_amount), 0) FROM orders WHERE status = 2) - (SELECT COALESCE(SUM(refund_amount), 0) FROM refunds)'
     grain: order
@@ -83,6 +86,7 @@ semantic_model:
     display_name: 平均订单金额
     datasource: practice
     fact_table: orders
+    scope_columns: {store: orders.store_id, region: stores.region}
     expression: AVG(orders.pay_amount)
     grain: order
     time_dimension: {field: order_date, default_grain: month}
@@ -107,6 +111,7 @@ semantic_model:
     display_name: 退款率
     datasource: practice
     fact_table: refunds
+    scope_columns: {store: orders.store_id, region: stores.region}
     # Step 3.6：派生指标释放（从 UNVERIFIED 改为已验证 SQL，参考 vqr-eval-009）
     expression: '(SELECT COUNT(*) FROM refunds) * 1.0 / (SELECT COUNT(*) FROM orders)'
     grain: order
@@ -125,6 +130,7 @@ semantic_model:
     display_name: 评价数
     datasource: practice
     fact_table: reviews
+    scope_columns: {store: orders.store_id, region: stores.region}
     expression: COUNT(*)
     grain: review
     time_dimension: {field: review_date, default_grain: month}
@@ -146,6 +152,7 @@ semantic_model:
     display_name: 平均评分
     datasource: practice
     fact_table: reviews
+    scope_columns: {store: orders.store_id, region: stores.region}
     expression: AVG(reviews.rating)
     grain: review
     time_dimension: {field: review_date, default_grain: month}
@@ -166,6 +173,7 @@ semantic_model:
     display_name: 库存量
     datasource: practice
     fact_table: inventory
+    scope_columns: {store: inventory.store_id, region: stores.region}
     expression: SUM(inventory.stock_quantity)
     grain: store_product
     allowed_dimensions:
@@ -186,6 +194,7 @@ semantic_model:
     display_name: 支付笔数
     datasource: practice
     fact_table: payments
+    scope_columns: {store: orders.store_id, region: stores.region}
     expression: COUNT(DISTINCT payments.payment_id)
     grain: payment
     time_dimension: {field: payment_date, default_grain: month}
@@ -202,6 +211,139 @@ semantic_model:
     aliases:
     - 支付次数
     - 支付笔数
+  # 补注册指标（governed 覆盖率提升：unresolved_metric 46 条中高频缺失）
+  - name: store_count
+    display_name: 门店数
+    datasource: practice
+    fact_table: stores
+    scope_columns: {store: stores.store_id, region: stores.region}
+    expression: COUNT(DISTINCT stores.store_id)
+    grain: store
+    allowed_dimensions:
+    - city
+    - region
+    default_filters: []
+    verification_status: draft
+    definition: COUNT(DISTINCT stores.store_id)
+    unit: 家
+    description: 门店数量
+    owner: 数据团队
+    aliases:
+    - 门店数
+    - 门店数量
+    - 店铺数
+  - name: customer_count
+    display_name: 客户数
+    datasource: practice
+    fact_table: customers
+    scope_columns: {store: orders.store_id, region: stores.region}
+    expression: COUNT(DISTINCT customers.customer_id)
+    grain: customer
+    allowed_dimensions:
+    - customer_city
+    - gender
+    default_filters: []
+    verification_status: draft
+    definition: COUNT(DISTINCT customers.customer_id)
+    unit: 个
+    description: 客户数量
+    owner: 数据团队
+    aliases:
+    - 客户数
+    - 客户数量
+    - 会员数
+  - name: product_count
+    display_name: 商品数
+    datasource: practice
+    fact_table: products
+    scope_columns: {store: orders.store_id, region: stores.region}
+    expression: COUNT(DISTINCT products.product_id)
+    grain: product
+    allowed_dimensions:
+    - category
+    default_filters: []
+    verification_status: draft
+    definition: COUNT(DISTINCT products.product_id)
+    unit: 个
+    description: 商品数量
+    owner: 数据团队
+    aliases:
+    - 商品数
+    - 商品数量
+    - SKU 数
+  - name: max_order_amount
+    display_name: 单笔最高订单金额
+    datasource: practice
+    fact_table: orders
+    scope_columns: {store: orders.store_id, region: stores.region}
+    expression: MAX(orders.pay_amount)
+    grain: order
+    time_dimension: {field: order_date, default_grain: month}
+    allowed_dimensions:
+    - store
+    - region
+    - city
+    - customer
+    - month
+    default_filters:
+    - orders.status = 2
+    verification_status: draft
+    definition: MAX(pay_amount) WHERE status=2
+    unit: 元
+    description: 单笔最高订单金额（只算 status=2）
+    owner: 数据团队
+    aliases:
+    - 单笔最高订单金额
+    - 最高订单金额
+    - 最大订单金额
+  - name: min_order_amount
+    display_name: 单笔最低订单金额
+    datasource: practice
+    fact_table: orders
+    scope_columns: {store: orders.store_id, region: stores.region}
+    expression: MIN(orders.pay_amount)
+    grain: order
+    time_dimension: {field: order_date, default_grain: month}
+    allowed_dimensions:
+    - store
+    - region
+    - city
+    - customer
+    - month
+    default_filters:
+    - orders.status = 2
+    verification_status: draft
+    definition: MIN(pay_amount) WHERE status=2
+    unit: 元
+    description: 单笔最低订单金额（只算 status=2）
+    owner: 数据团队
+    aliases:
+    - 单笔最低订单金额
+    - 最低订单金额
+    - 最小订单金额
+  - name: category_sales
+    display_name: 品类销售额
+    datasource: practice
+    fact_table: order_items
+    scope_columns: {store: orders.store_id, region: stores.region}
+    expression: SUM(order_items.quantity * order_items.unit_price)
+    grain: order_item
+    time_dimension: {field: order_date, default_grain: month}
+    allowed_dimensions:
+    - category
+    - store
+    - region
+    - month
+    default_filters:
+    - orders.status = 2
+    verification_status: draft
+    definition: SUM(quantity * unit_price) WHERE status=2
+    unit: 元
+    description: 品类销售额（通过 order_items 聚合）
+    owner: 数据团队
+    aliases:
+    - 品类销售额
+    - 各品类的销售额
   dimensions:
   - name: refund_reason
     display_name: 退款原因
@@ -216,6 +358,9 @@ semantic_model:
     hierarchy: {parent: city}
     description: 门店维度
     owner: 数据团队
+    aliases:
+    - 门店
+    - 店铺
   - name: region
     display_name: 大区
     column: stores.region
@@ -233,6 +378,9 @@ semantic_model:
     table: products
     description: 商品品类维度
     owner: 数据团队
+    aliases:
+    - 品类
+    - 商品品类
   - name: city
     display_name: 门店城市
     column: stores.city
@@ -241,6 +389,9 @@ semantic_model:
     hierarchy: {parent: region}
     description: 门店所在城市；与客群属性（性别/年龄等）搭配时用 customer_city，否则（如“各城市的销售额”）默认本维度
     owner: 数据团队
+    aliases:
+    - 门店城市
+    - 城市
   - name: customer_city
     display_name: 客户城市
     column: customers.city
@@ -248,6 +399,9 @@ semantic_model:
     table: customers
     description: 客户所在城市；与客群属性（性别/年龄等）搭配时使用（如“各城市各性别的订单数”）
     owner: 数据团队
+    aliases:
+    - 客户城市
+    - 城市
   - name: customer
     display_name: 客户
     column: customers.name

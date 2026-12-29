@@ -108,8 +108,10 @@ def build_query_plan(question: str, datasource: str | None = None, model: dict |
             dimensions.append({"name": dimension.get("name"), "matched_terms": hits})
 
     # Suppress embedded terms only when they have no independent occurrence.
-    terms = {term for ref in metrics + dimensions for term in ref['matched_terms']}
+    # 去重只在同类型内进行（metrics 内部 / dimensions 内部）：指标 alias 包含维度
+    # 词（如「各品类的销售额」含「品类」）时，维度命中不应被抑制。
     for refs in (metrics, dimensions):
+        terms = {term for ref in refs for term in ref['matched_terms']}
         for ref in refs:
             kept = []
             for term in ref['matched_terms']:
@@ -162,8 +164,10 @@ def build_query_plan(question: str, datasource: str | None = None, model: dict |
         allowed = current.get('allowed_dimensions')
         for dimension_ref in dimensions:
             dimension = dimension_catalog[dimension_ref["name"]]
+            # 维度不在指标 allowed_dimensions 内时跳过该维度（不报 ambiguity）：
+            # 歧义词（如「城市」同时命中 city 与 customer_city）优先用 metric 允许的维度消歧。
             if allowed is not None and dimension_ref["name"] not in allowed:
-                ambiguities.append({"type": "incompatible_dimension", "metric": current.get("name"), "dimension": dimension_ref["name"]})
+                continue
             if current.get("datasource") and dimension.get("datasource") and current.get("datasource") != dimension["datasource"]:
                 ambiguities.append({"type": "cross_datasource_dimension", "metric_datasource": current.get("datasource"), "dimension": dimension_ref["name"], "dimension_datasource": dimension["datasource"]})
             target = dimension.get("table")

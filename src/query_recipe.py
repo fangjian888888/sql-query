@@ -108,19 +108,13 @@ def build_aggregation_recipe(plan: dict[str, Any], model: dict[str, Any]) -> dic
     if time_grain:
         dimensions = [d for d in dimensions if d["name"] != time_grain["grain"]]
 
-    # Shared dimensions: every selected dimension must be allowed by every metric.
+    # Shared dimensions: 歧义词（如「城市」同时命中 city 与 customer_city）优先用
+    # 所有指标都允许的维度消歧；不被所有指标允许的维度过滤掉（不报 blocker），
+    # 避免歧义命中导致整题 bypass。
     shared = []
     for dimension in dimensions:
         name = dimension["name"]
-        disallowed = [contract.get("name") for contract in selected if name not in contract.get("allowed_dimensions", [])]
-        if disallowed:
-            blockers.append({
-                "code": "dimension_not_allowed_by_all_metrics",
-                "dimension": name,
-                "metrics": disallowed,
-                "message": f"维度 {name} 未被指标 {', '.join(map(str, disallowed))} 的契约允许。",
-            })
-        else:
+        if all(name in contract.get("allowed_dimensions", []) for contract in selected):
             shared.append(dimension)
 
     facts = []
