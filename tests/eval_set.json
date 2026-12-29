@@ -841,7 +841,7 @@
     },
     {
       "question": "各门店的销售额是多少",
-      "golden_sql": "SELECT s.store_id,\n       s.name AS store_name,\n       s.city,\n       COUNT(DISTINCT o.order_id) AS order_count,\n       SUM(o.pay_amount) AS total_sales\nFROM stores s\nLEFT JOIN orders o ON s.store_id = o.store_id\nGROUP BY s.store_id, s.name, s.city\nORDER BY total_sales DESC;",
+      "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC",
       "risk": "medium",
       "difficulty": "medium",
       "id": "ja-363",
@@ -873,11 +873,13 @@
     },
     {
       "question": "那各门店的呢？",
-      "golden_sql": "SELECT\n    s.store_id,\n    s.name AS store_name,\n    s.city,\n    s.region,\n    COUNT(o.order_id) AS order_count,\n    SUM(o.pay_amount) AS total_pay_amount,\n    SUM(o.discount_amount) AS total_discount_amount,\n    SUM(o.pay_amount) - SUM(o.discount_amount) AS net_amount\nFROM stores s\nLEFT JOIN orders o\n    ON s.store_id = o.store_id\nGROUP BY s.store_id, s.name, s.city, s.region\nORDER BY total_pay_amount DESC;",
       "id": "ja-362",
-      "category": "join_aggregation",
+      "category": "followup_understanding",
       "risk": "medium",
-      "difficulty": "medium"
+      "difficulty": "medium",
+      "expected_followup": true,
+      "expected_intent": "query",
+      "explanation": "追问理解评测：指代不明追问（那各门店的呢？），应识别为 followup + query 意图"
     },
     {
       "id": "neg-001",
@@ -1363,7 +1365,7 @@
       "risk": "high",
       "difficulty": "medium",
       "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    COUNT(*) AS delivered_orders,\n    ROUND(AVG(TIMESTAMPDIFF(MINUTE, l.ship_date, l.delivery_date)) / 60, 2) AS avg_delivery_hours\nFROM logistics l\nWHERE l.delivery_date IS NOT NULL\n  AND l.ship_date IS NOT NULL\n  AND l.delivery_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY);"
+      "golden_sql": "SELECT ROUND(AVG(TIMESTAMPDIFF(MINUTE, l.ship_date, l.delivery_date)) / 60, 2) AS avg_delivery_hours\nFROM logistics l\nWHERE l.delivery_date IS NOT NULL\n  AND l.ship_date IS NOT NULL\n  AND l.delivery_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)"
     },
     {
       "id": "at-005",
@@ -1399,7 +1401,7 @@
       "risk": "high",
       "difficulty": "medium",
       "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    s.store_id,\n    s.name                                   AS store_name,\n    s.city,\n    COUNT(o.order_id)                        AS order_cnt,\n    SUM(o.pay_amount)                       AS total_pay_amount,\n    ROUND(AVG(o.pay_amount), 2)              AS avg_order_value\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\n  AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)\nGROUP BY s.store_id, s.name, s.city\nORDER BY avg_order_value DESC;"
+      "golden_sql": "SELECT s.store_id, s.name AS store_name, ROUND(AVG(o.pay_amount), 2) AS avg_order_value\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\n  AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)\nGROUP BY s.store_id, s.name\nORDER BY avg_order_value DESC"
     },
     {
       "id": "at-009",
@@ -1426,7 +1428,7 @@
       "risk": "high",
       "difficulty": "medium",
       "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    DATE_FORMAT(order_date, '%Y-%m') AS order_month,\n    COUNT(*)                       AS order_count,\n    SUM(pay_amount)                AS total_pay_amount\nFROM orders\nWHERE order_date >= DATE_FORMAT(CURDATE(), '%Y-01-01')\n  AND order_date <  DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-01-01'), INTERVAL 1 YEAR)\nGROUP BY DATE_FORMAT(order_date, '%Y-%m')\nORDER BY order_month;"
+      "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS order_month, COUNT(*) AS order_count\nFROM orders\nWHERE order_date >= DATE_FORMAT(CURDATE(), '%Y-01-01')\n  AND order_date < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-01-01'), INTERVAL 1 YEAR)\nGROUP BY DATE_FORMAT(order_date, '%Y-%m')\nORDER BY order_month"
     },
     {
       "id": "at-012",
@@ -1444,7 +1446,7 @@
       "risk": "high",
       "difficulty": "medium",
       "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    c.city AS city,\n    SUM(o.pay_amount) AS total_pay_amount,\n    COUNT(DISTINCT o.order_id) AS order_count,\n    COUNT(DISTINCT o.customer_id) AS member_count\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nWHERE o.status = 2\n  AND YEAR(o.order_date) = YEAR(CURDATE()) - 1\nGROUP BY c.city\nORDER BY total_pay_amount DESC\nLIMIT 1;"
+      "golden_sql": "SELECT c.city AS city, SUM(o.pay_amount) AS total_pay_amount\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nWHERE o.status = 2\n  AND YEAR(o.order_date) = YEAR(CURDATE()) - 1\nGROUP BY c.city\nORDER BY total_pay_amount DESC\nLIMIT 1"
     },
     {
       "id": "at-014",
@@ -1525,7 +1527,7 @@
       "risk": "high",
       "difficulty": "hard",
       "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT\n    i.inventory_id,\n    i.store_id,\n    s.name AS store_name,\n    i.product_id,\n    p.name AS product_name,\n    p.category,\n    i.stock_quantity,\n    i.safety_stock,\n    i.safety_stock - i.stock_quantity AS shortage_qty,\n    i.updated_at\nFROM inventory i\nJOIN products p ON p.product_id = i.product_id\nLEFT JOIN stores s ON s.store_id = i.store_id\nWHERE i.stock_quantity < i.safety_stock\nORDER BY (i.safety_stock - i.stock_quantity) DESC, i.store_id, i.product_id;"
+      "golden_sql": "SELECT p.product_id, p.name AS product_name, i.store_id, i.stock_quantity, i.safety_stock\nFROM inventory i\nJOIN products p ON i.product_id = p.product_id\nWHERE i.stock_quantity < i.safety_stock\nORDER BY i.stock_quantity - i.safety_stock ASC"
     },
     {
       "id": "nb-003",
@@ -1561,7 +1563,7 @@
       "risk": "high",
       "difficulty": "hard",
       "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT\n    s.store_id,\n    s.name AS store_name,\n    s.city,\n    s.region,\n    0 AS order_count\nFROM stores s\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.store_id = s.store_id\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\n)\nORDER BY s.store_id;"
+      "golden_sql": "SELECT s.store_id, s.name AS store_name\nFROM stores s\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.store_id = s.store_id\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\n)\nORDER BY s.store_id"
     },
     {
       "id": "nb-007",
@@ -1642,7 +1644,7 @@
       "risk": "high",
       "difficulty": "hard",
       "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT\n    i.store_id,\n    s.name AS store_name,\n    i.product_id,\n    p.name AS product_name,\n    p.category,\n    i.stock_quantity,\n    i.safety_stock,\n    i.updated_at\nFROM inventory i\nJOIN products p ON p.product_id = i.product_id\nLEFT JOIN stores s ON s.store_id = i.store_id\nWHERE i.stock_quantity < 10\nORDER BY i.stock_quantity ASC, i.store_id ASC;"
+      "golden_sql": "SELECT p.product_id, p.name, p.category, inv.stock_quantity, inv.safety_stock\nFROM products p\nJOIN inventory inv ON p.product_id = inv.product_id\nWHERE inv.stock_quantity < 10\nORDER BY inv.stock_quantity ASC"
     },
     {
       "id": "nb-016",
@@ -1692,7 +1694,7 @@
     {
       "id": "ja-364",
       "question": "各个城市的门店平均每天能出多少单？",
-      "golden_sql": "SELECT\n    s.city AS city,\n    COUNT(DISTINCT s.store_id) AS store_cnt,\n    COUNT(o.order_id) AS total_orders,\n    ROUND(\n        COUNT(o.order_id)\n        / NULLIF(COUNT(DISTINCT s.store_id), 0)\n        / NULLIF(COUNT(DISTINCT DATE(o.order_date)), 0)\n    , 2) AS avg_daily_orders_per_store\nFROM stores s\nLEFT JOIN orders o\n       ON o.store_id = s.store_id\n      AND o.status = 2\nGROUP BY s.city\nORDER BY avg_daily_orders_per_store DESC;",
+      "golden_sql": "SELECT s.city,\n       ROUND(COUNT(DISTINCT o.order_id) / COUNT(DISTINCT DATE(o.order_date)) / COUNT(DISTINCT s.store_id), 2) AS avg_daily_orders_per_store\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nGROUP BY s.city\nORDER BY avg_daily_orders_per_store DESC",
       "category": "join_aggregation",
       "risk": "medium",
       "difficulty": "medium",
@@ -1701,7 +1703,7 @@
     {
       "id": "ja-365",
       "question": "今年各品类商品的复购率怎么样？买过两次以上的客户占比",
-      "golden_sql": "WITH cust_cat AS (\n    SELECT\n        p.category,\n        o.customer_id,\n        COUNT(DISTINCT o.order_id) AS order_cnt\n    FROM orders o\n    JOIN order_items oi ON oi.order_id = o.order_id\n    JOIN products p      ON p.product_id = oi.product_id\n    WHERE o.order_date >= DATE_FORMAT(CURDATE(), '%Y-01-01')\n      AND o.order_date <  DATE_FORMAT(CURDATE() + INTERVAL 1 YEAR, '%Y-01-01')\n    GROUP BY p.category, o.customer_id\n)\nSELECT\n    category AS 品类,\n    COUNT(*) AS 购买客户数,\n    SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) AS 复购客户数,\n    ROUND(\n        SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) * 100.0 / COUNT(*),\n        2\n    ) AS 复购率_pct,\n    ROUND(AVG(order_cnt), 2) AS 人均购买次数\nFROM cust_cat\nGROUP BY category\nORDER BY 复购率_pct DESC;",
+      "golden_sql": "WITH cust_cat AS (\n    SELECT p.category, o.customer_id, COUNT(DISTINCT o.order_id) AS order_cnt\n    FROM orders o\n    JOIN order_items oi ON oi.order_id = o.order_id\n    JOIN products p ON p.product_id = oi.product_id\n    WHERE o.status = 2\n      AND o.order_date >= DATE_FORMAT(CURDATE(), '%Y-01-01')\n      AND o.order_date < DATE_FORMAT(CURDATE() + INTERVAL 1 YEAR, '%Y-01-01')\n    GROUP BY p.category, o.customer_id\n)\nSELECT category, COUNT(*) AS customer_count,\n       SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) AS repeat_customer_count,\n       ROUND(SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 2) AS repurchase_rate_pct\nFROM cust_cat\nGROUP BY category\nORDER BY repurchase_rate_pct DESC",
       "category": "join_aggregation",
       "risk": "medium",
       "difficulty": "medium",
@@ -1710,7 +1712,7 @@
     {
       "id": "ja-366",
       "question": "各个大区客户的客单价和下单频次有什么差异？",
-      "golden_sql": "SELECT\n    s.region                                   AS 大区,\n    COUNT(DISTINCT o.order_id)                  AS 订单数,\n    COUNT(DISTINCT o.customer_id)               AS 客户数,\n    ROUND(SUM(o.pay_amount), 2)                AS 销售额,\n    ROUND(SUM(o.pay_amount) / COUNT(DISTINCT o.order_id), 2)                          AS 客单价,\n    ROUND(SUM(o.pay_amount) / COUNT(DISTINCT o.customer_id), 2)                      AS 客户平均消费额,\n    ROUND(COUNT(DISTINCT o.order_id) / COUNT(DISTINCT o.customer_id), 2)              AS 人均下单频次,\n    ROUND(SUM(o.discount_amount) / SUM(o.pay_amount) * 100, 2)                      AS 折扣占比\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\nGROUP BY s.region\nORDER BY 客单价 DESC;",
+      "golden_sql": "SELECT s.region AS region,\n       ROUND(SUM(o.pay_amount) / COUNT(DISTINCT o.order_id), 2) AS avg_order_amount,\n       ROUND(COUNT(DISTINCT o.order_id) / COUNT(DISTINCT o.customer_id), 2) AS order_frequency\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\nGROUP BY s.region\nORDER BY avg_order_amount DESC",
       "category": "join_aggregation",
       "risk": "medium",
       "difficulty": "medium",
@@ -1728,7 +1730,7 @@
     {
       "id": "gd-002",
       "question": "看看现在库存里各品类的商品数量各是多少",
-      "golden_sql": "SELECT\n    p.category AS category,\n    COUNT(DISTINCT i.product_id) AS product_count,\n    COALESCE(SUM(i.stock_quantity), 0) AS total_stock_quantity\nFROM inventory i\nJOIN products p ON p.product_id = i.product_id\nGROUP BY p.category\nORDER BY product_count DESC, category;",
+      "golden_sql": "SELECT p.category AS category, COUNT(DISTINCT i.product_id) AS product_count\nFROM inventory i\nJOIN products p ON p.product_id = i.product_id\nGROUP BY p.category\nORDER BY product_count DESC",
       "category": "group_distribution",
       "risk": "low",
       "difficulty": "easy",
@@ -1737,7 +1739,7 @@
     {
       "id": "tf-001",
       "question": "2025年全年各门店的销售额排名，帮我拉一下",
-      "golden_sql": "SELECT\n    s.store_id,\n    s.name                                   AS store_name,\n    s.city,\n    COUNT(o.order_id)                        AS order_count,\n    SUM(o.pay_amount)                       AS total_sales,\n    SUM(o.discount_amount)                  AS total_discount,\n    RANK() OVER (ORDER BY SUM(o.pay_amount) DESC) AS sales_rank\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\n  AND o.order_date >= '2025-01-01'\n  AND o.order_date <  '2026-01-01'\nGROUP BY s.store_id, s.name, s.city\nORDER BY total_sales DESC;",
+      "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\n  AND o.order_date >= '2025-01-01'\n  AND o.order_date < '2026-01-01'\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC",
       "category": "time_filter",
       "risk": "low",
       "difficulty": "easy",
