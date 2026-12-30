@@ -781,25 +781,39 @@ def _save_conversation_context(conversation_id: str, context: list[dict]) -> Non
         pass
 
 
-def _auto_deposit_sample(question: str, sql: str) -> None:
-    """LLM 生成 SQL 执行成功后自动沉淀：samples.json 追加 + VQR candidate。
+def _auto_deposit_sample(question: str, sql: str, config: dict | None = None) -> None:
+    """LLM 生成 SQL 执行成功后自动沉淀：samples.json 追加 + VQR approved + 重建向量索引。
 
-    让向量检索语料随使用自动生长，不再依赖手动维护 samples.json。
+    学习闭环：执行成功 ≠ 正确，先过语义校验（口径+时间）才沉淀，
+    避免口径错的样例污染 few-shot；沉淀后重建向量索引，下次提问即可命中。
     沉淀失败不阻断主流程。
     """
+    try:
+        from src.sql_semantic_validation import validate_sql
+        if validate_sql(sql, question):
+            return  # 口径/时间校验未通过，不沉淀
+    except Exception:  # noqa: BLE001 — 校验失败不阻断（降级为直接沉淀）
+        pass
     try:
         samples_path = Path(__file__).resolve().parent.parent / "knowledge" / "samples" / "samples.json"
         samples = json.loads(samples_path.read_text(encoding="utf-8"))
         if not any(s.get("question") == question for s in samples):
             samples.append({"question": question, "sql": sql, "explanation": "auto-deposited from /ask"})
             samples_path.write_text(json.dumps(samples, ensure_ascii=False, indent=2), encoding="utf-8")
+            # 新样例写入后重建向量索引（指纹变化，下次提问命中新样例）
+            if config is not None:
+                try:
+                    from src.vector_store import refresh_vector_index
+                    refresh_vector_index(config)
+                except Exception:  # noqa: BLE001 — 索引重建失败不阻断（启动时自动重建）
+                    pass
     except Exception:  # noqa: BLE001 — 沉淀失败不阻断主流程
         pass
     try:
         from src.verified_query_store import save_vqr
         from src.semantic_model import load_semantic_model, semantic_version
         save_vqr(question=question, sql=sql, model_version=semantic_version(load_semantic_model()),
-                 tags=["auto_deposit", "llm"], status="candidate")
+                 tags=["auto_deposit", "llm"], status="approved", confidence=0.9)
     except Exception:  # noqa: BLE001 — VQR 沉淀失败不阻断主流程
         pass
 
@@ -1096,7 +1110,7 @@ def ask(req: AskRequest, request: Request):
     execution_ms = (time.perf_counter() - execution_started) * 1000
     # 自动沉淀：LLM 生成 SQL 执行成功 → 沉淀为样例 + VQR candidate（外部数据源不沉淀）
     if sql_source == "llm" and not external:
-        _auto_deposit_sample(req.question, final_sql)
+        _auto_deposit_sample(req.question, final_sql, config)
     # F6：列级权限（按角色脱敏敏感字段；传 SQL 做别名溯源，SELECT phone AS contact 也会脱敏）
     results = apply_column_permission(results, role=req.role, sql=final_sql, dialect=config["database"].get("db_type", "mysql"))
     # 结构化查询轨迹：记录生成、执行与语义/策略版本元数据。

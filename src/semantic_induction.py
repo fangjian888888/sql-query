@@ -64,7 +64,7 @@ def _extract_yaml(response: str) -> dict | None:
         return None
     if isinstance(data, dict) and "semantic_model" in data:
         return data["semantic_model"]
-    if isinstance(data, dict) and "metrics" in data:
+    if isinstance(data, dict) and any(k in data for k in ("metrics", "dimensions", "relationships")):
         return data
     return None
 
@@ -86,48 +86,55 @@ def induce_semantic_layer(config: dict, datasource: str | None = None,
     schema_text = get_table_structure(config)
     enriched = _sample_schema_with_values(config, schema_text)
 
-    prompt = (
-        "你是数据建模专家。下面是数据库结构（含每列的示例值）。请自动归纳语义层，"
-        "输出 YAML，结构如下：\n\n"
-        "semantic_model:\n"
-        "  version: 1.0.0\n"
-        "  datasource: <数据源名>\n"
-        "  status: draft\n"
-        "  metrics:\n"
-        "    - name: <英文指标名>\n"
-        "      display_name: <中文名>\n"
-        "      fact_table: <事实表>\n"
-        "      expression: <SQL 聚合表达式，如 SUM(orders.pay_amount)>\n"
-        "      grain: <粒度，如 order>\n"
-        "      time_dimension: {field: <时间字段>, default_grain: month}\n"
-        "      allowed_dimensions: [<维度名>]\n"
-        "      default_filters: [<SQL 过滤条件，如 orders.status = 2>]\n"
-        "      definition: <口径说明>\n"
-        "      unit: <单位>\n"
-        "      description: <描述>\n"
-        "      aliases: [<别名>]\n"
-        "  dimensions:\n"
-        "    - name: <英文维度名>\n"
-        "      display_name: <中文名>\n"
-        "      column: <表.列>\n"
-        "      aliases: [<别名>]\n"
-        "  relationships:\n"
-        "    - name: <关系名>\n"
-        "      from_table: <表>\n"
-        "      to_table: <表>\n"
-        "      join_sql: <JOIN 条件，如 orders.store_id = stores.store_id>\n"
-        "      cardinality: <one_to_many|many_to_one|one_to_one>\n\n"
-        f"{enriched}\n\n"
-        "要求：\n"
-        "- 指标只用 schema 中展示的表和列，expression 必须是可执行的聚合表达式\n"
-        "- 维度只用 schema 中展示的列\n"
-        "- 关系只用 schema 中展示的外键/关联列\n"
-        "- 只输出 YAML 代码块，不要解释"
-    )
-    response = call_omlx(prompt, config, max_tokens=8000)
-    model = _extract_yaml(response)
-    if not model:
-        raise ValueError("LLM 未返回可解析的语义 YAML")
+    # 分阶段生成（metrics → dimensions → relationships）：
+    # 一次性生成整个 YAML 易截断、随机性大；分阶段每次 max_tokens 更小、输出更稳定。
+    def _gen_section(section: str, spec: str, max_tokens: int) -> list:
+        prompt = (
+            f"你是数据建模专家。下面是数据库结构（含每列的示例值）。请只生成语义层的 {section} 部分，"
+            f"输出 YAML 列表（顶层键为 {section}），结构如下：\n\n{spec}\n\n"
+            f"{enriched}\n\n"
+            "要求：只用 schema 中展示的表和列；只输出 YAML 代码块，不要解释。"
+        )
+        for _attempt in range(3):
+            response = call_omlx(prompt, config, max_tokens=max_tokens)
+            parsed = _extract_yaml(response)
+            if parsed and isinstance(parsed.get(section), list):
+                return parsed[section]
+        return []
+
+    metrics = _gen_section("metrics", (
+        "metrics:\n"
+        "  - name: <英文指标名>\n"
+        "    display_name: <中文名>\n"
+        "    fact_table: <事实表>\n"
+        "    expression: <SQL 聚合表达式，如 SUM(orders.pay_amount)>\n"
+        "    grain: <粒度，如 order>\n"
+        "    time_dimension: {field: <时间字段>, default_grain: month}\n"
+        "    allowed_dimensions: [<维度名>]\n"
+        "    default_filters: [<SQL 过滤条件，如 orders.status = 2>]\n"
+        "    definition: <口径说明>\n"
+        "    unit: <单位>\n"
+        "    description: <描述>\n"
+        "    aliases: [<别名>]"
+    ), max_tokens=3000)
+    dimensions = _gen_section("dimensions", (
+        "dimensions:\n"
+        "  - name: <英文维度名>\n"
+        "    display_name: <中文名>\n"
+        "    column: <表.列>\n"
+        "    aliases: [<别名>]"
+    ), max_tokens=3000)
+    relationships = _gen_section("relationships", (
+        "relationships:\n"
+        "  - name: <关系名>\n"
+        "    from_table: <表>\n"
+        "    to_table: <表>\n"
+        "    join_sql: <JOIN 条件，如 orders.store_id = stores.store_id>\n"
+        "    cardinality: <one_to_many|many_to_one|one_to_one>"
+    ), max_tokens=2000)
+    if not metrics:
+        raise ValueError("LLM 未返回可解析的语义 YAML（metrics 为空）")
+    model = {"metrics": metrics, "dimensions": dimensions, "relationships": relationships}
 
     model.setdefault("version", "1.0.0")
     model.setdefault("status", "draft")
@@ -146,12 +153,23 @@ def induce_semantic_layer(config: dict, datasource: str | None = None,
     # 关系字段映射：LLM 生成 cardinality/from_table/to_table，门禁要 type/from/to
     for rel in model.get("relationships", []):
         if isinstance(rel, dict):
+            rel.setdefault("datasource", ds)
             if "cardinality" in rel and "type" not in rel:
                 rel["type"] = rel["cardinality"]
             if "from_table" in rel and "from" not in rel:
                 rel["from"] = rel["from_table"]
             if "to_table" in rel and "to" not in rel:
                 rel["to"] = rel["to_table"]
+            # from/to 必须是 table.column 格式：从 join_sql 解析（orders.store_id = stores.store_id）
+            join_sql = rel.get("join_sql", "")
+            if "=" in join_sql:
+                left, right = join_sql.split("=", 1)
+                left = left.strip().split()[-1] if left.strip() else ""
+                right = right.strip().split()[0] if right.strip() else ""
+                if "." in left:
+                    rel["from"] = left
+                if "." in right:
+                    rel["to"] = right
     defined_dims = {d.get("name") for d in model.get("dimensions", []) if isinstance(d, dict)}
     for metric in model.get("metrics", []):
         if not isinstance(metric, dict):
