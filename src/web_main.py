@@ -1011,11 +1011,20 @@ def ask(req: AskRequest, request: Request):
     else:
         # A2：指代消解后的问题用于 SQL 生成（消解失败降级为原问题）
         governed = None if semantic_blocked else try_governed_sql(resolved_question, datasource, config, conversation_context=context, user_id=_server_identity(request)["user_id"])
-        sql_source = "governed" if governed else "llm"
         if governed:
             sql = governed["sql"]
+            sql_source = "governed"
         else:
-            sql = generate_sql_with_knowledge(resolved_question, config, context=context)
+            # 语义规划链路（SMQ）：LLM 推理语义层 → recipe → 编译 SQL，
+            # 比直接面对物理 schema 更稳（Semantic-Layer-Mediated Agent 依据）。
+            from src.semantic_plan import try_semantic_plan_sql
+            planned = None if semantic_blocked else try_semantic_plan_sql(resolved_question, datasource, config, user_id=_server_identity(request)["user_id"])
+            if planned:
+                sql = planned["sql"]
+                sql_source = "semantic_plan"
+            else:
+                sql = generate_sql_with_knowledge(resolved_question, config, context=context)
+                sql_source = "llm"
     # 文章启示吸收 Phase 3：语义校验（拦截「能跑但错」）——仅 LLM 路径。
     # governed/verified 是确定性生成（口径/时间已由 compiler/VQR 处理），无需再校验。
     # 高精度：只强信号（口径/时间）命中才触发；只重生成一次（R3=B，无循环）。
