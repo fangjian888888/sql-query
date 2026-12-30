@@ -56,6 +56,15 @@ def get_semantic_rules(config: dict) -> str:
         lines.append(f"- 指标 {metric.get('display_name', metric['name'])}（{metric['name']}）：{metric.get('definition', '')}")
     for rel in model.get("relationships", []):
         lines.append(f"- JOIN {rel.get('name')}: {rel.get('join_sql', '')}")
+    # 维度定义注入（Semantic Layers for Reliable LLM-Powered Data Analytics：
+    # 语义文档 +17~23pp，模型选择不影响——维度定义是语义层信息的主要载体）
+    for dim in model.get("dimensions", []):
+        line = f"- 维度 {dim.get('display_name', dim.get('name'))}（{dim.get('name')}）：{dim.get('column', '')}"
+        if dim.get("global_key"):
+            line += f"（MDM 全局键：{dim.get('key', '')}，在任何表和库中统一，跨表/跨库关联用此编码 JOIN）"
+        if dim.get("description"):
+            line += f"；{dim.get('description')}"
+        lines.append(line)
     lines.append("- 时间字段：orders.order_date；禁止凭空猜测 schema 中不存在的列或连接键。")
     lines.append("- 商品维度销售额：SUM(order_items.quantity * order_items.unit_price)，必须 JOIN order_items→orders 与 order_items→products；订单数按商品/客户等关联维度统计时使用 COUNT(DISTINCT orders.order_id)。")
     lines.append("- 客户城市 customers.city 与门店城市 stores.city 不可混用；销售额/客单价（平均订单金额）等金额类指标默认 status=2，订单数不过滤状态。")
