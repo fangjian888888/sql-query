@@ -12,10 +12,14 @@ semantic_model:
     display_name: 销售额
     datasource: practice
     fact_table: orders
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: SUM(orders.pay_amount)
     grain: order
-    time_dimension: {field: order_date, default_grain: month}
+    time_dimension:
+      field: order_date
+      default_grain: month
     allowed_dimensions:
     - store
     - region
@@ -38,10 +42,14 @@ semantic_model:
     display_name: 订单数
     datasource: practice
     fact_table: orders
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: COUNT(DISTINCT orders.order_id)
     grain: order
-    time_dimension: {field: order_date, default_grain: month}
+    time_dimension:
+      field: order_date
+      default_grain: month
     allowed_dimensions:
     - store
     - region
@@ -64,9 +72,11 @@ semantic_model:
     display_name: 净销售额
     datasource: practice
     fact_table: orders
-    scope_columns: {store: orders.store_id, region: stores.region}
-    # Step 3.6：派生指标释放（从 UNVERIFIED 改为已验证 SQL，参考 vqr-eval-008）
-    expression: '(SELECT COALESCE(SUM(pay_amount), 0) FROM orders WHERE status = 2) - (SELECT COALESCE(SUM(refund_amount), 0) FROM refunds)'
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
+    expression: (SELECT COALESCE(SUM(pay_amount), 0) FROM orders WHERE status = 2)
+      - (SELECT COALESCE(SUM(refund_amount), 0) FROM refunds)
     grain: order
     allowed_dimensions:
     - store
@@ -76,7 +86,7 @@ semantic_model:
     - month
     default_filters:
     - orders.status = 2
-    verification_status: approved  # Step 3.6：已有 verified query (vqr-eval-008)
+    verification_status: approved
     definition: SUM(pay_amount) WHERE status=2 - SUM(refund_amount)
     unit: 元
     caliber: net_sales_caliber
@@ -86,10 +96,14 @@ semantic_model:
     display_name: 平均订单金额
     datasource: practice
     fact_table: orders
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: AVG(orders.pay_amount)
     grain: order
-    time_dimension: {field: order_date, default_grain: month}
+    time_dimension:
+      field: order_date
+      default_grain: month
     allowed_dimensions:
     - store
     - region
@@ -111,16 +125,17 @@ semantic_model:
     display_name: 退款率
     datasource: practice
     fact_table: refunds
-    scope_columns: {store: orders.store_id, region: stores.region}
-    # Step 3.6：派生指标释放（从 UNVERIFIED 改为已验证 SQL，参考 vqr-eval-009）
-    expression: '(SELECT COUNT(*) FROM refunds) * 1.0 / (SELECT COUNT(*) FROM orders)'
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
+    expression: (SELECT COUNT(*) FROM refunds) * 1.0 / (SELECT COUNT(*) FROM orders)
     grain: order
     allowed_dimensions:
     - store
     - region
     - month
     default_filters: []
-    verification_status: approved  # Step 3.6：已有 verified query (vqr-eval-009)
+    verification_status: approved
     definition: COUNT(refunds) / COUNT(orders)（分母不过滤 status）
     unit: 比率
     caliber: order_count_caliber
@@ -130,10 +145,14 @@ semantic_model:
     display_name: 评价数
     datasource: practice
     fact_table: reviews
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: COUNT(*)
     grain: review
-    time_dimension: {field: review_date, default_grain: month}
+    time_dimension:
+      field: review_date
+      default_grain: month
     allowed_dimensions:
     - category
     - customer
@@ -152,10 +171,14 @@ semantic_model:
     display_name: 平均评分
     datasource: practice
     fact_table: reviews
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: AVG(reviews.rating)
     grain: review
-    time_dimension: {field: review_date, default_grain: month}
+    time_dimension:
+      field: review_date
+      default_grain: month
     allowed_dimensions:
     - category
     - customer
@@ -173,7 +196,9 @@ semantic_model:
     display_name: 库存量
     datasource: practice
     fact_table: inventory
-    scope_columns: {store: inventory.store_id, region: stores.region}
+    scope_columns:
+      store: inventory.store_id
+      region: stores.region
     expression: SUM(inventory.stock_quantity)
     grain: store_product
     allowed_dimensions:
@@ -194,10 +219,14 @@ semantic_model:
     display_name: 支付笔数
     datasource: practice
     fact_table: payments
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: COUNT(DISTINCT payments.payment_id)
     grain: payment
-    time_dimension: {field: payment_date, default_grain: month}
+    time_dimension:
+      field: payment_date
+      default_grain: month
     allowed_dimensions:
     - payment_method
     - month
@@ -211,12 +240,13 @@ semantic_model:
     aliases:
     - 支付次数
     - 支付笔数
-  # 补注册指标（governed 覆盖率提升：unresolved_metric 46 条中高频缺失）
   - name: store_count
     display_name: 门店数
     datasource: practice
     fact_table: stores
-    scope_columns: {store: stores.store_id, region: stores.region}
+    scope_columns:
+      store: stores.store_id
+      region: stores.region
     expression: COUNT(DISTINCT stores.store_id)
     grain: store
     allowed_dimensions:
@@ -236,7 +266,9 @@ semantic_model:
     display_name: 客户数
     datasource: practice
     fact_table: customers
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: COUNT(DISTINCT customers.customer_id)
     grain: customer
     allowed_dimensions:
@@ -256,7 +288,9 @@ semantic_model:
     display_name: 商品数
     datasource: practice
     fact_table: products
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: COUNT(DISTINCT products.product_id)
     grain: product
     allowed_dimensions:
@@ -275,10 +309,14 @@ semantic_model:
     display_name: 单笔最高订单金额
     datasource: practice
     fact_table: orders
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: MAX(orders.pay_amount)
     grain: order
-    time_dimension: {field: order_date, default_grain: month}
+    time_dimension:
+      field: order_date
+      default_grain: month
     allowed_dimensions:
     - store
     - region
@@ -300,10 +338,14 @@ semantic_model:
     display_name: 单笔最低订单金额
     datasource: practice
     fact_table: orders
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: MIN(orders.pay_amount)
     grain: order
-    time_dimension: {field: order_date, default_grain: month}
+    time_dimension:
+      field: order_date
+      default_grain: month
     allowed_dimensions:
     - store
     - region
@@ -325,10 +367,14 @@ semantic_model:
     display_name: 品类销售额
     datasource: practice
     fact_table: order_items
-    scope_columns: {store: orders.store_id, region: stores.region}
+    scope_columns:
+      store: orders.store_id
+      region: stores.region
     expression: SUM(order_items.quantity * order_items.unit_price)
     grain: order_item
-    time_dimension: {field: order_date, default_grain: month}
+    time_dimension:
+      field: order_date
+      default_grain: month
     allowed_dimensions:
     - category
     - store
@@ -355,12 +401,15 @@ semantic_model:
     column: stores.name
     datasource: practice
     table: stores
-    hierarchy: {parent: city}
+    hierarchy:
+      parent: city
     description: 门店维度
     owner: 数据团队
     aliases:
     - 门店
     - 店铺
+    key: stores.store_id
+    global_key: true
   - name: region
     display_name: 大区
     column: stores.region
@@ -386,7 +435,8 @@ semantic_model:
     column: stores.city
     datasource: practice
     table: stores
-    hierarchy: {parent: region}
+    hierarchy:
+      parent: region
     description: 门店所在城市；与客群属性（性别/年龄等）搭配时用 customer_city，否则（如“各城市的销售额”）默认本维度
     owner: 数据团队
     aliases:
@@ -409,6 +459,8 @@ semantic_model:
     table: customers
     description: 客户维度
     owner: 数据团队
+    key: customers.customer_id
+    global_key: true
   - name: gender
     display_name: 性别
     column: customers.gender
@@ -427,6 +479,7 @@ semantic_model:
     aliases:
     - 供应商
     - 供货商
+    global_key: true
   - name: month
     display_name: 月份
     column: DATE_FORMAT(order_date, '%Y-%m')
@@ -492,6 +545,30 @@ semantic_model:
     table: reviews
     description: 评分维度（1-5 分）
     owner: 数据团队
+  - name: product
+    display_name: 物料
+    column: products.name
+    datasource: practice
+    table: products
+    key: products.product_id
+    global_key: true
+    description: 物料维度（MDM 全局键：product_id 在任何表和库中统一）
+    owner: 数据团队
+    aliases:
+    - 物料
+    - 商品
+  - name: employee
+    display_name: 人员
+    column: employees.name
+    datasource: practice
+    table: employees
+    key: employees.employee_id
+    global_key: true
+    description: 人员维度（MDM 全局键：employee_id 在任何表和库中统一）
+    owner: 数据团队
+    aliases:
+    - 人员
+    - 员工
   relationships:
   - name: orders_to_stores
     datasource: practice
@@ -595,25 +672,31 @@ semantic_model:
     type: many_to_one
     description: 员工 → 门店（多对一）
     join_sql: employees e JOIN stores s ON e.store_id = s.store_id
-  # 文章启示吸收 Phase 0：objects 层（Ontology 轻量实现，无 Action/Rule）。
-  # 消费点：drill 层级推导（Phase 2.1）+ cross_query entity 定位（Phase 2.2）。
-  # source_mapping：对象 → 各 datasource 物理表（跨库实体 supplier 双库声明）。
   objects:
   - name: customer
     display_name: 客户
     datasource: practice
     table: customers
-    properties: [customer, gender, customer_city]
+    properties:
+    - customer
+    - gender
+    - customer_city
     links:
     - to: order
       type: one_to_many
       via: orders.customer_id = customers.customer_id
-    source_mapping: {practice: customers}
+    source_mapping:
+      practice: customers
   - name: order
     display_name: 订单
     datasource: practice
     table: orders
-    properties: [month, week, quarter, day, order_date]
+    properties:
+    - month
+    - week
+    - quarter
+    - day
+    - order_date
     links:
     - to: customer
       type: many_to_one
@@ -621,28 +704,38 @@ semantic_model:
     - to: store
       type: many_to_one
       via: orders.store_id = stores.store_id
-    source_mapping: {practice: orders}
+    source_mapping:
+      practice: orders
   - name: product
     display_name: 商品
     datasource: practice
     table: products
-    properties: [category]
+    properties:
+    - category
     links:
     - to: order
       type: many_to_many
       via: order_items.product_id = products.product_id
-    source_mapping: {practice: products}
+    source_mapping:
+      practice: products
   - name: store
     display_name: 门店
     datasource: practice
     table: stores
-    properties: [store, region, city]
+    properties:
+    - store
+    - region
+    - city
     links: []
-    source_mapping: {practice: stores}
+    source_mapping:
+      practice: stores
   - name: supplier
     display_name: 供应商
     datasource: practice
     table: suppliers
-    properties: [supplier]
+    properties:
+    - supplier
     links: []
-    source_mapping: {practice: suppliers, supplier: suppliers}
+    source_mapping:
+      practice: suppliers
+      supplier: suppliers
