@@ -147,19 +147,3 @@ def recipe_signature(recipe: dict[str, Any]) -> str:
     facts = "+".join(sorted(str(fact.get("fact_table") or "?") for fact in recipe.get("facts", [])))
     dimensions = "+".join(sorted(recipe.get("shared_dimensions") or []))
     return f"{datasource}|{facts}|{dimensions}"
-
-
-def approval_provider(
-    store: ApprovalStore,
-    model_version: str,
-    join_choices: dict[str, str] | None = None,
-) -> Callable[[str, str], bool]:
-    """Build the compile-time gate: every metric must be approved for this model version."""
-    cache: dict[str, set[str]] = {}
-
-    def check(datasource: str, metric: str) -> bool:
-        if datasource not in cache:
-            cache[datasource] = store.approved_metrics(datasource, model_version)
-        return metric in cache[datasource]
-
-    return check

@@ -1,13 +1,17 @@
 # sql-query API 文档
 
-> 覆盖全部 73 个 HTTP 端点（`src/web_main.py` 69 个 + `src/auth_routes.py` 4 个）。
+> 覆盖全部 90 个 HTTP 端点（`src/web_main.py` 78 个 + `src/auth_routes.py` 12 个）。
 > 端点清单由代码自动核对，与实现保持同步。
 
-## Web 登录与外部数据源（单管理员）
+## Web 登录与外部数据源（多用户）
 
-首次只监听本机，访问 http://127.0.0.1:8032/admin 。初始账号读取 config/config.yaml 的 admin 段；默认密码仅限本机直连，必须改为至少 12 字符的新密码，再重新登录。改密后以 data/auth.sqlite3 的 scrypt 哈希为准，改 YAML 不重置密码；保护、备份该库，避免丢库后重新进入初始化。生产请在开放访问前移除默认密码并注入稳定的 SQL_QUERY_SESSION_SECRET，启用 HTTPS 和 SQL_QUERY_COOKIE_SECURE=1。未配置会话密钥时只适合本地单进程，重启会话失效。
+主流程：先访问 http://127.0.0.1:8032/login 登录（所有角色），登录后进入主检索界面（`/`）。主界面左上角 ⚙️ 齿轮仅管理员可用，点击进入维护界面分两页：数据管理（`/admin`）与人员维护（`/users`）。
 
-Web 业务 API（含问数和指标）现需登录。POST /auth/login 提交 username、password，保留 Cookie；写请求带 X-CSRF-Token（值来自登录响应或 GET /auth/me 的 csrf_token）。must_change_password 为真时先 POST /auth/password 提交 password。POST /auth/logout 撤销会话。页面角色只用于管理员模拟，不代表多用户权限体系。
+首次启动时若 `data/auth.sqlite3` 的 users 表为空，从 config/config.yaml 的 admin 段播种一个初始 admin 账号（默认密码 `1234`，仅限本机直连，首次登录强制改密）。改密后以 `data/auth.sqlite3` 的 scrypt 哈希为准，改 YAML 不重置密码；保护、备份该库。生产请在开放访问前注入稳定的 `SQL_QUERY_SESSION_SECRET`，启用 HTTPS 和 `SQL_QUERY_COOKIE_SECURE=1`。未配置会话密钥时只适合本地单进程，重启会话失效。
+
+Web 业务 API（含问数和指标）现需登录。POST /auth/login 提交 username、password，保留 Cookie；写请求带 X-CSRF-Token（值来自登录响应或 GET /auth/me 的 csrf_token）。must_change_password 为真时先 POST /auth/password 提交 password。POST /auth/logout 撤销会话。角色与授权范围由服务端会话用户记录派生，请求体自报的 `role`/`user_context` 被忽略；审计日志记录真实登录身份。
+
+管理员在人员维护页（`/users`）创建账号、设置角色（admin/management/business）与授权范围（门店/大区列表）。business 仅能看授权范围内的事实数据（语义模型 `scope_columns` 声明驱动的范围谓词下推）；management 看全部数据但无后台管理权限；`/admin/*` 与 `/admin/users/*` 仅系统管理员可访问（中间件层角色校验）。
 
 管理台新增或编辑连接时先验证，再禁用并重置表范围；使用只读账号，密码通过 SQL_QUERY_DB_ 前缀环境变量或 SQL_QUERY_CREDENTIAL_KEY（Fernet）加密存储。选择 MySQL 当前库或 PostgreSQL public 中的表，保存后检查索引状态并启用。清空表会禁用。外部源仅接入 /ask，不复用练习库业务口径、答案缓存和多轮上下文。真实外部库、索引发布和浏览器联调仍需部署验收。
 
@@ -27,7 +31,7 @@ http://localhost:8032
 | 请求追踪 | 中间件自动生成/回传 `X-Request-ID`；响应含 `X-Process-Time-Ms` |
 | 缓存策略 | 所有响应 `Cache-Control: no-store`、`X-Frame-Options: DENY` |
 
-> **角色语义**：`role` / `user_context` 来自请求体，在单管理员架构下用于**模拟**不同角色查看脱敏与行级过滤效果；审计日志记录的是真实登录身份（`admin_identity.sub`），不是请求体角色。引入多用户前必须把 role 绑定到认证身份。
+> **角色语义**：`role` / `user_context` 由服务端会话用户记录派生，请求体自报的值被忽略；审计日志记录真实登录身份（`users.sub`）。
 
 ## 认证 API
 
@@ -35,7 +39,7 @@ http://localhost:8032
 |---|---|---|
 | /auth/login | POST | 登录，提交 `username` / `password`；返回 `csrf_token`、`must_change_password` |
 | /auth/me | GET | 当前会话信息（免认证）；含 `authenticated`、`csrf_token` |
-| /auth/password | POST | 修改初始密码（≥12 字符）；改密后 `must_change_password` 转 false |
+| /auth/password | POST | 修改初始密码（≥8 字符）；改密后 `must_change_password` 转 false |
 | /auth/logout | POST | 撤销当前会话 |
 
 ## 核心问数 API
@@ -46,11 +50,9 @@ http://localhost:8032
 ```json
 {
   "question": "总销售额是多少",
-  "role": "admin",
   "datasource": "practice",
   "conversation_id": "conv-001",
-  "workspace": "default",
-  "user_context": {"store_id": 3}
+  "workspace": "default"
 }
 ```
 

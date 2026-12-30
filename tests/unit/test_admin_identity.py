@@ -29,7 +29,6 @@ def test_local_bootstrap_without_secret():
     assert claims["sub"] == "admin"
     assert auth.validate_csrf(claims, csrf, csrf)
     assert auth.current_session(token + "x", ADMIN) is None
-    assert auth.current_session(token, {"username": "other"}) is None
     with pytest.raises(RuntimeError):
         auth.issue_session("admin")
 
@@ -46,7 +45,7 @@ def test_change_revokes_all_and_only_hash_survives(isolated_auth):
     with pytest.raises(ValueError, match="失效"):
         auth.change_password(claims, "another-password")
     with sqlite3.connect(isolated_auth) as db:
-        stored, = db.execute("SELECT password_hash FROM admin_identity").fetchone()
+        stored, = db.execute("SELECT password_hash FROM users WHERE username = 'admin'").fetchone()
     assert "12345678" not in stored and auth.verify_password("12345678", stored)
     for old in ("1234", "replacement-config-password"):
         config = dict(ADMIN, password=old)

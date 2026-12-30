@@ -130,6 +130,18 @@ def validate_readonly_sql(sql: str, config: dict) -> str:
             ):
                 raise SQLPolicyError("外部查询仅允许直接引用已授权的表")
 
+    # 默认数据源（无 datasource_name）：拒绝引用其它库的表。
+    # 否则 root 账号 + 无白名单下 LLM 一句「看看有哪些用户」就能读 mysql.user /
+    # information_schema（审计实测通过）。结构性兜底：只允许当前库名前缀或无前缀；
+    # 显式跨库仍走下方 cross_database 分支。
+    if not config.get("datasource_name") and not config.get("cross_database"):
+        current_db = (config.get("database") or {}).get("database")
+        for table in tree.find_all(exp.Table):
+            if (table.db or table.catalog) and table.db != current_db:
+                raise SQLPolicyError(
+                    f"默认数据源不允许跨库引用: {table.db or table.catalog}.{table.name}"
+                )
+
     # 跨库查询：允许受控的库名前缀（cross_database=True 时）
     # 泛化：库名必须在允许的 datasource 列表中（数据驱动，不写死）
     if config.get("cross_database"):
@@ -140,6 +152,26 @@ def validate_readonly_sql(sql: str, config: dict) -> str:
                     raise SQLPolicyError(f"跨库查询引用了未授权的数据库: {table.db}")
 
     return tree.sql(dialect=dialect)
+
+
+def aggregate_clamped(sql: str, config: dict, max_rows: int = 1000) -> bool:
+    """聚合查询会被行数上限截断 → 结果是部分合计，响应层需提示用户（数字偏小）。
+
+    非聚合查询被截断是正常分页语义，不提示。
+    """
+    try:
+        tree = sqlglot.parse_one(validate_readonly_sql(sql, config), read=_dialect(config))
+    except Exception:
+        return False
+    limit = tree.args.get("limit")
+    if limit is None:
+        clamped = True
+    else:
+        try:
+            clamped = int(limit.expression.this) > max_rows
+        except (AttributeError, TypeError, ValueError):
+            clamped = False
+    return clamped and tree.find(exp.AggFunc) is not None
 
 
 def enforce_row_limit(sql: str, config: dict, max_rows: int = 1000) -> str:

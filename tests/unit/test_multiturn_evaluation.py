@@ -15,9 +15,11 @@ _EVAL_SET = Path(__file__).parent.parent / "eval_set.json"
 
 
 def _load_cases(category: str) -> list[dict]:
-    """加载指定分类的评测用例。"""
+    """加载指定分类的评测用例（eval_set.json 是 {version, questions, stats} 包装）。"""
     with open(_EVAL_SET, encoding="utf-8") as f:
         eval_set = json.load(f)
+    if isinstance(eval_set, dict):
+        eval_set = eval_set.get("questions", [])
     return [c for c in eval_set if c.get("category") == category]
 
 

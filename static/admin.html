@@ -18,7 +18,9 @@ button:hover:not(:disabled){background:#1c232b}button:disabled{opacity:.48;curso
 .row,.spread,header,.identity,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spread{justify-content:space-between}
 header{min-height:68px;background:#0d1117;color:white;padding:12px max(5%,calc(50% - 625px));justify-content:space-between}
 .brand{font-size:18px;font-weight:700}.brand span{font-size:14px;color:#8b98a5;font-weight:400;border-left:1px solid #ffffff38;padding-left:14px;margin-left:5px}
-.identity{color:#e6edf3}.identity button{background:transparent;color:white;border-color:#ffffff45;padding:5px 12px}.identity button:hover:not(:disabled){background:#ffffff15}
+.identity{color:#e6edf3}.identity button{background:transparent;color:white;border-color:#ffffff45;padding:5px 12px}
+.home-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:8px;background:#3b82f6;color:#fff!important;text-decoration:none;font-weight:600;border:1px solid #3b82f6}
+.home-btn:hover{background:#2563eb}.identity button:hover:not(:disabled){background:#ffffff15}
 main{width:min(90%,1250px);margin:32px auto 56px}.card,dialog{background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 5px 18px #00000033}
 .auth{max-width:424px;margin:10vh auto 0;padding:34px}.auth h1{margin:8px 0}.auth form{margin-top:24px;display:grid;gap:17px}.auth button{margin-top:6px;padding:11px}
 .kicker{color:var(--accent);font-weight:700;letter-spacing:.12em;font-size:12px}
@@ -43,7 +45,7 @@ dialog.wide{width:min(760px,94%)}.mono{font-family:ui-monospace,Menlo,monospace;
 <body>
 <header>
   <div class="brand"><svg width="33" height="33" viewBox="0 0 34 34" fill="none" stroke="#79e3cf" stroke-width="2"><ellipse cx="17" cy="8" rx="12" ry="5"/><path d="M5 8v17a12 5 0 0 0 24 0V8M5 16a12 5 0 0 0 24 0"/></svg>智能问数<span>管理控制台</span></div>
-  <div class="identity" id="identity" hidden><a href="/" style="color:white">进入问数</a><span id="account"></span><button id="logout">退出登录</button></div>
+  <div class="identity" id="identity" hidden><a href="/" class="home-btn" title="返回主检索界面">← 返回主界面</a><span id="account"></span></div>
 </header>
 <main>
   <div class="notice" id="message" role="status">正在检查登录状态…</div>
@@ -97,6 +99,21 @@ dialog.wide{width:min(760px,94%)}.mono{font-family:ui-monospace,Menlo,monospace;
       <p style="color:var(--muted,#888);font-size:13px">反馈沉淀的技能候选，审批通过后在 /ask 主链路复用（few-shot 注入）。</p>
       <div id="skillList" style="margin-top:12px"></div>
     </section>
+
+    <dialog id="userEditor" aria-labelledby="userEditorTitle">
+      <h2 id="userEditorTitle">编辑用户</h2>
+      <p id="userEditorHint"></p>
+      <form id="userEditForm" autocomplete="off">
+        <label>用户名<input id="editUsername" readonly></label>
+        <label>角色<select id="editRole"><option value="business">business</option><option value="management">management</option><option value="admin">admin</option></select></label>
+        <label>状态<select id="editStatus"><option value="active">启用</option><option value="disabled">禁用</option></select></label>
+        <label>重置密码（留空不改）<input id="editPassword" type="password" placeholder="新密码（≥8 位）"></label>
+        <h3>授权范围</h3>
+        <div id="scopeRows"></div>
+        <button type="button" id="addScopeRow">+ 添加授权范围</button>
+        <div class="row end"><button type="button" id="userEditCancel">取消</button><button class="primary" id="userEditSave">保存</button></div>
+      </form>
+    </dialog>
   </section>
 </main>
 <dialog id="editor" aria-labelledby="editorTitle">
@@ -276,6 +293,13 @@ async function authenticate(data) {
   $('username').value = $('account').textContent;
   $('password').value = '';
   if (data.must_change_password) { show('change'); return; }
+  // 仅系统管理员可进入管理后台；非管理员登录后立即退出并提示。
+  const me = await api('/auth/me');
+  if (me.role && me.role !== 'admin') {
+    signedOut();
+    notify('仅系统管理员可访问管理后台。', 'error');
+    return;
+  }
   show('panel');
   await loadSources();
 }
@@ -294,11 +318,6 @@ $('change').onsubmit = event => {
     await api('/auth/password','POST',{password});
     signedOut();
     return '密码已修改，请使用新密码重新登录。';
-  });
-};
-$('logout').onclick = () => {
-  if (canDiscard()) run('正在退出…', async () => {
-    await api('/auth/logout','POST'); signedOut(); return '已退出登录。';
   });
 };
 

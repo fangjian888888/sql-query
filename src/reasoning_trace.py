@@ -14,7 +14,11 @@ L5 关键：推理是可验证的（verifiable），每步可追溯、可审计�
 """
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timezone
+
+# trace_id = count+1 的读-写竞态会产生重复 id（FastAPI 线程池并发请求）
+_TRACE_ID_LOCK = threading.Lock()
 
 
 def record_trace(question: str, trace_steps: list[dict], metadata: dict | None = None) -> dict:
@@ -31,14 +35,15 @@ def record_trace(question: str, trace_steps: list[dict], metadata: dict | None =
     """
     from src.audit_store import AuditStore
     store = AuditStore()
-    trace = {
-        "trace_id": f"trace-{store.count('trace') + 1:08d}",
-        "question": question,
-        "steps": trace_steps,
-        "metadata": metadata or {},
-        "recorded_at": datetime.now(timezone.utc).isoformat(),
-    }
-    store.append("trace", trace)
+    with _TRACE_ID_LOCK:
+        trace = {
+            "trace_id": f"trace-{store.count('trace') + 1:08d}",
+            "question": question,
+            "steps": trace_steps,
+            "metadata": metadata or {},
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        store.append("trace", trace)
     return trace
 
 

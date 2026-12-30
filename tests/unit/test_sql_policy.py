@@ -158,3 +158,59 @@ def test_unsupported_db_type_in_policy():
     """未知 db_type 在 SQL 策略层报错。"""
     with pytest.raises(SQLPolicyError):
         validate_readonly_sql("SELECT 1", {"database": {"db_type": "sqlite"}})
+
+
+# ============================================================
+# 审计修复回归：默认数据源拒绝跨库引用（mysql.user / information_schema）
+# ============================================================
+
+def _cfg():
+    return {"database": {"db_type": "mysql", "host": "x", "user": "root",
+                          "password": "x", "database": "smart_query"}}
+
+
+def test_default_datasource_rejects_cross_database_reads():
+    from src.sql_policy import validate_readonly_sql, SQLPolicyError
+    for bad in (
+        "SELECT host, user, authentication_string FROM mysql.user",
+        "SELECT * FROM information_schema.processlist",
+        "SELECT * FROM information_schema.SCHEMATA",
+    ):
+        try:
+            validate_readonly_sql(bad, _cfg())
+            raise AssertionError(f"should reject: {bad}")
+        except SQLPolicyError:
+            pass
+
+
+def test_default_datasource_allows_current_db_and_unqualified():
+    from src.sql_policy import validate_readonly_sql
+    # 当前库名前缀 + 无前缀引用都应放行
+    assert validate_readonly_sql("SELECT id FROM smart_query.orders", _cfg())
+    assert validate_readonly_sql("SELECT id FROM orders", _cfg())
+
+
+def test_external_datasource_allowlist_branch_still_enforced():
+    """外部数据源：allowed_tables 白名单生效（审计补测分支）。"""
+    from src.sql_policy import validate_readonly_sql, SQLPolicyError
+    cfg = {"datasource_name": "supplier", "allowed_tables": ["suppliers"],
+           "database": {"db_type": "mysql", "database": "supplier_db"}}
+    assert validate_readonly_sql("SELECT name FROM suppliers", cfg)
+    try:
+        validate_readonly_sql("SELECT * FROM secrets", cfg)
+        raise AssertionError("should reject table outside allowlist")
+    except SQLPolicyError:
+        pass
+
+
+def test_aggregate_clamped_detects_partial_totals():
+    from src.sql_policy import aggregate_clamped
+    cfg = _cfg()
+    # 聚合 + 无 LIMIT → 截断 → 部分合计
+    assert aggregate_clamped("SELECT store_id, SUM(amount) FROM orders GROUP BY store_id", cfg, 1000)
+    # 聚合 + LIMIT 5000 > 1000 → 截断
+    assert aggregate_clamped("SELECT COUNT(*) FROM orders LIMIT 5000", cfg, 1000)
+    # 明细 + 无 LIMIT → 正常分页语义，不提示
+    assert not aggregate_clamped("SELECT id, amount FROM orders", cfg, 1000)
+    # 聚合 + 小 LIMIT → 未截断
+    assert not aggregate_clamped("SELECT COUNT(*) FROM orders LIMIT 10", cfg, 1000)

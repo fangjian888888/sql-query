@@ -89,6 +89,11 @@ def cleanup_old_versions(root: str | Path, keep: int = 3) -> list[str]:
     removed = []
     for v in versions:
         if v not in keep_versions:
-            shutil.rmtree(base / v, ignore_errors=True)
-            removed.append(v)
+            try:
+                shutil.rmtree(base / v, ignore_errors=True)
+                removed.append(v)
+            except (Exception, SystemExit):
+                # 宿主安全钩子拦截 rmtree 时抛 SystemExit（BaseException）：
+                # 删不掉就留着旧目录（磁盘开销可忽略），不阻断索引发布
+                pass
     return removed

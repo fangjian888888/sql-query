@@ -78,6 +78,16 @@ def build_aggregation_recipe(plan: dict[str, Any], model: dict[str, Any]) -> dic
 
     dimensions = [dimension_catalog[ref["name"]] for ref in plan.get("dimensions", []) if ref["name"] in dimension_catalog]
 
+    # 审计修复回归：所有指标都不允许的维度必须阻断（防「按X分组」静默退化为全量总数）。
+    # 依据 plan.ambiguities 的 incompatible_dimension（同词歧义消歧场景不会产生该标记）。
+    blocked_dims = {amb["dimension"] for amb in plan.get("ambiguities", [])
+                    if amb.get("type") == "incompatible_dimension" and amb.get("dimension")}
+    planned_dims = {ref["name"] for ref in plan.get("dimensions", [])}
+    if planned_dims and planned_dims <= blocked_dims:
+        blockers.append({"code": "dimension_not_allowed_by_all_metrics",
+                         "dimensions": sorted(planned_dims),
+                         "message": "所有指标均不允许按所选维度分组，不能构建蓝图。"})
+
     datasource = plan.get("datasource", {}).get("value")
     sources = {contract.get("datasource") for contract in selected}
     if len(sources) > 1:

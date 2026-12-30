@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime, timezone
 
@@ -22,7 +23,7 @@ from src.audit_store import AuditStore
 from src.config import list_datasources as _list_datasources
 from src.config import load_config
 from src.execution import execute_with_retry
-from src.permissions import apply_column_permission, apply_permission
+from src.permissions import apply_column_permission
 from src.sql_generation import generate_sql_with_knowledge
 
 mcp = FastMCP("sql-query")
@@ -36,7 +37,7 @@ def _record_mcp_audit(question: str, sql: str, row_count: int, role: str, dataso
     try:
         _audit_store.append("audit", {
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "user": "mcp",
+            "user": "mcp-service",
             "question": question,
             "sql": sql,
             "row_count": row_count,
@@ -47,40 +48,40 @@ def _record_mcp_audit(question: str, sql: str, row_count: int, role: str, dataso
         pass
 
 
+def _service_user():
+    """MCP 专用服务账号（admin 角色），由管理员在用户管理中创建。"""
+    from src import admin_auth
+    username = os.environ.get("SQL_QUERY_MCP_USER", "mcp-service")
+    user = admin_auth.get_user_by_username(username)
+    if not user or user.get("role") != "admin" or user.get("status") != "active":
+        raise RuntimeError(f"MCP 服务账号 '{username}' 未配置或未启用，请先在用户管理中创建 admin 角色账号")
+    return user
+
+
 @mcp.tool()
-def ask(question: str, role: str, datasource: str | None = None, user_context: dict | None = None) -> dict:
+def ask(question: str, datasource: str | None = None) -> dict:
     """自然语言提问 → SQL → 执行 → 结果（智能问数核心能力）。
 
-    role 必填且不可默认：MCP 无登录会话，若允许客户端省略 role，等于任何
-    调用方静默拿到 admin 全权（绕过行级过滤与列级脱敏）。显式声明才能用。
-
-    Args:
-        question: 自然语言问题（如"总销售额是多少"）
-        role: 角色（admin/business/management），控制行级过滤 + 列级脱敏
-        datasource: 数据源名（None = 默认数据源）
-
-    Returns:
-        {"question": ..., "sql": ..., "results": [...], "row_count": ..., "retry_count": ...}
+    MCP 以专用服务账号（admin）执行，不接受调用方自报角色；所有调用
+    审计记录服务账号身份。业务用户的查询请走 Web /ask。
     """
-    if role not in {"admin", "business", "management"}:
-        raise ValueError("unknown role")
-    if role == "business" and not (user_context or {}).get("store_id") and not (user_context or {}).get("region"):
-        raise ValueError("business role requires store_id or region")
+    service = _service_user()
     config = load_config()
     if datasource:
         from src.config import get_datasource
         config = {**config, "database": get_datasource(config, datasource)}
     sql = generate_sql_with_knowledge(question, config)
     try:
+        from src.permission_enforcer import enforce_scope
         results, final_sql, retry_count = execute_with_retry(
             sql, config, question,
-            sql_transform=lambda candidate: apply_permission(candidate, role=role, user_context=user_context, dialect=config["database"].get("db_type", "mysql")),
+            sql_transform=lambda candidate: enforce_scope(candidate, service["id"], config, datasource=datasource),
         )
     except Exception:
-        _record_mcp_audit(question, sql, 0, role, datasource)
+        _record_mcp_audit(question, sql, 0, "admin", datasource)
         raise
-    results = apply_column_permission(results, role=role, sql=final_sql, dialect=config["database"].get("db_type", "mysql"))
-    _record_mcp_audit(question, final_sql, len(results), role, datasource)
+    results = apply_column_permission(results, role="admin", sql=final_sql, dialect=config["database"].get("db_type", "mysql"))
+    _record_mcp_audit(question, final_sql, len(results), "admin", datasource)
     return {
         "question": question,
         "sql": final_sql,

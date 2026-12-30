@@ -60,10 +60,13 @@ def test_admin_errors_limit_semantics(tmp_path, monkeypatch):
     client.post("/auth/password", json={"password": "new-password-test"}, headers={"x-csrf-token": csrf})
     csrf = client.post("/auth/login", json={"username": "admin", "password": "new-password-test"}).json()["csrf_token"]
     client.headers["x-csrf-token"] = csrf
+    import src.web_admin as wa
     import src.web_main as wm
     from src.audit_store import AuditStore
     store = AuditStore(tmp_path / "ops.sqlite3")
+    # admin 端点已拆到 web_admin（改进 #5）：两个模块的 _audit_store 都要指向临时库
     monkeypatch.setattr(wm, "_audit_store", store)
+    monkeypatch.setattr(wa, "_audit_store", store)
     for i in range(7):
         store.append("error", {"n": i})
     r = client.get("/admin/errors?limit=3")

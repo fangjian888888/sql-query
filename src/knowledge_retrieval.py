@@ -38,6 +38,10 @@ def load_semantic_layer(datasource: str | None = None, path: str | Path | None =
     """Load the catalog for a datasource; file selection is data-driven, not question-driven."""
     if path is None:
         if datasource:
+            from src.web_deps import valid_datasource_name
+            if not valid_datasource_name(datasource):
+                # 非法名（含路径穿越字符）fail-closed：不读任何文件，视为模型缺失
+                return {"version": "unavailable", "datasource": datasource, "status": "missing", "metrics": [], "dimensions": [], "relationships": []}
             path = _KNOWLEDGE_DIR / f"{datasource}_semantic.yaml"
             # An explicitly named source must never inherit another source's catalog.
             if not path.exists():

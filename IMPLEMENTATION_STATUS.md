@@ -1,15 +1,27 @@
 # 实施状态与未完成项
 
 
-## Web 登录与外部数据源（单管理员）
+## Web 登录与外部数据源（多用户）
 
-首次只监听本机，访问 http://127.0.0.1:8032/admin 。初始账号读取 config/config.yaml 的 admin 段；默认密码仅限本机直连，必须改为至少 12 字符的新密码，再重新登录。改密后以 data/auth.sqlite3 的 scrypt 哈希为准，改 YAML 不重置密码；保护、备份该库，避免丢库后重新进入初始化。生产请在开放访问前移除默认密码并注入稳定的 SQL_QUERY_SESSION_SECRET，启用 HTTPS 和 SQL_QUERY_COOKIE_SECURE=1。未配置会话密钥时只适合本地单进程，重启会话失效。
+主流程：先访问 http://127.0.0.1:8032/login 登录（所有角色），登录后进入主检索界面（`/`）。主界面左上角 ⚙️ 齿轮仅管理员可用，点击进入维护界面分两页：数据管理（`/admin`）与人员维护（`/users`）。
 
-Web 业务 API（含问数和指标）现需登录。POST /auth/login 提交 username、password，保留 Cookie；写请求带 X-CSRF-Token（值来自登录响应或 GET /auth/me 的 csrf_token）。must_change_password 为真时先 POST /auth/password 提交 password。POST /auth/logout 撤销会话。页面角色只用于管理员模拟，不代表多用户权限体系。
+首次启动时若 `data/auth.sqlite3` 的 users 表为空，从 config/config.yaml 的 admin 段播种一个初始 admin 账号（默认密码 `1234`，仅限本机直连，首次登录强制改密）。改密后以 `data/auth.sqlite3` 的 scrypt 哈希为准，改 YAML 不重置密码；保护、备份该库。生产请在开放访问前注入稳定的 `SQL_QUERY_SESSION_SECRET`，启用 HTTPS 和 `SQL_QUERY_COOKIE_SECURE=1`。未配置会话密钥时只适合本地单进程，重启会话失效。
+
+Web 业务 API（含问数和指标）现需登录。POST /auth/login 提交 username、password，保留 Cookie；写请求带 X-CSRF-Token（值来自登录响应或 GET /auth/me 的 csrf_token）。must_change_password 为真时先 POST /auth/password 提交 password。POST /auth/logout 撤销会话。角色与授权范围由服务端会话用户记录派生，请求体自报的 `role`/`user_context` 被忽略；审计日志记录真实登录身份。
+
+管理员在人员维护页（`/users`）创建账号、设置角色（admin/management/business）与授权范围（门店/大区列表）。business 仅能看授权范围内的事实数据（语义模型 `scope_columns` 声明驱动的范围谓词下推）；management 看全部数据但无后台管理权限；`/admin/*` 与 `/admin/users/*` 仅系统管理员可访问（中间件层角色校验）。
 
 管理台新增或编辑连接时先验证，再禁用并重置表范围；使用只读账号，密码通过 SQL_QUERY_DB_ 前缀环境变量或 SQL_QUERY_CREDENTIAL_KEY（Fernet）加密存储。选择 MySQL 当前库或 PostgreSQL public 中的表，保存后检查索引状态并启用。清空表会禁用。外部源仅接入 /ask，不复用练习库业务口径、答案缓存和多轮上下文。真实外部库、索引发布和浏览器联调仍需部署验收。
 
-更新日期：2026-12-21
+更新日期：2026-12-29
+
+## 多用户生产化改造（v5.0.0，2026-12-29）
+
+- 单管理员 → 多用户账号体系：`users`/`sessions` 表，登录失败 5 次锁 15 分钟、初始密码强制改密、密码 ≥8 位；管理员在人员维护页（`/users`）创建账号、设置角色与授权范围。
+- 身份派生：角色与授权范围取自服务端会话用户记录，请求体自报的 `role`/`user_context` 被忽略；`/admin/*` 中间件层仅系统管理员可访问。
+- 统一权限组件 `permission_enforcer`：business 按语义模型 `scope_columns` 声明下推范围谓词（并集 + 动态展开）；治理路径编译时注入事实 CTE；跨库分库聚合注入；权限拒绝立即返回不重试。
+- MCP 改为专用服务账号执行；方言执行层修复（Oracle/达梦/金仓游标分发）；新增登录页与独立人员维护页，主界面齿轮仅管理员可用。
+- 测试 520 个全绿（基线 496，新增 24 个验收测试）。
 
 ## 本地已实施并验证
 

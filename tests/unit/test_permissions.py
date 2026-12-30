@@ -49,3 +49,42 @@ def test_column_masking():
 def test_unknown_column_role_fails_closed():
     with pytest.raises(PermissionError):
         apply_column_permission([], "unknown")
+
+
+# ============================================================
+# 审计修复回归：CTE/派生表别名重命名绕过脱敏
+# ============================================================
+
+def test_cte_alias_rename_is_still_masked():
+    sql = "WITH m AS (SELECT phone AS n FROM customers) SELECT n FROM m"
+    rows = [{"n": "13800138000"}]
+    out = apply_column_permission(rows, "business", sql=sql)
+    assert out[0]["n"] == "138****8000", out
+
+
+def test_nested_cte_rename_chains_resolve_to_physical_column():
+    sql = ("WITH a AS (SELECT id_card AS n FROM customers), "
+           "b AS (SELECT n AS x FROM a) SELECT x FROM b")
+    out = apply_column_permission([{"x": "310101199001011234"}], "business", sql=sql)
+    assert out[0]["x"] == "3101**********1234", out
+
+
+def test_subquery_in_from_alias_rename_is_still_masked():
+    sql = "SELECT t.n FROM (SELECT phone AS n FROM customers) t"
+    out = apply_column_permission([{"n": "13800138000"}], "business", sql=sql)
+    assert out[0]["n"] == "138****8000", out
+
+
+def test_literal_alias_and_aggregate_not_masked():
+    sql = "SELECT COUNT(*) AS c, 1 AS one FROM customers"
+    out = apply_column_permission([{"c": 5, "one": 1}], "business", sql=sql)
+    assert out == [{"c": 5, "one": 1}]
+
+
+def test_legacy_apply_permission_store_and_region_is_or_not_and():
+    """审计修复回归：store_id + region 同时存在时 OR 语义，与 user_scopes 一致。"""
+    sql = "SELECT * FROM orders"
+    result = apply_permission(sql, ROLE_BUSINESS, {"store_id": 1, "region": "华东"})
+    upper = result.upper()
+    assert "OR" in upper and "STORE_ID = 1" in upper and "REGION = '华东'" in upper
+    # 原有 AND 语义会导致 (store_id=1 AND region='华东') 恒空集

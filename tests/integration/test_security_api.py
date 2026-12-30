@@ -3,18 +3,26 @@ from fastapi.testclient import TestClient
 from src.web_main import app
 
 
-def test_ask_rejects_unknown_role_before_model_or_database(client):
-    response = client.post("/ask", json={"question": "总销售额", "role": "unknown"})
-    assert response.status_code == 403
+def _login_as(client, username, password):
+    r = client.post("/auth/login", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    client.headers["x-csrf-token"] = r.json()["csrf_token"]
+    return client
 
 
-def test_ask_rejects_business_without_scope(client):
-    response = client.post("/ask", json={"question": "总销售额", "role": "business"})
+def test_ask_rejects_business_without_scope_before_model_or_database(client):
+    from src import admin_auth
+    admin_auth.create_user("biz_sec", "password123", "business")
+    _login_as(client, "biz_sec", "password123")
+    response = client.post("/ask", json={"question": "总销售额"})
     assert response.status_code == 403
 
 
 def test_multi_ask_rejects_business_without_scope(client):
-    response = client.post("/ask-multi", json={"question": "对比销售额", "role": "business"})
+    from src import admin_auth
+    admin_auth.create_user("biz_sec2", "password123", "business")
+    _login_as(client, "biz_sec2", "password123")
+    response = client.post("/ask-multi", json={"question": "对比销售额"})
     assert response.status_code == 403
 
 

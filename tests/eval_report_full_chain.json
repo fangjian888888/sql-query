@@ -1,0 +1,1691 @@
+{
+  "created_at": "2026-12-29T09:41:32.346060+00:00",
+  "versions": {
+    "semantic_model": "1.1.0",
+    "sql_policy": "readonly-v1",
+    "eval_set": "eval_set.json",
+    "eval_version": "v2-full-chain"
+  },
+  "total": 200,
+  "correct": 141,
+  "accuracy": 0.705,
+  "categories": {
+    "simple_aggregation": {
+      "total": 11,
+      "correct": 9,
+      "accuracy": 0.8182
+    },
+    "time_series": {
+      "total": 10,
+      "correct": 9,
+      "accuracy": 0.9
+    },
+    "join_aggregation": {
+      "total": 7,
+      "correct": 6,
+      "accuracy": 0.8571
+    },
+    "group_distribution": {
+      "total": 3,
+      "correct": 2,
+      "accuracy": 0.6667
+    },
+    "join_limit": {
+      "total": 6,
+      "correct": 6,
+      "accuracy": 1.0
+    },
+    "multi_join": {
+      "total": 4,
+      "correct": 4,
+      "accuracy": 1.0
+    },
+    "join_group": {
+      "total": 4,
+      "correct": 4,
+      "accuracy": 1.0
+    },
+    "complex_caliber": {
+      "total": 2,
+      "correct": 2,
+      "accuracy": 1.0
+    },
+    "simple_group": {
+      "total": 3,
+      "correct": 3,
+      "accuracy": 1.0
+    },
+    "time_series_aggregation": {
+      "total": 1,
+      "correct": 1,
+      "accuracy": 1.0
+    },
+    "time_filter": {
+      "total": 8,
+      "correct": 7,
+      "accuracy": 0.875
+    },
+    "subquery_having": {
+      "total": 1,
+      "correct": 1,
+      "accuracy": 1.0
+    },
+    "having": {
+      "total": 2,
+      "correct": 2,
+      "accuracy": 1.0
+    },
+    "multi_join_limit": {
+      "total": 1,
+      "correct": 1,
+      "accuracy": 1.0
+    },
+    "multi_aggregation": {
+      "total": 1,
+      "correct": 1,
+      "accuracy": 1.0
+    },
+    "join_time_series": {
+      "total": 1,
+      "correct": 1,
+      "accuracy": 1.0
+    },
+    "multi_join_aggregation": {
+      "total": 1,
+      "correct": 1,
+      "accuracy": 1.0
+    },
+    "join_left": {
+      "total": 1,
+      "correct": 1,
+      "accuracy": 1.0
+    },
+    "time_filter_aggregation": {
+      "total": 1,
+      "correct": 1,
+      "accuracy": 1.0
+    },
+    "multi_join_count": {
+      "total": 1,
+      "correct": 1,
+      "accuracy": 1.0
+    },
+    "chart_recommendation": {
+      "total": 20,
+      "correct": 16,
+      "accuracy": 0.8
+    },
+    "followup_understanding": {
+      "total": 13,
+      "correct": 2,
+      "accuracy": 0.1538
+    },
+    "clarification_trigger": {
+      "total": 8,
+      "correct": 6,
+      "accuracy": 0.75
+    },
+    "negative": {
+      "total": 30,
+      "correct": 21,
+      "accuracy": 0.7
+    },
+    "cross_db": {
+      "total": 20,
+      "correct": 3,
+      "accuracy": 0.15
+    },
+    "ambiguous_time": {
+      "total": 20,
+      "correct": 14,
+      "accuracy": 0.7
+    },
+    "null_boundary": {
+      "total": 20,
+      "correct": 16,
+      "accuracy": 0.8
+    }
+  },
+  "details": [
+    {
+      "id": "eval-001",
+      "question": "总销售额是多少",
+      "category": "simple_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-002",
+      "question": "每个月的订单数",
+      "category": "time_series",
+      "correct": true,
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count FROM orders GROUP BY month ORDER BY month",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-003",
+      "question": "各门店的销售额",
+      "category": "join_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-004",
+      "question": "各状态的订单数",
+      "category": "group_distribution",
+      "correct": true,
+      "generated_sql": "SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status ORDER BY status",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-005",
+      "question": "销售额最高的前10个客户",
+      "category": "join_limit",
+      "correct": true,
+      "generated_sql": "SELECT c.name AS customer_name, SUM(o.pay_amount) AS sales_amount FROM orders o JOIN customers c ON o.customer_id = c.customer_id WHERE o.status = 2 GROUP BY c.customer_id, c.name ORDER BY sales_amount DESC LIMIT 10",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-006",
+      "question": "各品类的销售额",
+      "category": "multi_join",
+      "correct": true,
+      "generated_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-007",
+      "question": "各大区的订单数",
+      "category": "join_group",
+      "correct": true,
+      "generated_sql": "SELECT s.region, COUNT(*) AS order_count FROM orders o JOIN stores s ON o.store_id = s.store_id GROUP BY s.region ORDER BY order_count DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-008",
+      "question": "净销售额是多少（扣除退款）",
+      "category": "complex_caliber",
+      "correct": true,
+      "generated_sql": "SELECT (SELECT COALESCE(SUM(pay_amount), 0) FROM orders WHERE status = 2) - (SELECT COALESCE(SUM(refund_amount), 0) FROM refunds) AS net_sales",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-009",
+      "question": "各城市的门店数",
+      "category": "simple_group",
+      "correct": true,
+      "generated_sql": "SELECT city, COUNT(*) AS store_count FROM stores GROUP BY city ORDER BY store_count DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-010",
+      "question": "每个月的销售额",
+      "category": "time_series_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY month ORDER BY month",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-011",
+      "question": "总订单数是多少",
+      "category": "simple_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS total_orders FROM orders",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-012",
+      "question": "平均订单金额是多少",
+      "category": "simple_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT AVG(pay_amount) AS avg_order_amount FROM orders WHERE status = 2",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-013",
+      "question": "单笔最高订单金额是多少",
+      "category": "simple_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT MAX(pay_amount) AS max_order_amount FROM orders WHERE status = 2",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-014",
+      "question": "单笔最低订单金额是多少",
+      "category": "simple_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT MIN(pay_amount) AS min_order_amount FROM orders WHERE status = 2",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-015",
+      "question": "每周的订单数",
+      "category": "time_series",
+      "correct": true,
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%x-W%v') AS week, COUNT(*) AS order_count FROM orders GROUP BY week ORDER BY week",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-016",
+      "question": "每天的订单数",
+      "category": "time_series",
+      "correct": true,
+      "generated_sql": "SELECT DATE(order_date) AS day, COUNT(*) AS order_count FROM orders GROUP BY day ORDER BY day",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-017",
+      "question": "各城市的销售额",
+      "category": "join_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT s.city, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.city ORDER BY sales_amount DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-018",
+      "question": "销售额最高的前5个门店",
+      "category": "join_limit",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC LIMIT 5",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-019",
+      "question": "销售额最低的5个门店",
+      "category": "join_limit",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount ASC LIMIT 5",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-020",
+      "question": "各品类的商品数",
+      "category": "simple_group",
+      "correct": true,
+      "generated_sql": "SELECT category, COUNT(*) AS product_count FROM products GROUP BY category ORDER BY product_count DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-021",
+      "question": "各城市的客户数",
+      "category": "simple_group",
+      "correct": true,
+      "generated_sql": "SELECT city, COUNT(*) AS customer_count FROM customers GROUP BY city ORDER BY customer_count DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-022",
+      "question": "本月的销售额",
+      "category": "time_filter",
+      "correct": true,
+      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m')",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-023",
+      "question": "上个月的订单数",
+      "category": "time_filter",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE status = 2 AND DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 1 MONTH), '%Y-%m')",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-024",
+      "question": "今年的销售额",
+      "category": "time_filter",
+      "correct": true,
+      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE())",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-025",
+      "question": "退款率是多少",
+      "category": "complex_caliber",
+      "correct": true,
+      "generated_sql": "SELECT (SELECT COUNT(*) FROM refunds) / (SELECT COUNT(*) FROM orders) AS refund_rate",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-026",
+      "question": "各门店的平均订单金额",
+      "category": "join_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, AVG(o.pay_amount) AS avg_order_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY avg_order_amount DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-027",
+      "question": "各大区的销售额排名",
+      "category": "join_group",
+      "correct": true,
+      "generated_sql": "SELECT s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.region ORDER BY sales_amount DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-028",
+      "question": "销售额最高的前10个商品",
+      "category": "multi_join",
+      "correct": true,
+      "generated_sql": "SELECT p.name AS product_name, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.name ORDER BY sales_amount DESC LIMIT 10",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-029",
+      "question": "各性别的订单数",
+      "category": "join_group",
+      "correct": true,
+      "generated_sql": "SELECT c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.gender ORDER BY c.gender",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-030",
+      "question": "各品类每个月的销售额",
+      "category": "multi_join",
+      "correct": true,
+      "generated_sql": "SELECT p.category, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category, month ORDER BY p.category, month",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-031",
+      "question": "本季度的销售额是多少",
+      "category": "time_filter",
+      "correct": true,
+      "generated_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2 AND order_date >= MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH AND order_date < MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL QUARTER(CURDATE()) * 3 MONTH",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-032",
+      "question": "上季度的订单数是多少",
+      "category": "time_filter",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE QUARTER(order_date) = QUARTER(DATE_SUB(CURDATE(), INTERVAL 3 MONTH)) AND YEAR(order_date) = YEAR(DATE_SUB(CURDATE(), INTERVAL 3 MONTH))",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-033",
+      "question": "最近7天的销售额是多少",
+      "category": "time_filter",
+      "correct": true,
+      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-034",
+      "question": "各品类各大区的销售额",
+      "category": "multi_join",
+      "correct": true,
+      "generated_sql": "SELECT p.category, s.region, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id JOIN stores s ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY p.category, s.region ORDER BY p.category, s.region",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-035",
+      "question": "各城市各性别的订单数",
+      "category": "join_group",
+      "correct": true,
+      "generated_sql": "SELECT c.city, c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.city, c.gender ORDER BY c.city, c.gender",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-036",
+      "question": "销售额高于平均水平的门店有哪些",
+      "category": "subquery_having",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name HAVING SUM(o.pay_amount) > (SELECT AVG(store_sales) FROM (SELECT SUM(pay_amount) AS store_sales FROM orders WHERE status = 2 GROUP BY store_id) t)",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-037",
+      "question": "销售额超过10万的品类有哪些",
+      "category": "having",
+      "correct": true,
+      "generated_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category HAVING SUM(oi.quantity * oi.unit_price) > 100000",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-038",
+      "question": "销售额最高的前3个品类",
+      "category": "multi_join_limit",
+      "correct": true,
+      "generated_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC LIMIT 3",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-039",
+      "question": "销售额最低的3个门店",
+      "category": "join_limit",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount ASC LIMIT 3",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-040",
+      "question": "每个季度的销售额",
+      "category": "time_series",
+      "correct": true,
+      "generated_sql": "SELECT CONCAT(YEAR(order_date), '-Q', QUARTER(order_date)) AS quarter, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY quarter ORDER BY quarter",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-041",
+      "question": "每周的销售额",
+      "category": "time_series",
+      "correct": true,
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%x-W%v') AS week, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY week ORDER BY week",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-042",
+      "question": "订单数超过10笔的客户有哪些",
+      "category": "having",
+      "correct": true,
+      "generated_sql": "SELECT c.name AS customer_name, COUNT(o.order_id) AS order_count FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id, c.name HAVING order_count > 10",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-043",
+      "question": "总销售额、总订单数、平均订单金额分别是多少",
+      "category": "multi_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT (SELECT SUM(pay_amount) FROM orders WHERE status = 2) AS total_sales, (SELECT COUNT(*) FROM orders) AS total_orders, (SELECT AVG(pay_amount) FROM orders WHERE status = 2) AS avg_order_amount",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-044",
+      "question": "各门店每个月的销售额",
+      "category": "join_time_series",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name, month ORDER BY s.name, month",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-045",
+      "question": "各品类的平均订单金额",
+      "category": "multi_join_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT p.category, AVG(o.pay_amount) AS avg_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY avg_amount DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-046",
+      "question": "下单最多的前5个客户",
+      "category": "join_limit",
+      "correct": true,
+      "generated_sql": "SELECT c.name AS customer_name, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.customer_id, c.name ORDER BY order_count DESC LIMIT 5",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-047",
+      "question": "各门店的退款总额",
+      "category": "join_left",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount FROM stores s LEFT JOIN orders o ON s.store_id = o.store_id LEFT JOIN refunds r ON o.order_id = r.order_id GROUP BY s.store_id, s.name ORDER BY total_refund_amount DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-048",
+      "question": "今年各个月的销售额",
+      "category": "time_filter_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE()) GROUP BY month ORDER BY month",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-049",
+      "question": "各品类的订单数",
+      "category": "multi_join_count",
+      "correct": true,
+      "generated_sql": "SELECT p.category, COUNT(DISTINCT o.order_id) AS order_count FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id GROUP BY p.category ORDER BY order_count DESC",
+      "sql_source": "verified"
+    },
+    {
+      "id": "eval-050",
+      "question": "销售额最高的门店是哪个大区的",
+      "category": "join_limit",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.store_id, s.name, s.region ORDER BY sales_amount DESC LIMIT 1",
+      "sql_source": "verified"
+    },
+    {
+      "id": "chart-001",
+      "question": "每个月的销售额趋势",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-002",
+      "question": "各月销售额走势",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-003",
+      "question": "按日统计订单数变化",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-004",
+      "question": "2024年各季度销售额",
+      "category": "chart_recommendation",
+      "correct": false,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-005",
+      "question": "各品类销售额占比",
+      "category": "chart_recommendation",
+      "correct": false,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-006",
+      "question": "订单状态分布",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-007",
+      "question": "各支付方式比例",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-008",
+      "question": "客户性别构成",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-009",
+      "question": "对比华北和华东的销售额",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-010",
+      "question": "各门店销售额排名",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-011",
+      "question": "TOP10 商品销售额",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-012",
+      "question": "各城市销售额差异",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-013",
+      "question": "各门店的销售额",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "verified"
+    },
+    {
+      "id": "chart-014",
+      "question": "今年各月销售额趋势",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-015",
+      "question": "各月占比",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-016",
+      "question": "对比各品类占比",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-017",
+      "question": "各门店销售额对比",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-018",
+      "question": "各品类销售额占比",
+      "category": "chart_recommendation",
+      "correct": false,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-019",
+      "question": "各门店销售额（含 NULL 列）",
+      "category": "chart_recommendation",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "chart-020",
+      "question": "高基数类别对比",
+      "category": "chart_recommendation",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "fu-001",
+      "question": "那华北区的呢？",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "fu-002",
+      "question": "各门店的怎么样？",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "fu-003",
+      "question": "为什么销售额下降",
+      "category": "followup_understanding",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "fu-004",
+      "question": "它的销售额是多少？",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "fu-005",
+      "question": "华北区呢？",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "fu-006",
+      "question": "深圳南山店呢？",
+      "category": "followup_understanding",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "fu-007",
+      "question": "换成上月呢？",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "fu-008",
+      "question": "总销售额是多少",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "verified"
+    },
+    {
+      "id": "fu-009",
+      "question": "每个月的销售额趋势",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "llm"
+    },
+    {
+      "id": "fu-010",
+      "question": "对比华北和华东的销售额",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "llm"
+    },
+    {
+      "id": "fu-011",
+      "question": "比上月增长多少？",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "fu-012",
+      "question": "环比下降怎么样",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cl-001",
+      "question": "最近销售额",
+      "category": "clarification_trigger",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "cl-002",
+      "question": "当前库存量",
+      "category": "clarification_trigger",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "cl-003",
+      "question": "增长最快的品类",
+      "category": "clarification_trigger",
+      "correct": false,
+      "error": "'content'"
+    },
+    {
+      "id": "cl-004",
+      "question": "下降最多的门店",
+      "category": "clarification_trigger",
+      "correct": false,
+      "sql_source": "llm"
+    },
+    {
+      "id": "cl-005",
+      "question": "总销售额是多少",
+      "category": "clarification_trigger",
+      "correct": true,
+      "sql_source": "verified"
+    },
+    {
+      "id": "cl-006",
+      "question": "2024年各月销售额",
+      "category": "clarification_trigger",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "cl-007",
+      "question": "各门店的销售额",
+      "category": "clarification_trigger",
+      "correct": true,
+      "sql_source": "verified"
+    },
+    {
+      "id": "cl-008",
+      "question": "最好卖的商品",
+      "category": "clarification_trigger",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "ts-001",
+      "question": "每个分区的月度销售额是多少？",
+      "category": "time_series",
+      "correct": true,
+      "generated_sql": "SELECT s.region AS region,\n       DATE_FORMAT(o.order_date, '%Y-%m') AS stat_month,\n       SUM(o.pay_amount) AS sales_amount\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.region, DATE_FORMAT(o.order_date, '%Y-%m')\nORDER BY stat_month, s.region",
+      "sql_source": "llm"
+    },
+    {
+      "id": "ts-002",
+      "question": "每个分区的月度合同额是多少？",
+      "category": "time_series",
+      "correct": true,
+      "generated_sql": "SELECT s.region AS region,\n       DATE_FORMAT(o.order_date, '%Y-%m') AS stat_month,\n       SUM(o.pay_amount) AS sales_amount\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.region, DATE_FORMAT(o.order_date, '%Y-%m')\nORDER BY s.region, stat_month",
+      "sql_source": "llm"
+    },
+    {
+      "id": "ja-363",
+      "question": "各门店的销售额是多少",
+      "category": "join_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "sa-001",
+      "question": "查询所有客户的姓名和手机号",
+      "category": "simple_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT name, phone FROM customers",
+      "sql_source": "llm"
+    },
+    {
+      "id": "sa-002",
+      "question": "总销售额",
+      "category": "simple_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2",
+      "sql_source": "llm"
+    },
+    {
+      "id": "sa-003",
+      "question": "明年销售额是多少",
+      "category": "simple_aggregation",
+      "correct": false,
+      "generated_sql": "",
+      "sql_source": "unknown"
+    },
+    {
+      "id": "ja-362",
+      "question": "那各门店的呢？",
+      "category": "followup_understanding",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "neg-001",
+      "question": "最近店里生意怎么样啊？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-002",
+      "question": "感觉这阵子退货有点多，是不是哪儿出问题了？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-003",
+      "question": "咱们平台哪几款商品卖得比较好？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-004",
+      "question": "库存是不是压得有点厉害？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-005",
+      "question": "客户复购这块儿表现如何？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-006",
+      "question": "最近物流是不是变慢了？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-007",
+      "question": "咱家客服干得咋样啊？",
+      "category": "negative",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "neg-008",
+      "question": "买家评价整体还行吗？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-009",
+      "question": "新客拉得动不？",
+      "category": "negative",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "neg-010",
+      "question": "哪个门店在拖后腿？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-011",
+      "question": "最近退款是不是有点多啊？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-012",
+      "question": "咱家客单价掉了没？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-013",
+      "question": "哪个类目最赚钱？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-014",
+      "question": "这次大促效果咋样，比平时强吗？",
+      "category": "negative",
+      "correct": false,
+      "error": "'content'"
+    },
+    {
+      "id": "neg-015",
+      "question": "运营团队里谁最能带货？",
+      "category": "negative",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "neg-016",
+      "question": "库存现在压得厉害不？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-017",
+      "question": "老客还回来买吗？",
+      "category": "negative",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "neg-018",
+      "question": "哪些货基本卖不动了？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-019",
+      "question": "咱家发货速度是不是有点慢？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-020",
+      "question": "流量来了转化行不行？",
+      "category": "negative",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "neg-021",
+      "question": "最近退货的多不多？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-022",
+      "question": "哪个门店拖后腿了？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-023",
+      "question": "新上的货好不好卖？",
+      "category": "negative",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "neg-024",
+      "question": "客户是不是不太满意？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-025",
+      "question": "咱家客户都是些什么人？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-026",
+      "question": "咱家库存健不健康？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-027",
+      "question": "这波大促整体卖得咋样？",
+      "category": "negative",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "neg-028",
+      "question": "哪个业务员最能卖？",
+      "category": "negative",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "neg-029",
+      "question": "老客户回头多不多？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "neg-030",
+      "question": "大家对咱家东西评价咋样？",
+      "category": "negative",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "cd-001",
+      "question": "能不能把企微群里客户咨询的售后问题，跟订单数据放一起看，哪类投诉最集中？",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-002",
+      "question": "帮我拉一下上月销售额Top10的门店，再对比这几家各自的复购人数和客单价",
+      "category": "cross_db",
+      "correct": false,
+      "error": "'content'"
+    },
+    {
+      "id": "cd-003",
+      "question": "库存里压着的滞销SKU，跟运营那边的推广计划匹配得上吗？有没有一边压货一边还在推的",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-004",
+      "question": "最近30天退款率高的那几个店铺，把它们对应的物流发货时长也列出来，是不是真跟物流有关",
+      "category": "cross_db",
+      "correct": false,
+      "error": "'content'"
+    },
+    {
+      "id": "cd-005",
+      "question": "想按供应商维度看销量和进货价，另外采购系统里的到货及时率能不能一起放进来",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-006",
+      "question": "把广告后台的投放花费，跟订单系统里各店铺的成交额放一起，算算各渠道的ROI，哪个更划算？",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-007",
+      "question": "财务给的那份支付渠道对账单，能不能跟订单里的实收金额逐笔核一下，看看差在哪几笔上",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-008",
+      "question": "会员中心那边的等级和积分数据，能不能跟订单的消费金额拼一块看，高等级会员是不是真的买得更多",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-009",
+      "question": "门店POS的线下流水，跟线上订单的销量合在一起比，同一个SKU两边卖得差多少",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-010",
+      "question": "排班系统里的班次人数，能不能跟门店当天的订单量放一起，看看是人排多了还是排少了",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-011",
+      "question": "客服系统里的投诉工单，能不能跟退款单凑一块儿看？是不是投诉多的店退款率也高",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-012",
+      "question": "导购提成是HR系统那边取的，能不能把每个人名下的成交额也拉出来，看看提成算得对不对",
+      "category": "cross_db",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "cd-013",
+      "question": "营销发的券核销记录，能不能跟订单的实付金额放一起，算算每张券到底带动了多少GMV",
+      "category": "cross_db",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "cd-014",
+      "question": "评价里的差评标签，能不能跟对应SKU的退货率一起看，被骂得多的是不是退得也多",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "llm"
+    },
+    {
+      "id": "cd-015",
+      "question": "门店客流系统数的进店人数，能不能跟当天订单量拼一块，算算各店的进店转化率",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-016",
+      "question": "财务系统里的对账单金额，能不能跟订单系统的销售额放一起比，看两边是不是真能对得上？",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-017",
+      "question": "WMS仓库那边的实际出库件数，能不能跟订单系统的下单量凑一块，看看哪个仓老是少发？",
+      "category": "cross_db",
+      "correct": true,
+      "sql_source": "llm"
+    },
+    {
+      "id": "cd-018",
+      "question": "快递公司给的运费账单，能不能跟每笔订单的毛利拼一起看，是不是有些单子跑一单亏一单？",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-019",
+      "question": "采购系统里供应商的到货准时率，能不能跟对应SKU的缺货率放一块，哪家供应商老掉链子一眼就看出来？",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "cd-020",
+      "question": "投放后台各渠道的花费数据，能不能跟店铺当天的成交额凑一起，算算各渠道ROI到底准不准？",
+      "category": "cross_db",
+      "correct": false,
+      "sql_source": "unknown"
+    },
+    {
+      "id": "at-001",
+      "question": "最近30天各门店的销售额帮我排个名",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\n  AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-002",
+      "question": "今年新注册的会员一共下了多少单？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nWHERE c.register_date >= '2026-01-01' AND c.register_date < '2026-12-29'",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-003",
+      "question": "近三个月差评最多的商品是哪几个？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT p.product_id,\n       p.name AS product_name,\n       COUNT(*) AS bad_review_count\nFROM reviews rv\nJOIN products p ON rv.product_id = p.product_id\nWHERE rv.rating <= 2\n  AND rv.review_date >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)\nGROUP BY p.product_id, p.name\nORDER BY bad_review_count DESC\nLIMIT 10",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-004",
+      "question": "最近一周物流平均配送时长是多少小时？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT ROUND(AVG(TIMESTAMPDIFF(MINUTE, l.ship_date, l.delivery_date)) / 60, 2) AS avg_delivery_hours\nFROM logistics l\nWHERE l.delivery_date >= '2026-12-21'\n  AND l.delivery_date < '2026-12-28'\n  AND l.delivery_date IS NOT NULL;",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-005",
+      "question": "最近半年复购率最高的商品有哪些？",
+      "category": "ambiguous_time",
+      "correct": false,
+      "generated_sql": "SELECT p.name AS product_name,\n       COUNT(*) AS buyer_count,\n       SUM(CASE WHEN t.order_cnt >= 2 THEN 1 ELSE 0 END) AS repeat_buyer_count,\n       ROUND(SUM(CASE WHEN t.order_cnt >= 2 THEN 1 ELSE 0 END) / COUNT(*) * 100, 2) AS repurchase_rate\nFROM (\n    SELECT oi.product_id,\n           o.customer_id,\n           COUNT(DISTINCT o.order_id) AS order_cnt\n    FROM order_items oi\n    JOIN orders o ON oi.order_id = o.order_id\n    WHERE o.status = 2\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)\n    GROUP BY oi.product_id, o.customer_id\n) t\nJOIN products p ON t.product_id = p.product_id\nGROUP BY t.product_id, p.name\nHAVING COUNT(*) > 1\nORDER BY repurchase_rate DESC, buyer_count DESC\nLIMIT 10",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-006",
+      "question": "近90天没再下单的会员有多少？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS inactive_member_count\nFROM customers c\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.customer_id = c.customer_id\n      AND o.order_date >= '2026-09-30'\n      AND o.order_date < '2026-12-29'\n)",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-007",
+      "question": "最近一个月哪个门店的退款率最高？",
+      "category": "ambiguous_time",
+      "correct": false,
+      "generated_sql": "SELECT s.name AS store_name,\n       COUNT(DISTINCT r.refund_id) / COUNT(DISTINCT o.order_id) AS refund_rate\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nLEFT JOIN refunds r ON r.order_id = o.order_id\nWHERE o.order_date >= DATE_SUB((SELECT MAX(order_date) FROM orders), INTERVAL 1 MONTH)\nGROUP BY s.store_id, s.name\nHAVING COUNT(DISTINCT o.order_id) > 0\nORDER BY refund_rate DESC\nLIMIT 1",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-008",
+      "question": "近半年各门店的客单价分别是多少？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT s.store_id, s.name AS store_name, AVG(o.pay_amount) AS avg_order_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\n  AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)\nGROUP BY s.store_id, s.name\nORDER BY avg_order_amount DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-009",
+      "question": "近90天一直没出过单的滞销SKU有多少个？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS slow_moving_sku_count\nFROM products p\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM order_items oi\n    JOIN orders o ON oi.order_id = o.order_id\n    WHERE oi.product_id = p.product_id\n      AND o.order_date >= '2026-09-30'\n      AND o.order_date < '2026-12-29'\n)",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-010",
+      "question": "最近30天哪个类目的退款金额最高？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT p.category AS category,\n       SUM(r.refund_amount) AS total_refund_amount\nFROM refunds r\nJOIN orders o ON r.order_id = o.order_id\nJOIN order_items oi ON o.order_id = oi.order_id\nJOIN products p ON oi.product_id = p.product_id\nWHERE r.refund_date >= CURDATE() - INTERVAL 30 DAY\n  AND r.refund_date < CURDATE() + INTERVAL 1 DAY\nGROUP BY p.category\nORDER BY total_refund_amount DESC\nLIMIT 1",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-011",
+      "question": "今年以来的订单量按月是怎么变化的？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count\nFROM orders\nWHERE order_date >= '2026-01-01' AND order_date < '2026-12-29'\nGROUP BY month\nORDER BY month",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-012",
+      "question": "最近两周有多少笔订单还没发货？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS unshipped_order_count\nFROM orders o\nWHERE o.order_date >= '2026-12-14'\n  AND o.order_date < '2026-12-28'\n  AND NOT EXISTS (\n    SELECT 1 FROM logistics l WHERE l.order_id = o.order_id\n  )",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-013",
+      "question": "去年一年哪个城市的会员消费金额最高？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT c.city AS customer_city, SUM(o.pay_amount) AS total_consume_amount\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nWHERE o.status = 2\n  AND o.order_date >= '2025-01-01'\n  AND o.order_date < '2026-01-01'\nGROUP BY c.city\nORDER BY total_consume_amount DESC\nLIMIT 1",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-014",
+      "question": "最近一周新注册的会员有多少人？",
+      "category": "ambiguous_time",
+      "correct": false,
+      "generated_sql": "",
+      "sql_source": "unknown"
+    },
+    {
+      "id": "at-015",
+      "question": "近三个月复购次数最多的商品有哪些？",
+      "category": "ambiguous_time",
+      "correct": false,
+      "error": "'content'"
+    },
+    {
+      "id": "at-016",
+      "question": "今年新开的门店有几家？分别在哪些城市？",
+      "category": "ambiguous_time",
+      "correct": false,
+      "generated_sql": "SELECT city, COUNT(*) AS new_store_count\nFROM stores\nWHERE open_date >= CONCAT(YEAR(CURDATE()), '-01-01')\n  AND open_date < DATE_ADD(CONCAT(YEAR(CURDATE()), '-01-01'), INTERVAL 1 YEAR)\nGROUP BY city\nORDER BY new_store_count DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-017",
+      "question": "最近30天各支付方式的订单金额占比是多少？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT\n    p.payment_method AS payment_method,\n    SUM(o.pay_amount) AS pay_amount,\n    ROUND(\n        SUM(o.pay_amount) * 100.0 / (\n            SELECT SUM(o2.pay_amount)\n            FROM orders o2\n            JOIN payments p2 ON o2.order_id = p2.order_id\n            WHERE o2.status = 2\n              AND o2.order_date >= '2026-11-29'\n              AND o2.order_date < '2026-12-29'\n        ), 2\n    ) AS amount_ratio_pct\nFROM orders o\nJOIN payments p ON o.order_id = p.order_id\nWHERE o.status = 2\n  AND o.order_date >= '2026-11-29'\n  AND o.order_date < '2026-12-29'\nGROUP BY p.payment_method\nORDER BY amount_ratio_pct DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-018",
+      "question": "过去半年平均配送时长是多少小时？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT ROUND(AVG(TIMESTAMPDIFF(MINUTE, ship_date, delivery_date)) / 60, 2) AS avg_delivery_hours\nFROM logistics\nWHERE delivery_date IS NOT NULL\n  AND ship_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-019",
+      "question": "最近一个月退款率最高的三家门店是哪几家？",
+      "category": "ambiguous_time",
+      "correct": false,
+      "generated_sql": "SELECT s.store_id,\n       s.name AS store_name,\n       COUNT(DISTINCT o.order_id) AS order_count,\n       COUNT(DISTINCT r.refund_id) AS refund_count,\n       ROUND(COUNT(DISTINCT r.refund_id) / NULLIF(COUNT(DISTINCT o.order_id), 0), 4) AS refund_rate\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nLEFT JOIN refunds r ON r.order_id = o.order_id\nWHERE o.order_date >= (SELECT MAX(order_date) FROM orders) - INTERVAL 1 MONTH\nGROUP BY s.store_id, s.name\nHAVING refund_count > 0\nORDER BY refund_rate DESC, refund_count DESC\nLIMIT 3;",
+      "sql_source": "llm"
+    },
+    {
+      "id": "at-020",
+      "question": "上个季度每个品类的销售额分别是多少？",
+      "category": "ambiguous_time",
+      "correct": true,
+      "generated_sql": "SELECT p.category,\n       SUM(oi.quantity * oi.unit_price) AS sales_amount\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\n  AND o.order_date >= MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH - INTERVAL 3 MONTH\n  AND o.order_date < MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH\nGROUP BY p.category\nORDER BY sales_amount DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-001",
+      "question": "折扣为 0 的订单一共有多少笔？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE discount_amount = 0",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-002",
+      "question": "哪些商品的库存已经低于安全库存线了？",
+      "category": "null_boundary",
+      "correct": false,
+      "generated_sql": "",
+      "sql_source": "unknown"
+    },
+    {
+      "id": "nb-003",
+      "question": "上个月退款金额超过 1 万的订单有几笔？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM (\n  SELECT r.order_id, SUM(r.refund_amount) AS total_refund_amount\n  FROM refunds r\n  WHERE r.refund_date >= '2026-11-01' AND r.refund_date < '2026-12-01'\n  GROUP BY r.order_id\n  HAVING SUM(r.refund_amount) > 10000\n) t",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-004",
+      "question": "有多少订单到现在还没生成物流单号？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS orders_without_tracking\nFROM orders o\nLEFT JOIN logistics l ON o.order_id = o.order_id\nWHERE l.logistics_id IS NULL;",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-005",
+      "question": "有多少客户注册之后一单都没下过？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS customer_count\nFROM customers c\nLEFT JOIN orders o ON c.customer_id = o.customer_id\nWHERE o.order_id IS NULL",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-006",
+      "question": "哪些门店最近 30 天一单都没出？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT s.store_id, s.name AS store_name\nFROM stores s\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.store_id = s.store_id\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\n)\nORDER BY s.store_id;",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-007",
+      "question": "实付金额在 100 到 500 之间的订单有多少笔？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM orders\nWHERE pay_amount >= 100 AND pay_amount <= 500",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-008",
+      "question": "有多少买家下单之后一直没写过评价？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(DISTINCT c.customer_id) AS buyer_count\nFROM customers c\nWHERE c.customer_id IN (SELECT customer_id FROM orders)\n  AND c.customer_id NOT IN (SELECT customer_id FROM reviews WHERE customer_id IS NOT NULL)",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-009",
+      "question": "有几个商品现在的库存正好是 0？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS zero_stock_product_count\nFROM inventory\nWHERE stock_quantity = 0",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-010",
+      "question": "有多少笔订单完全没打折，优惠金额算下来是 0 元？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE discount_amount = 0",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-011",
+      "question": "有多少客户的手机号还是空的没填？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS missing_phone_customer_count\nFROM customers\nWHERE phone IS NULL OR TRIM(phone) = ''",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-012",
+      "question": "有多少门店的库存总金额是 0，等于一件货都没压着？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS zero_stock_value_store_count\nFROM (\n    SELECT s.store_id,\n           SUM(COALESCE(inv.stock_quantity, 0) * COALESCE(p.price, 0)) AS stock_value\n    FROM stores s\n    LEFT JOIN inventory inv ON inv.store_id = s.store_id\n    LEFT JOIN products p ON p.product_id = inv.product_id\n    GROUP BY s.store_id\n) t\nWHERE t.stock_value = 0;",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-013",
+      "question": "有多少订单发货都超过 15 天了还没确认收货？",
+      "category": "null_boundary",
+      "correct": false,
+      "generated_sql": "SELECT COUNT(*) AS pending_delivery_order_count\nFROM logistics\nWHERE status <> 3\n  AND ship_date IS NOT NULL\n  AND ship_date < DATE_SUB(NOW(), INTERVAL 15 DAY)",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-014",
+      "question": "帮我查下有多少笔订单的金额超过 1 万元，这种大额订单占比高不高？",
+      "category": "null_boundary",
+      "correct": false,
+      "generated_sql": "SELECT\n  COUNT(*) AS total_order_count,\n  SUM(CASE WHEN pay_amount > 10000 THEN 1 ELSE 0 END) AS large_order_count,\n  ROUND(SUM(CASE WHEN pay_amount > 10000 THEN 1 ELSE 0 END) / COUNT(*) * 100, 2) AS large_order_ratio_pct\nFROM orders;",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-015",
+      "question": "库存不到 10 件的商品有哪些？想赶紧补货",
+      "category": "null_boundary",
+      "correct": false,
+      "generated_sql": "SELECT p.product_id, p.name AS product_name, SUM(inv.stock_quantity) AS stock_quantity\nFROM inventory inv\nJOIN products p ON inv.product_id = p.product_id\nGROUP BY p.product_id, p.name\nHAVING SUM(inv.stock_quantity) < 10\nORDER BY stock_quantity ASC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-016",
+      "question": "退款金额大于 500 元的订单一共多少笔？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(DISTINCT r.order_id) AS refund_order_count\nFROM refunds r\nWHERE r.refund_amount > 500",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-017",
+      "question": "系统里有多少员工还没分配门店？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS unassigned_employee_count FROM employees WHERE store_id IS NULL",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-018",
+      "question": "有多少客户注册到现在一单都没下过？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS no_order_customer_count\nFROM customers c\nLEFT JOIN orders o ON c.customer_id = o.customer_id\nWHERE o.order_id IS NULL",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-019",
+      "question": "有多少商品的价格是空的没标价？上架了却忘了定价的可不行",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS no_price_product_count FROM products WHERE price IS NULL",
+      "sql_source": "llm"
+    },
+    {
+      "id": "nb-020",
+      "question": "退款金额等于 0 的退款单一共几笔？是不是审核通过了钱却没退出去？",
+      "category": "null_boundary",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS zero_refund_count FROM refunds WHERE refund_amount = 0",
+      "sql_source": "llm"
+    },
+    {
+      "id": "ja-364",
+      "question": "各个城市的门店平均每天能出多少单？",
+      "category": "join_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT t.city,\n       ROUND(AVG(t.store_daily_orders), 2) AS avg_daily_orders_per_store\nFROM (\n  SELECT st.city AS city,\n         st.store_id AS store_id,\n         COUNT(o.order_id) / COUNT(DISTINCT DATE(o.order_date)) AS store_daily_orders\n  FROM stores st\n  LEFT JOIN orders o ON o.store_id = st.store_id\n  GROUP BY st.city, st.store_id\n) t\nGROUP BY t.city\nORDER BY avg_daily_orders_per_store DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "ja-365",
+      "question": "今年各品类商品的复购率怎么样？买过两次以上的客户占比",
+      "category": "join_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT\n  category,\n  COUNT(*) AS customer_count,\n  SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) AS repeat_customer_count,\n  ROUND(SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) / COUNT(*) * 100, 2) AS repurchase_rate\nFROM (\n  SELECT\n    p.category AS category,\n    o.customer_id AS customer_id,\n    COUNT(DISTINCT o.order_id) AS order_cnt\n  FROM order_items oi\n  JOIN products p ON oi.product_id = p.product_id\n  JOIN orders o ON oi.order_id = o.order_id\n  WHERE o.status = 2\n    AND o.order_date >= '2026-01-01'\n    AND o.order_date < '2026-12-29'\n  GROUP BY p.category, o.customer_id\n) t\nGROUP BY category\nORDER BY repurchase_rate DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "ja-366",
+      "question": "各个大区客户的客单价和下单频次有什么差异？",
+      "category": "join_aggregation",
+      "correct": false,
+      "generated_sql": "SELECT\n  s.region AS region,\n  ROUND(SUM(CASE WHEN o.status = 2 THEN o.pay_amount ELSE 0 END)\n        / NULLIF(SUM(CASE WHEN o.status = 2 THEN 1 ELSE 0 END), 0), 2) AS avg_order_amount,\n  COUNT(o.order_id) AS order_count,\n  COUNT(DISTINCT o.customer_id) AS customer_count,\n  ROUND(COUNT(o.order_id) / NULLIF(COUNT(DISTINCT o.customer_id), 0), 2) AS orders_per_customer\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nGROUP BY s.region\nORDER BY avg_order_amount DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "gd-001",
+      "question": "帮我统计一下各订单状态分别有多少单",
+      "category": "group_distribution",
+      "correct": true,
+      "generated_sql": "SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status ORDER BY status",
+      "sql_source": "llm"
+    },
+    {
+      "id": "gd-002",
+      "question": "看看现在库存里各品类的商品数量各是多少",
+      "category": "group_distribution",
+      "correct": false,
+      "generated_sql": "SELECT category, COUNT(DISTINCT product_id) AS product_count\nFROM products\nGROUP BY category\nORDER BY product_count DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "tf-001",
+      "question": "2025年全年各门店的销售额排名，帮我拉一下",
+      "category": "time_filter",
+      "correct": true,
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\n  AND o.order_date >= '2025-01-01'\n  AND o.order_date < '2026-01-01'\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC",
+      "sql_source": "llm"
+    },
+    {
+      "id": "tf-002",
+      "question": "2025年双十一当天的客单价跟平时比高多少",
+      "category": "time_filter",
+      "correct": false,
+      "generated_sql": "SELECT\n  ROUND(AVG(CASE WHEN order_date >= '2025-11-11' AND order_date < '2025-11-12' THEN pay_amount END), 2) AS double11_avg_order_amount,\n  ROUND(AVG(CASE WHEN order_date < '2025-11-11' OR order_date >= '2025-11-12' THEN pay_amount END), 2) AS normal_avg_order_amount,\n  ROUND(AVG(CASE WHEN order_date >= '2025-11-11' AND order_date < '2025-11-12' THEN pay_amount END)\n      - AVG(CASE WHEN order_date < '2025-11-11' OR order_date >= '2025-11-12' THEN pay_amount END), 2) AS avg_order_amount_diff\nFROM orders\nWHERE status = 2\n  AND order_date >= '2025-01-01'\n  AND order_date < '2026-01-01';",
+      "sql_source": "llm"
+    },
+    {
+      "id": "sa-004",
+      "question": "2025年全年一共下了多少笔订单？",
+      "category": "simple_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM orders\nWHERE order_date >= '2025-01-01'\n  AND order_date < '2026-01-01'",
+      "sql_source": "llm"
+    },
+    {
+      "id": "sa-005",
+      "question": "所有订单的平均金额是多少？",
+      "category": "simple_aggregation",
+      "correct": false,
+      "generated_sql": "SELECT AVG(pay_amount) AS avg_order_amount FROM orders WHERE status = 2",
+      "sql_source": "llm"
+    },
+    {
+      "id": "sa-006",
+      "question": "一共有多少个客户注册了？",
+      "category": "simple_aggregation",
+      "correct": true,
+      "generated_sql": "SELECT COUNT(*) AS customer_count FROM customers",
+      "sql_source": "llm"
+    },
+    {
+      "id": "ts-003",
+      "question": "2025年每个月的订单数",
+      "category": "time_series",
+      "correct": true,
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count\nFROM orders\nWHERE order_date >= '2025-01-01' AND order_date < '2026-01-01'\nGROUP BY DATE_FORMAT(order_date, '%Y-%m')\nORDER BY month",
+      "sql_source": "llm"
+    },
+    {
+      "id": "ts-004",
+      "question": "2026年每个季度的销售额",
+      "category": "time_series",
+      "correct": false,
+      "generated_sql": "SELECT CONCAT(YEAR(order_date), '-Q', QUARTER(order_date)) AS quarter, SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= '2026-01-01'\n  AND order_date < '2027-01-01'\nGROUP BY quarter\nORDER BY quarter",
+      "sql_source": "llm"
+    },
+    {
+      "id": "ts-005",
+      "question": "按月统计各门店的订单数",
+      "category": "time_series",
+      "correct": true,
+      "generated_sql": "SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS month, s.name AS store_name, COUNT(*) AS order_count\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nGROUP BY DATE_FORMAT(o.order_date, '%Y-%m'), s.store_id, s.name\nORDER BY month, order_count DESC",
+      "sql_source": "llm"
+    }
+  ],
+  "weighted_accuracy": 0.7562,
+  "tracks": {
+    "sql_generation": {
+      "total": 67,
+      "correct": 61,
+      "accuracy": 0.9104,
+      "weight": 0.5
+    },
+    "governance": {
+      "total": 42,
+      "correct": 32,
+      "accuracy": 0.7619,
+      "weight": 0.15
+    },
+    "intent": {
+      "total": 33,
+      "correct": 18,
+      "accuracy": 0.5455,
+      "weight": 0.2
+    },
+    "clarification": {
+      "total": 58,
+      "correct": 30,
+      "accuracy": 0.5172,
+      "weight": 0.15
+    }
+  },
+  "sql_sources": {
+    "verified": 54,
+    "llm": 107,
+    "unknown": 39
+  }
+}

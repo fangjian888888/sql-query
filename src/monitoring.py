@@ -35,7 +35,7 @@ def _next_id(kind: str, prefix: str) -> str:
     return f"{prefix}-{max_n + 1:08d}"
 
 
-def create_monitor(name: str, question: str, threshold_type: str, threshold_value: float, owner: str = "", role: str = "admin", user_context: dict | None = None, interval_minutes: float = 60) -> dict:
+def create_monitor(name: str, question: str, threshold_type: str, threshold_value: float, owner: str = "", role: str = "admin", user_context: dict | None = None, interval_minutes: float = 60, creator_id: int | None = None) -> dict:
     """创建监控规则（A2）。
 
     Args:
@@ -61,6 +61,7 @@ def create_monitor(name: str, question: str, threshold_type: str, threshold_valu
         "role": role,
         "user_context": user_context or {},
         "interval_minutes": float(interval_minutes),
+        "creator_id": creator_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "enabled": True,
     }
@@ -110,10 +111,43 @@ def check_monitor(monitor: dict, config: dict) -> dict:
     from src.execution import execute_sql
     from src.sql_generation import generate_sql_with_knowledge
 
-    # 执行查询
-    from src.permissions import apply_permission
+    # 以创建者当前身份执行：实时取创建者的角色与授权范围（不使用创建时快照）。
+    role = monitor.get("role", "admin")
+    user_context = monitor.get("user_context") or {}
+    creator_id = monitor.get("creator_id")
+    if creator_id:
+        from src import admin_auth
+        creator = admin_auth.get_user(creator_id)
+        if not creator or creator.get("status") != "active":
+            return {
+                "monitor_id": monitor["id"],
+                "name": monitor["name"],
+                "status": "disabled",
+                "value": None,
+                "threshold": f"{monitor['threshold_type']} {monitor['threshold_value']}",
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+                "note": "创建者已禁用，监控暂停执行",
+            }
+        role = creator.get("role", "admin")
+        if role == "business":
+            from src.user_scopes import resolve_scope
+            scope = resolve_scope(creator_id)
+            user_context = {}
+            if scope["stores"]:
+                user_context["store_id"] = scope["stores"][0]
+            if scope["regions"]:
+                user_context["region"] = scope["regions"][0]
+        else:
+            user_context = {}
+
+    # 执行查询：有 creator_id 时用统一权限组件（按创建者当前身份过滤）。
     sql = generate_sql_with_knowledge(monitor["question"], config)
-    sql = apply_permission(sql, role=monitor.get("role", "admin"), user_context=monitor.get("user_context"), dialect=config["database"].get("db_type", "mysql"))
+    if creator_id:
+        from src.permission_enforcer import enforce_scope
+        sql = enforce_scope(sql, creator_id, config)
+    else:
+        from src.permissions import apply_permission
+        sql = apply_permission(sql, role=role, user_context=user_context, dialect=config["database"].get("db_type", "mysql"))
     results = execute_sql(sql, config)
 
     # 取指标值（第一行第一列）

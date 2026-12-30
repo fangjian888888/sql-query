@@ -164,8 +164,3 @@ def get_value_hints_for_prompt(
         hints.append(f"{col} 列的代表值：{display_values}")
 
     return "\n".join(hints)
-
-
-def clear_cache() -> None:
-    """清空缓存（测试/管理用）。"""
-    _value_cache.clear()

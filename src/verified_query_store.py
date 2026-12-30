@@ -20,6 +20,7 @@ from typing import Any
 _ROOT = Path(__file__).resolve().parent.parent
 _VQR_YAML = _ROOT / "knowledge" / "verified_queries.yaml"  # legacy；新数据入 SQLite，首次访问自动迁移
 _VQR_KIND = "verified_query"
+_VQR_LOCK = __import__("threading").Lock()  # use_count RMW 保护（同 skill_learning 模式）
 
 
 def _store():
@@ -60,7 +61,14 @@ def save_vqr(
     # 注意：RecordStore.append 会覆盖 id 为 "{kind}-{key:04d}" 格式
     # 但我们需要保留自定义 id 格式（vqr-0001），所以用 save_all 而非 append
     entries = store.load(_VQR_KIND)
-    next_key = len(entries) + 1
+    # 用现有 id 的最大序号 +1，而非 len+1：删除条目后 len 会复用旧 id 产生重复
+    _nums = []
+    for e in entries:
+        try:
+            _nums.append(int(str(e.get("id", "")).rsplit("-", 1)[-1]))
+        except ValueError:
+            continue
+    next_key = max(_nums, default=0) + 1
     vqr = {
         "id": f"vqr-{next_key:04d}",
         "question": question,
@@ -78,6 +86,36 @@ def save_vqr(
     entries.append(vqr)
     store.save_all(_VQR_KIND, entries)
     return vqr
+
+
+def _normalize_question(q: str) -> str:
+    """问题规范化：去空白/标点、小写，用于精确复用匹配。"""
+    import re
+
+    return re.sub(r"[^\w\u4e00-\u9fff]+", "", (q or "").lower())
+
+
+def find_vqr(question: str, model_version: str | None = None) -> dict | None:
+    """按规范化问题精确匹配已审核通过的 VQR（实效修复：VQR 只存不查→approved 永不消费）。
+
+    命中即复用（ask 主链跳过 LLM 生成），并持锁递增 use_count。未命中返回 None。
+    """
+    target = _normalize_question(question)
+    if not target:
+        return None
+    store = _store()
+    with _VQR_LOCK:
+        entries = store.load(_VQR_KIND)
+        for entry in entries:
+            if entry.get("status") != "approved":
+                continue
+            if model_version and entry.get("model_version") != model_version:
+                continue
+            if _normalize_question(entry.get("question", "")) == target:
+                entry["use_count"] = (entry.get("use_count") or 0) + 1
+                store.save_all(_VQR_KIND, entries)
+                return entry
+    return None
 
 
 def list_vqrs(status: str | None = None, limit: int = 1000) -> list[dict]:

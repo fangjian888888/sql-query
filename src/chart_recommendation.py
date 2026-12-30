@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import numbers
 import re
 from datetime import datetime
 from typing import Any
@@ -25,7 +26,9 @@ _TIME_KEYWORDS = ("date", "time", "month", "year", "day", "week",
 
 # 意图关键词映射（H2 轻量版）
 _INTENT_KEYWORDS = {
-    "line": ("趋势", "走势", "变化", "trend", "随时间", "按月", "按日", "每月", "每日"),
+    # line 的时序表达由 _TIME_SERIES_RE 模式（限定词+时间单位）覆盖，
+    # 此处只保留语义词——枚举“按月/每季度/各周”不可持续，新时间单位（旬/半年）会漏
+    "line": ("趋势", "走势", "变化", "trend", "随时间", "随日期", "走势图"),
     "pie": ("占比", "比例", "分布", "构成", "share", "proportion", "percent"),
     "bar": ("对比", "比较", "排名", "top", "vs", "差异", "对比"),
     "scatter": ("相关", "关系", "correlation", "scatter"),
@@ -37,8 +40,15 @@ _INTENT_KEYWORDS = {
     "sankey": ("桑基", "流向", "sankey", "flow"),
 }
 
+# 时序意图模式：限定词 + 时间单位（按月/每周/逐日/各季度/按半年…），泛化于具体词枚举
+_TIME_SERIES_RE = re.compile(r"(按|每|逐|各)[\u4e00-\u9fa5]{0,2}(月|日|周|季度|季|年|小时|旬|半年)")
+
+# "各X"维度列举句式（各门店销售额/各门店的销售额）：泛化——只认“各”字头，
+# 不枚举指标词；仅在无其他意图信号时作 bar 兜底，误伤面可控
+_DIM_ENUM_RE = re.compile(r"各[\u4e00-\u9fa5A-Za-z0-9]{1,8}(的)?")
+
 # 数据特征阈值（假设 6：经验值，评测集验证后调整）
-_PIE_CARDINALITY_THRESHOLD = 8   # 类别基数 ≤ 8 且无时序 → 饼图
+_PIE_CARDINALITY_THRESHOLD = 12  # 类别基数 ≤ 12 且无时序 → 饼图
 _TIME_SERIES_MIN_POINTS = 3      # 时序检测最少点数
 _NULL_RATE_THRESHOLD = 0.5       # NULL 率 > 50% 视为无效列
 _TYPE_CONSISTENCY_THRESHOLD = 0.8  # 类型一致性 < 80% 视为混合类型
@@ -58,6 +68,10 @@ def _parse_time_value(value: Any) -> datetime | None:
             return datetime.strptime(s, fmt)
         except ValueError:
             continue
+    # 季度格式 YYYY-Qn（如 2025-Q1）→ 季度起始月
+    m = re.match(r"^(\d{4})-Q([1-4])$", s)
+    if m:
+        return datetime(int(m.group(1)), (int(m.group(2)) - 1) * 3 + 1, 1)
     # 尝试 ISO 格式
     try:
         return datetime.fromisoformat(s.replace("Z", "+00:00"))
@@ -87,7 +101,8 @@ def _analyze_column(results: list[dict], column: str) -> dict[str, Any]:
                 "distinct_count": 0, "is_time_like": False, "time_parse_rate": 0.0}
 
     # 类型一致性分析
-    numeric_count = sum(1 for v in non_null if isinstance(v, (int, float)) and not isinstance(v, bool))
+    # numbers.Number 覆盖 int/float/Decimal（pymysql 返回 Decimal，旧版只认 int/float 会全判非数值）
+    numeric_count = sum(1 for v in non_null if isinstance(v, numbers.Number) and not isinstance(v, bool))
     string_count = sum(1 for v in non_null if isinstance(v, str))
     other_count = len(non_null) - numeric_count - string_count
 
@@ -202,10 +217,16 @@ def _map_intent_to_chart(question: str | None) -> str | None:
     for chart_type, keywords in _INTENT_KEYWORDS.items():
         if any(kw in q_lower for kw in keywords):
             matched.append(chart_type)
+    # 时序模式（限定词+时间单位）→ line：与语义词正交，泛化覆盖按月/每周/逐日/各季度…
+    if _TIME_SERIES_RE.search(q_lower) and "line" not in matched:
+        matched.append("line")
     if not matched:
+        # "各X的Y" 维度列举句式（如"各门店的销售额"）是典型条形图场景
+        if _DIM_ENUM_RE.search(question):
+            return "bar"
         return None
-    # 优先级：对比(bar) > 占比(pie) > 趋势(line) > 其他
-    priority = {"bar": 0, "pie": 1, "line": 2}
+    # 优先级：对比(bar) > 趋势(line) > 占比(pie) —— 时间序列上的占比应优先线图（评测 chart-015 归因）
+    priority = {"bar": 0, "line": 1, "pie": 2}
     matched.sort(key=lambda t: priority.get(t, 99))
     return matched[0]
 

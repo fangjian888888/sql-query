@@ -63,3 +63,11 @@ def test_semantic_error_still_retries(monkeypatch):
     assert rows == [{"id": 1}]
     assert retry_count == 1
     assert len(calls) == 1
+
+
+def test_mysql_server_side_semantic_errors_are_retryable():
+    """审计修复：服务端语义错误（1054 Unknown column 等）保持自纠错重试。"""
+    assert not execution._is_non_retryable(pymysql.err.OperationalError(1054, "Unknown column 'x'"))
+    assert not execution._is_non_retryable(pymysql.err.OperationalError(1205, "Lock wait timeout"))
+    assert execution._is_non_retryable(pymysql.err.OperationalError(2003, "Can't connect"))
+    assert execution._is_non_retryable(pymysql.err.OperationalError(2013, "Lost connection"))

@@ -5,12 +5,26 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 _DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "config.yaml"
+
+
+def _expand_env_secrets(value: Any) -> Any:
+    """字符串值支持 ${VAR} / ${VAR:-默认} 环境变量展开（config.yaml 不再必须明文存密码）。"""
+    if isinstance(value, str):
+        def _sub(m: re.Match) -> str:
+            var, default = m.group(1), m.group(3)
+            env = os.environ.get(var)
+            if env is None and default is None:
+                raise ValueError(f"环境变量未设置且无默认值: {var}")
+            return env if env is not None else default
+        return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:-(.*?))?\}", _sub, value)
+    return value
 
 
 def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
@@ -23,6 +37,14 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
         raise FileNotFoundError(f"配置文件不存在: {path}")
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+    # 密码/连接串里的 ${VAR} 在加载时展开（fail-fast：缺变量直接报错，不静默用空密码）
+    def _walk(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {k: _walk(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [_walk(v) for v in node]
+        return _expand_env_secrets(node)
+    cfg = _walk(cfg)
     _validate(cfg)
     return cfg
 

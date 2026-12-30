@@ -46,6 +46,10 @@ def get_connection(config: dict, cursor_class=None, tuple_cursor: bool = False):
             connect_timeout=int(db.get("connect_timeout", 5)),
             read_timeout=int(db.get("read_timeout", 30)),
             write_timeout=int(db.get("write_timeout", 5)),
+            # 服务端查询超时：客户端 read_timeout 只是本端放弃，服务端查询仍继续跑满连接。
+            # MAX_EXECUTION_TIME 仅对 SELECT 生效（MySQL 5.7+；设 0 可禁用，兼容旧版）。
+            **({"init_command": f"SET SESSION MAX_EXECUTION_TIME={int(db.get('statement_timeout_ms', 30000))}"}
+               if int(db.get("statement_timeout_ms", 30000)) > 0 else {}),
         )
     elif db_type == "postgres":
         try:
@@ -61,8 +65,11 @@ def get_connection(config: dict, cursor_class=None, tuple_cursor: bool = False):
             host=db["host"], port=db["port"], user=db["user"],
             password=db["password"], dbname=db["database"],
             connect_timeout=int(db.get("connect_timeout", 5)),
+            # 本系统只读：default_transaction_read_only 无条件开启（旧逻辑挂在 revision 条件上，
+            # 默认库会话是读写会话，唯一防线只剩 SQL 策略层）。
             options=f"-c statement_timeout={int(db.get('statement_timeout_ms', 30000))}"
-                    + (" -c search_path=public -c default_transaction_read_only=on" if db.get("revision") else ""),
+                    " -c default_transaction_read_only=on"
+                    + (" -c search_path=public" if db.get("revision") else ""),
             cursor_factory=cursor_class,
         )
     else:
@@ -129,43 +136,15 @@ def fetch_schema_rows(config: dict, allowed_tables: list[str] | None = None):
     conn = get_tuple_connection(config)
     try:
         with conn.cursor() as cur:
-            if db_type in ("postgres", "kingbase"):
-                # PostgreSQL / 金仓（PG 内核，复用 pg_class/pg_attribute）
-                cur.execute(
-                    "SELECT c.relname, obj_description(c.oid, 'pg_class') "
-                    "FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid "
-                    "WHERE n.nspname = 'public' AND c.relkind = 'r' ORDER BY c.relname"
-                )
-                tables = _pair_rows(cur.fetchall())
-                cur.execute(
-                    "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), "
-                    "col_description(c.oid, a.attnum) "
-                    "FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid "
-                    "JOIN pg_attribute a ON a.attrelid = c.oid "
-                    "WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 "
-                    "ORDER BY c.relname, a.attnum"
-                )
-            elif db_type in ("oracle", "dameng"):
-                # Oracle / 达梦（ALL_TABLES / ALL_TAB_COLUMNS，Oracle 兼容）
+            if db_type in ("mysql", "postgres", "postgresql", "kingbase", "oracle", "dameng"):
+                # 所有方言的 schema 查询统一委托 sql_dialect.schema_queries（单一定义，消除重复）
                 from src.sql_dialect import schema_queries
                 (tables_sql, columns_sql), params = schema_queries(db_type, db.get("database", ""))
                 cur.execute(tables_sql, params)
                 tables = _pair_rows(cur.fetchall())
                 cur.execute(columns_sql, params)
             else:
-                # MySQL
-                cur.execute(
-                    "SELECT TABLE_NAME, TABLE_COMMENT FROM information_schema.TABLES "
-                    "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME",
-                    (db["database"],),
-                )
-                tables = _pair_rows(cur.fetchall())
-                cur.execute(
-                    "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLUMN_COMMENT "
-                    "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=%s "
-                    "ORDER BY TABLE_NAME, ORDINAL_POSITION",
-                    (db["database"],),
-                )
+                raise ValueError(f"不支持的 db_type: {db_type}")
             columns = []
             for row in cur.fetchall():
                 values = tuple(row.values()) if isinstance(row, dict) else tuple(row)
@@ -194,32 +173,17 @@ def fetch_declared_foreign_keys(config: dict) -> list[dict[str, str]]:
     conn = get_tuple_connection({"database": db})
     try:
         with conn.cursor() as cur:
-            if db_type in ("postgres", "kingbase"):
-                # PostgreSQL / 金仓（pg_constraint）
-                cur.execute(
-                    "SELECT con.conname, c.relname, a.attname, frel.relname, fa.attname "
-                    "FROM pg_constraint con "
-                    "JOIN pg_class c ON c.oid = con.conrelid "
-                    "JOIN pg_class frel ON frel.oid = con.confrelid "
-                    "JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey) "
-                    "JOIN pg_attribute fa ON fa.attrelid = con.confrelid AND fa.attnum = ANY(con.confkey) "
-                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                    "WHERE con.contype = 'f' AND n.nspname = 'public'"
-                )
-            elif db_type in ("oracle", "dameng"):
-                # Oracle / 达梦（ALL_CONSTRAINTS / ALL_CONS_COLUMNS，Oracle 兼容）
+            if db_type in ("mysql", "postgres", "postgresql", "kingbase", "oracle", "dameng"):
+                # 所有方言的外键查询统一委托 sql_dialect.foreign_key_query（单一定义）
+                # 返回约定：params=() 无参；None 由调用方填（mysql→database，oracle/达梦→owner 大写）
                 from src.sql_dialect import foreign_key_query
-                fk_sql, _ = foreign_key_query(db_type)
-                cur.execute(fk_sql, (db.get("database", "").upper(),))
-            else:
-                # MySQL
-                cur.execute(
-                    "SELECT kcu.CONSTRAINT_NAME, kcu.TABLE_NAME, kcu.COLUMN_NAME, "
-                    "kcu.REFERENCED_TABLE_NAME, kcu.REFERENCED_COLUMN_NAME "
-                    "FROM information_schema.KEY_COLUMN_USAGE kcu "
-                    "WHERE kcu.TABLE_SCHEMA = %s AND kcu.REFERENCED_TABLE_NAME IS NOT NULL",
-                    (db.get("database"),),
-                )
+                fk_sql, fk_params = foreign_key_query(db_type)
+                if fk_params == ():
+                    cur.execute(fk_sql)
+                elif db_type in ("oracle", "dameng"):
+                    cur.execute(fk_sql, (db.get("database", "").upper(),))
+                else:
+                    cur.execute(fk_sql, (db.get("database"),))
             rows = cur.fetchall()
     finally:
         conn.close()

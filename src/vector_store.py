@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 import json
 from pathlib import Path
 from typing import Any
@@ -240,6 +241,28 @@ def _default_vector_dir(config: dict) -> str:
     return str(_KNOWLEDGE_DIR / "samples" / ".chroma" / name)
 
 
+_SHARED_KNOWLEDGE_FILES = ("calibers.yaml", "terms.yaml", "cross_ds_relationships.yaml")
+
+
+def knowledge_fingerprint(config: dict) -> str:
+    """语义知识内容指纹（数据源语义 YAML + 共享口径/术语 + 样例 + embedding 模型）。
+
+    表结构快照不入指纹：schema 变更走 /admin/refresh-vectors 显式重建。
+    """
+    base = Path(_KNOWLEDGE_DIR)
+    ds = config.get("datasource_name") or "practice"
+    parts = []
+    for name in [f"{ds}_semantic.yaml", *_SHARED_KNOWLEDGE_FILES]:
+        p = base / name
+        if p.exists():
+            parts.append(f"{name}:{hashlib.sha256(p.read_bytes()).hexdigest()}")
+    samples = base / "samples" / "samples.json"
+    if samples.exists():
+        parts.append(f"samples.json:{hashlib.sha256(samples.read_bytes()).hexdigest()}")
+    parts.append(f"embedding:{(config.get('omlx') or {}).get('embedding_model', '')}")
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
 def _resolve_active_dir(path: str) -> str:
     """使用版本化发布目录；无 active pointer 时兼容旧版 Chroma 目录。"""
     from src.vector_index import active_version
@@ -313,6 +336,24 @@ def ingest_tables(config: dict, persist_dir: str | None = None) -> int:
     return n
 
 
+def has_active_index(config: dict) -> bool:
+    """存在活动索引 **且** 其知识指纹与当前一致。
+
+    旧版本无指纹或知识/模型已更新 → False，启动时自动重建（避免静默用旧索引）。
+    """
+    from src.vector_index import active_version
+    root = Path(_default_vector_dir(config))
+    version = active_version(root)
+    if not version:
+        return False
+    meta = root / version / "knowledge_fingerprint.json"
+    try:
+        stored = json.loads(meta.read_text(encoding="utf-8")).get("fingerprint", "")
+    except Exception:
+        return False
+    return bool(stored) and stored == knowledge_fingerprint(config)
+
+
 def refresh_vector_index(config: dict, samples_path: str | None = None) -> dict[str, object]:
     """Build both Chroma collections off-path, then atomically publish them together."""
     from src.vector_index import build_and_activate
@@ -325,6 +366,14 @@ def refresh_vector_index(config: dict, samples_path: str | None = None) -> dict[
         counts["tables"] = ingest_tables(config, persist_dir=str(staging))
 
     version = build_and_activate(root, build)
+    # 记录知识指纹到版本目录：启动时据此判断索引是否过期（知识更新自动重建）
+    try:
+        (Path(root) / version / "knowledge_fingerprint.json").write_text(
+            json.dumps({"fingerprint": knowledge_fingerprint(config)}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception as exc:  # noqa: BLE001 — 指纹写入失败不回滚已发布的索引
+        print(f"[vector_store] fingerprint write failed: {exc}", file=sys.stderr)
     # 清理老版本（保留最新 3 个版本）
     from src.vector_index import cleanup_old_versions
     removed = cleanup_old_versions(root, keep=3)

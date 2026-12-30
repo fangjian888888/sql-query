@@ -158,3 +158,42 @@ def test_time_grain_multi_fact_refused():
     compiled = compile_recipe(recipe, model, join_type="left")
     assert compiled["ok"] is False
     assert compiled["reason_code"] == "time_grain_multi_fact_unsupported"
+
+
+def test_compile_recipe_scope_injects_predicate_and_join():
+    """business scope：范围谓词注入事实 CTE，region 列在维度表时补 JOIN 链。"""
+    from src.semantic_model import load_semantic_model
+    from src.query_compiler import compile_recipe
+
+    model = load_semantic_model()
+    recipe = {
+        "facts": [{"metric": "sales_amount", "fact_table": "orders",
+                   "expression": "SUM(orders.pay_amount)",
+                   "group_keys": {"store": "orders.store_id"},
+                   "default_filters": ["orders.status = 2"]}],
+        "shared_dimensions": ["store"],
+        "datasource": "practice",
+    }
+    out = compile_recipe(recipe, model, config={"database": {"db_type": "mysql"}},
+                         scope={"stores": ["S1"], "regions": ["华东"]})
+    assert out["ok"], out
+    assert "JOIN stores ON orders.store_id = stores.store_id" in out["sql"]
+    assert "stores.region IN ('华东')" in out["sql"]
+    assert "orders.store_id IN ('S1')" in out["sql"]
+
+
+def test_compile_recipe_scope_missing_declaration_refuses():
+    """事实未声明 scope_columns 时，带 scope 编译拒绝（fail closed）。"""
+    from src.query_compiler import compile_recipe
+
+    model = {"metrics": [{"name": "m1", "fact_table": "orders", "expression": "SUM(x)"}],
+             "dimensions": [], "relationships": []}
+    recipe = {
+        "facts": [{"metric": "m1", "fact_table": "orders", "expression": "SUM(x)",
+                   "group_keys": {}, "default_filters": []}],
+        "shared_dimensions": [],
+        "datasource": "practice",
+    }
+    out = compile_recipe(recipe, model, scope={"stores": ["S1"], "regions": []})
+    assert not out["ok"]
+    assert out["reason_code"] == "scope_columns_missing"

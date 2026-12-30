@@ -133,10 +133,13 @@ def validate_relationship_cardinality(
                 continue
             # Identifiers are accepted only after membership validation against the schema snapshot.
             q = lambda identifier: "`" + identifier.replace("`", "``") + "`"
-            # 采样去偏：随机采样（ORDER BY RAND()）而非物理顺序 LIMIT，避免有序数据
+            # 采样去偏：随机采样而非物理顺序 LIMIT，避免有序数据
             # 导致 distinct 统计有偏；右表按键域 distinct 采样。
-            sub_l = f"(SELECT * FROM {q(lt)} ORDER BY RAND() LIMIT {int(sample_limit)})"
-            sub_r = f"(SELECT * FROM {q(rt)} ORDER BY RAND() LIMIT {int(sample_limit)})"
+            # 随机函数按驱动选择：MySQL/Oracle/达梦用 RAND()，PG/SQLite 用 RANDOM()。
+            _mod = type(connection).__module__ or ""
+            _rand = "RANDOM()" if ("sqlite3" in _mod or "psycopg" in _mod) else "RAND()"
+            sub_l = f"(SELECT * FROM {q(lt)} ORDER BY {_rand} LIMIT {int(sample_limit)})"
+            sub_r = f"(SELECT * FROM {q(rt)} ORDER BY {_rand} LIMIT {int(sample_limit)})"
             cursor.execute(f"SELECT COUNT(*) AS n, COUNT(DISTINCT {q(lc)}) AS d, COALESCE(SUM({q(lc)} IS NULL), 0) AS nulls FROM {sub_l}")
             lrow = cursor.fetchone(); cursor.execute(f"SELECT COUNT(*) AS n, COUNT(DISTINCT {q(rc)}) AS d, COALESCE(SUM({q(rc)} IS NULL), 0) AS nulls FROM {sub_r}")
             rrow = cursor.fetchone()

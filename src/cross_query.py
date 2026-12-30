@@ -285,8 +285,9 @@ class MultiDatasourceExecutor:
     应用层 join 与方言无关。
     """
 
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, user_id: int | None = None):
         self.config = config
+        self.user_id = user_id
 
     def _datasource_config(self, datasource: str) -> dict:
         """获取指定数据源的连接配置。"""
@@ -485,16 +486,90 @@ class MultiDatasourceExecutor:
             note = f"{step.datasource} 库不支持按 {dim} 分组（维度路径不可达），已降级为全量聚合"
             if note not in step.degradation_notes:
                 step.degradation_notes.append(note)
-        select_parts.append(f"{step.expression} AS `{step.metric}`")
+        # AVG 指标改写：AVG 不可跨库相加（均值的均值=错），改推 (SUM, COUNT) 对，
+        # 应用层加权合并 Σsum/Σcount；COUNT_DISTINCT 无法分解，仍原样下推由合并层拒绝。
+        if _detect_aggregation_type(step.expression) == "avg":
+            inner = step.expression[step.expression.index("(") + 1 : step.expression.rindex(")")]
+            select_parts.append(f"SUM({inner}) AS `{step.metric}__sum`")
+            select_parts.append(f"COUNT({inner}) AS `{step.metric}__count`")
+        else:
+            select_parts.append(f"{step.expression} AS `{step.metric}`")
+
+        # business 角色：按 scope_columns 声明注入范围谓词（fail closed）。
+        # fail-closed：身份缺失/用户已删除/未知角色时直接拒绝——旧逻辑在此静默跳过谓词（全量数据泄漏）。
+        from src import admin_auth
+        from src.semantic_model import fact_scope_columns
+        from src.query_compiler import _join_chain_to_table, _scope_predicate_for_fact
+        from src.user_scopes import resolve_scope
+
+        if self.user_id is None:
+            from src.permissions import PermissionError
+            raise PermissionError("cross-db aggregation requires authenticated user_id")
+        user = admin_auth.get_user(self.user_id)
+        if user is None:
+            from src.permissions import PermissionError
+            raise PermissionError("user not found; refusing cross-db aggregation")
+        if user.get("role") == "business":
+                decl = fact_scope_columns(model, step.fact_table)
+                if not decl:
+                    from src.permissions import PermissionError
+                    raise PermissionError(
+                        f"Fact table '{step.fact_table}' has no scope_columns declaration; refusing for business role"
+                    )
+                scope = resolve_scope(self.user_id)
+                if not scope["stores"] and not scope["regions"]:
+                    from src.permissions import PermissionError
+                    raise PermissionError("business role requires store_id or region scope")
+                predicate = _scope_predicate_for_fact(decl, scope, self.config, step.datasource)
+                if predicate is None:
+                    from src.permissions import PermissionError
+                    raise PermissionError(f"Scope unresolvable for fact table '{step.fact_table}'")
+                for col in decl.values():
+                    col_table = col.split(".", 1)[0]
+                    if col_table != step.fact_table:
+                        chain = _join_chain_to_table(step.fact_table, col_table, relationships, step.datasource)
+                        if chain is None:
+                            from src.permissions import PermissionError
+                            raise PermissionError(f"Scope join unreachable for fact table '{step.fact_table}'")
+                        for clause in chain:
+                            if clause not in joins:
+                                joins.append(clause)
+                step._scope_predicate = predicate
+        elif user.get("role") not in ("admin", "management"):
+            from src.permissions import PermissionError
+            raise PermissionError(f"unknown role '{user.get('role')}'; refusing cross-db aggregation")
 
         sql = f"SELECT {', '.join(select_parts)} FROM {step.fact_table}"
         if joins:
             sql += " " + " ".join(joins)
 
         conditions = list(step.default_filters)
-        # 用户过滤条件（简化：直接拼接，生产应走 query_filter 白名单）
+        # 用户过滤条件：白名单操作符 + 字面量转义（禁止原样拼接）。
+        # fail-closed：非法条件必须拒绝执行——静默跳过会让数据范围扩大（如时间窗口丢失 → 全量聚合）。
+        _ALLOWED_OPS = {"=", "!=", ">", "<", ">=", "<="}
         for f in step.user_filters:
-            conditions.append(f"({f.get('column')} {f.get('op')} {f.get('value')})")
+            op = f.get("op")
+            col = str(f.get("column", ""))
+            val = f.get("value")
+            if (
+                op not in _ALLOWED_OPS
+                or "." not in col
+                or "(" in col
+                or " " in col.strip()
+                or isinstance(val, bool)
+                or not isinstance(val, (str, int, float))
+            ):
+                raise ValueError(
+                    f"跨库过滤条件非法（datasource={step.datasource}, column={col!r}, op={op!r}, value_type={type(val).__name__}）；"
+                    "拒绝执行以防数据范围扩大"
+                )
+            if isinstance(val, (int, float)):
+                lit = str(val)
+            else:
+                lit = "'" + str(val).replace("'", "''") + "'"
+            conditions.append(f"({col} {op} {lit})")
+        if getattr(step, "_scope_predicate", None):
+            conditions.append(step._scope_predicate)
         if conditions:
             sql += " WHERE " + " AND ".join(conditions)
         if group_by_parts:
@@ -517,10 +592,14 @@ class MultiDatasourceExecutor:
             conn.close()
 
     def execute_plan(self, plan: CrossQueryPlan) -> dict[str, list[dict]]:
-        """执行跨库查询计划：分库聚合 → 返回各库聚合结果。"""
-        results = {}
+        """执行跨库查询计划：分库聚合 → 返回各库聚合结果。
+
+        同一数据源的多个 step（如"各供应商的采购额和毛利率"会生成同库两步）
+        必须累加行而不是覆盖——旧代码 results[ds] 直接赋值，前一个指标静默丢失。
+        """
+        results: dict[str, list[dict]] = {}
         for step in plan.steps:
-            results[step.datasource] = self.execute_aggregation(step)
+            results.setdefault(step.datasource, []).extend(self.execute_aggregation(step))
         return results
 
 
@@ -580,22 +659,24 @@ def _detect_aggregation_type(expression: str) -> str:
     return "unknown"
 
 
-def _check_mergeable_metrics(
-    metric_types: dict[str, str],
-) -> list[str]:
-    """检查哪些指标不可跨库合并（Step 2.6）。
-
-    AVG 和 COUNT_DISTINCT 不可简单相加：
-    - AVG 跨库合并 = 均值的均值（错），应存 (sum, count) 对再算加权均值
-    - COUNT_DISTINCT 跨库合并会双计共享实体（错）
-
-    返回不可合并的指标名列表（空 = 全部可加）。
-    """
-    non_additive = []
-    for metric_name, agg_type in metric_types.items():
-        if agg_type in ("avg", "count_distinct"):
-            non_additive.append(metric_name)
-    return non_additive
+def _normalize_join_key(value):
+    """join 键规范化：int 1 / str '1' / '001' 必须归并为同一键，否则同一实体裂成多行、join 不上。"""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return str(int(value))
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else str(value)
+    s = str(value).strip()
+    if s.lstrip("+-").isdigit():
+        return str(int(s))
+    try:
+        f = float(s)
+    except ValueError:
+        return s
+    return str(int(f)) if f.is_integer() else s
 
 
 def join_aggregations(
@@ -615,23 +696,34 @@ def join_aggregations(
     if not results:
         return []
 
-    # Step 2.6：非可加指标拦截（fail loudly 而非 silently wrong）
+    # 非可加指标拦截（fail loudly 而非 silently wrong）。
+    # AVG 升级：若各库下推了 (sum,count) 对（__sum/__count 后缀列）则加权合并；
+    # 裸 AVG 值（无对）仍拒绝。COUNT_DISTINCT 无法分库分解，永远拒绝。
+    avg_metrics: list[str] = []
+    non_additive: list[str] = []
     if metric_types:
-        non_additive = _check_mergeable_metrics(metric_types)
-        if non_additive:
-            raise ValueError(
-                f"跨库合并包含不可加指标 {non_additive}（聚合类型: "
-                f"{ {m: metric_types[m] for m in non_additive} }）。"
-                f"AVG 需存 (sum,count) 对再算加权均值；COUNT_DISTINCT 跨库会双计。"
-                f"当前仅支持 SUM/COUNT 类可加指标的跨库合并。"
-            )
+        all_rows = [row for rows in results.values() for row in rows]
+        for m, t in metric_types.items():
+            if t == "avg":
+                if all_rows and all(f"{m}__sum" in row and f"{m}__count" in row for row in all_rows):
+                    avg_metrics.append(m)
+                else:
+                    non_additive.append(m)
+            elif t == "count_distinct":
+                non_additive.append(m)
+    if non_additive:
+        raise ValueError(
+            f"跨库合并包含不可加指标 {non_additive}（聚合类型: "
+            f"{ {m: metric_types[m] for m in non_additive} }）。"
+            f"AVG 需各库下推 (SUM,COUNT) 对后加权合并；COUNT_DISTINCT 跨库会双计。"
+        )
 
     # 收集所有聚合结果（按 join_key 索引）
     merged: dict[tuple, dict] = {}
     for datasource, rows in results.items():
         for row in rows:
             # 提取 join key（{dim}_key 格式）
-            key_values = tuple(row.get(f"{dim}_key") for dim in join_keys)
+            key_values = tuple(_normalize_join_key(row.get(f"{dim}_key")) for dim in join_keys)
             if key_values not in merged:
                 merged[key_values] = {f"{dim}_key": v for dim, v in zip(join_keys, key_values)}
             # 累加各库的指标值（先快照 keys，避免迭代中修改字典）
@@ -639,11 +731,22 @@ def join_aggregations(
                 if k.endswith("_key"):
                     continue
                 if k in merged[key_values]:
-                    # 同指标累加（跨库 SUM）
+                    # 同指标累加（跨库 SUM）；None 首见（空组 SUM/NULL）不应吞掉后续库的数值
                     if isinstance(v, (int, float)) and isinstance(merged[key_values][k], (int, float)):
                         merged[key_values][k] += v
+                    elif merged[key_values][k] is None and isinstance(v, (int, float)):
+                        merged[key_values][k] = v
                 else:
                     merged[key_values][k] = v
+
+    # AVG 加权合并：Σsum/Σcount（对偶分解后的唯一正确合并方式），
+    # 收敛 __sum/__count 中间列为最终均值；count=0 或 NULL 无法加权，保持无值。
+    for m in avg_metrics:
+        for row in merged.values():
+            s = row.pop(f"{m}__sum", None)
+            c = row.pop(f"{m}__count", None)
+            if isinstance(s, (int, float)) and isinstance(c, (int, float)) and c > 0:
+                row[m] = round(s / c, 4)
 
     # 最终聚合（如 SUM 跨库汇总）
     if final_aggregation and merged:
@@ -730,6 +833,68 @@ def probe_key_domain_overlap(
         "auto_increment_risk": auto_risk,
         "verdict_hint": hint, "sampled": sample_limit,
     }
+
+
+def _temporal_filters_for_model(model: dict | None, question: str) -> list[dict] | None:
+    """为单个数据源模型把问题的时间限定解析为 step 级过滤条件。
+
+    复用 governed_answer 同源的 temporal_parse + 语义模型 temporal 维度选择逻辑
+    （唯一 temporal 维度，或问题点名的那个），保证单库/跨库路径时间口径一致。
+
+    Returns:
+        []        — 问题无时间限定（合法，无需过滤）
+        [{...}]   — 过滤条件（column 带表前缀，如 orders.order_date）
+        None      — 模型落不了时间谓词（调用方 fail-closed 拒绝，不静默降级）
+    """
+    from src.temporal_parse import parse_temporal_range
+
+    temporal = parse_temporal_range(question)
+    if not temporal:
+        return []
+    temporal_dims = [d for d in (model or {}).get("dimensions", []) if d.get("temporal")]
+    usable = None
+    if len(temporal_dims) == 1:
+        usable = temporal_dims[0]
+    elif temporal_dims:
+        named = [d for d in temporal_dims if d.get("display_name") in question or d.get("name") in question]
+        usable = named[0] if len(named) == 1 else None
+    if usable is None:
+        return None
+    column = usable.get("column")
+    # 与 execute_aggregation 消费段同校验：表前缀列、简单列引用
+    if not isinstance(column, str) or "." not in column or "(" in column or " " in column.strip():
+        return None
+    return [
+        {"column": column, "op": ">=", "value": temporal["start"]},
+        {"column": column, "op": "<", "value": temporal["end_exclusive"]},
+    ]
+
+
+def _apply_temporal_filters(plan: "CrossQueryPlan", models: dict[str, dict]) -> list[str]:
+    """把问题的时间限定注入每个 step（fail-closed）。
+
+    问题含时间表述时，每个参与 step 都必须能落时间谓词——任一库落不了，
+    合并结果就是错的时间口径（部分全时段 + 部分窗口期），必须整体拒绝。
+    返回 blocker 列表（空 = 全部注入成功）。
+    """
+    from src.temporal_parse import has_temporal_expression, parse_temporal_range
+
+    question = plan.question or ""
+    if not has_temporal_expression(question):
+        return []
+    if parse_temporal_range(question) is None:
+        # 时间表述歧义（裸月份/多段混合）：无法可靠落约束，拒绝执行并提示澄清
+        return ["时间表述歧义，无法确定统一时间窗口；请明确时间范围（如：最近30天 / 2026-01-01 至 2026-01-31）"]
+    blockers: list[str] = []
+    for step in plan.steps:
+        filters = _temporal_filters_for_model(models.get(step.datasource), question)
+        if filters is None:
+            blockers.append(
+                f"{step.datasource} 无法将时间限定落到数据列：需语义模型声明唯一 temporal 维度（列格式 表.列）"
+            )
+            continue
+        step.user_filters = filters
+    return blockers
 
 
 def plan_cross_datasource_query(
@@ -985,6 +1150,7 @@ def execute_cross_query(
     config: dict,
     role: str = "admin",
     user_context: dict | None = None,
+    user_id: int | None = None,
 ) -> dict[str, Any]:
     """跨库组合查询入口（供 web_main 调用）。
 
@@ -1003,8 +1169,14 @@ def execute_cross_query(
     if not plan.is_executable:
         return {"status": "not_executable", "blockers": plan.blockers, "plan": plan}
 
+    # 1.5 问题中的时间限定注入每个 step（fail-closed：任一库落不了时间谓词则整体拒绝，
+    # 避免部分库全时段 + 部分库窗口期的错口径合并；旧版此链路完全丢时间约束）
+    temporal_blockers = _apply_temporal_filters(plan, models)
+    if temporal_blockers:
+        return {"status": "not_executable", "blockers": temporal_blockers, "plan": plan}
+
     # 2. 分库聚合下推
-    executor = MultiDatasourceExecutor(config)
+    executor = MultiDatasourceExecutor(config, user_id=user_id)
     results = executor.execute_plan(plan)
 
     # 3. 应用层合并（Step 2.6：传入 metric_types 拦截不可加指标）
@@ -1039,7 +1211,11 @@ if __name__ == "__main__":
     config = load_config()
     test_question = "各供应商的采购额和销售额"
     print(f"=== 跨库查询测试：'{test_question}' ===\n")
-    result = execute_cross_query(test_question, config)
+    try:
+        result = execute_cross_query(test_question, config)
+    except Exception as exc:  # noqa: BLE001 — 演示脚本：fail-closed（如未登录）时打印原因
+        print(f"拒绝执行: {type(exc).__name__}: {exc}")
+        raise SystemExit(1)
     print(f"状态: {result['status']}")
     if result["status"] == "ok":
         print(f"计划: {result['plan']}")

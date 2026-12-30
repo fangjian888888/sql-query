@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>人员维护 · sql-query</title>
+<style>
+  :root{--bg:#0f141a;--card:#171d24;--line:#2a3542;--text:#e8edf2;--muted:#8b98a5;--accent:#4da3ff;--danger:#ff6b6b;--good:#4ade80}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+  header{padding:14px 22px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px}
+  header h1{font-size:18px;margin:0}
+  header .spacer{flex:1}
+  main{max-width:1100px;margin:20px auto;padding:0 16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px}
+  .card h2{margin:0 0 10px;font-size:16px}
+  .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  input,select{padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:#0d1218;color:var(--text);font-size:14px}
+  button{padding:7px 14px;border:1px solid var(--line);border-radius:6px;background:#232c36;color:var(--text);cursor:pointer;font-size:14px}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.danger{border-color:var(--danger);color:var(--danger)}
+  button:hover{filter:brightness(1.15)}
+  .home-btn{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:6px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600}
+  .home-btn:hover{filter:brightness(1.15)}
+  .muted{color:var(--muted);font-size:13px}
+  .notice{padding:8px 12px;border-radius:6px;margin:10px 0;display:none}
+  .notice.good{display:block;background:rgba(74,222,128,.12);color:var(--good)}
+  .notice.error{display:block;background:rgba(255,107,107,.12);color:var(--danger)}
+  table{width:100%;border-collapse:collapse;margin-top:12px}
+  th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:600}
+  .badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;border:1px solid var(--line)}
+  .badge.active{color:var(--good);border-color:var(--good)}
+  .badge.disabled{color:var(--danger);border-color:var(--danger)}
+  dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:20px;max-width:560px;width:92vw}
+  dialog::backdrop{background:rgba(0,0,0,.6)}
+  dialog label{display:block;margin:10px 0}
+  dialog input, dialog select{width:100%}
+  .scopeRow{display:flex;gap:6px;margin:6px 0}
+  .scopeRow input{flex:1}
+  #loginCard{max-width:420px;margin:60px auto}
+  #loginCard input{width:100%;margin:6px 0}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>👥 人员维护</h1>
+  <span class="muted">sql-query · 仅系统管理员可操作</span>
+  <span class="spacer"></span>
+  <a href="/" class="home-btn" title="返回主检索界面">← 返回主界面</a>
+  <span id="account"></span>
+</header>
+
+<main>
+  <!-- 登录卡片 -->
+  <div class="card" id="loginCard">
+    <h2>登录</h2>
+    <p class="muted">人员维护仅限系统管理员账号登录。</p>
+    <input id="loginUsername" placeholder="用户名" autocomplete="username">
+    <input id="loginPassword" placeholder="密码" type="password" autocomplete="current-password">
+    <button class="primary" id="loginBtn">登录</button>
+    <div class="notice" id="loginNotice"></div>
+  </div>
+
+  <!-- 主界面 -->
+  <div id="panel" class="hidden">
+    <div class="card">
+      <h2>新建用户</h2>
+      <div class="row">
+        <input id="newUsername" placeholder="用户名">
+        <input id="newPassword" placeholder="初始密码（≥8 位）" type="password">
+        <select id="newRole">
+          <option value="business">business（仅授权范围）</option>
+          <option value="management">management（全部数据）</option>
+          <option value="admin">admin（全部数据 + 后台管理）</option>
+        </select>
+        <button class="primary" id="createUserBtn">创建用户</button>
+      </div>
+      <p class="muted">新用户首次登录需修改初始密码。business 角色需在编辑中设置授权范围（门店/大区），否则无法查询。</p>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">用户列表</h2>
+        <button id="reloadBtn">刷新</button>
+      </div>
+      <div class="notice" id="notice"></div>
+      <table>
+        <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>授权范围</th><th>操作</th></tr></thead>
+        <tbody id="userRows"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<!-- 编辑对话框 -->
+<dialog id="userEditor">
+  <h2 id="editorTitle">编辑用户</h2>
+  <form id="editForm" autocomplete="off">
+    <label>用户名<input id="editUsername" readonly></label>
+    <label>角色
+      <select id="editRole">
+        <option value="business">business（仅授权范围）</option>
+        <option value="management">management（全部数据）</option>
+        <option value="admin">admin（全部数据 + 后台管理）</option>
+      </select>
+    </label>
+    <label>状态
+      <select id="editStatus">
+        <option value="active">启用</option>
+        <option value="disabled">禁用</option>
+      </select>
+    </label>
+    <label>重置密码（留空不改）<input id="editPassword" type="password" placeholder="新密码（≥8 位）"></label>
+    <h3>授权范围</h3>
+    <div id="scopeRows"></div>
+    <button type="button" id="addScopeBtn">+ 添加授权范围</button>
+    <div class="row" style="margin-top:14px;justify-content:flex-end">
+      <button type="button" id="cancelBtn">取消</button>
+      <button type="button" class="primary" id="saveBtn">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let csrf = '';
+let editingUser = null;
+
+function notify(text, type) {
+  const box = $('notice');
+  box.textContent = text;
+  box.className = 'notice ' + (type || '');
+  if (text) box.style.display = 'block';
+}
+function loginNotify(text, type) {
+  const box = $('loginNotice');
+  box.textContent = text;
+  box.className = 'notice ' + (type || '');
+  if (text) box.style.display = 'block';
+}
+async function api(url, method = 'GET', body) {
+  const headers = {};
+  if (method !== 'GET' && url !== '/auth/login') {
+    if (!csrf) throw Error('缺少安全令牌，请重新登录。');
+    headers['X-CSRF-Token'] = csrf;
+  }
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const resp = await fetch(url, {method, headers, body: JSON.stringify(body), credentials: 'same-origin', cache: 'no-store'});
+  const text = await resp.text();
+  let data = {};
+  try { if (text) data = JSON.parse(text); } catch { throw Error(`服务返回异常（HTTP ${resp.status}）`); }
+  if (!resp.ok) throw Error(data.detail || data.message || `操作失败（HTTP ${resp.status}）`);
+  return data;
+}
+
+async function doLogin() {
+  try {
+    const data = await api('/auth/login', 'POST', {
+      username: $('loginUsername').value.trim(),
+      password: $('loginPassword').value,
+    });
+    csrf = data.csrf_token;
+    if (data.must_change_password) {
+      loginNotify('首次登录需修改初始密码，请先到管理后台修改密码后再使用人员维护。', 'error');
+      return;
+    }
+    const me = await api('/auth/me');
+    if (me.role !== 'admin') {
+      loginNotify('仅系统管理员可访问人员维护界面。', 'error');
+      csrf = '';
+      return;
+    }
+    $('account').textContent = me.username;
+    $('loginCard').classList.add('hidden');
+    $('panel').classList.remove('hidden');
+    await loadUsers();
+  } catch (e) {
+    loginNotify(e.message, 'error');
+  }
+}
+
+async function loadUsers() {
+  try {
+    const users = await api('/admin/users');
+    const tbody = $('userRows');
+    tbody.innerHTML = '';
+    for (const u of users) {
+      const scopes = await api(`/admin/users/${u.id}/scopes`).catch(() => []);
+      const scopeText = scopes.length
+        ? scopes.map(x => `${x.scope_type === 'store' ? '门店' : '大区'}:${x.scope_value}`).join('，')
+        : '<span class="muted">（无授权范围）</span>';
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td><b>${u.username}</b></td><td>${u.role}</td>
+        <td><span class="badge ${u.status}">${u.status}</span></td><td>${scopeText}</td><td></td>`;
+      const cell = tr.children[4];
+      const mk = (label, fn, cls) => {
+        const b = document.createElement('button');
+        b.textContent = label; if (cls) b.className = cls;
+        b.onclick = fn; cell.appendChild(b);
+      };
+      mk('编辑', () => openEditor(u));
+      mk('解锁', async () => { try { await api(`/admin/users/${u.id}/unlock`, 'POST'); notify('已解锁', 'good'); } catch (e) { notify(e.message, 'error'); } });
+      mk('删除', async () => {
+        if (confirm(`确定删除用户 ${u.username}？`)) {
+          try { await api(`/admin/users/${u.id}`, 'DELETE'); await loadUsers(); notify('已删除', 'good'); }
+          catch (e) { notify(e.message, 'error'); }
+        }
+      }, 'danger');
+      tbody.appendChild(tr);
+    }
+  } catch (e) {
+    notify(e.message, 'error');
+  }
+}
+
+function scopeRowHTML(item = {}) {
+  return `<div class="scopeRow">
+    <select class="scopeType">
+      <option value="store" ${item.scope_type === 'store' ? 'selected' : ''}>门店</option>
+      <option value="region" ${item.scope_type === 'region' ? 'selected' : ''}>大区</option>
+    </select>
+    <input class="scopeValue" placeholder="门店 ID 或大区名" value="${item.scope_value || ''}">
+    <button type="button" class="scopeRemove">删除</button>
+  </div>`;
+}
+function renderScopeRows(items) {
+  $('scopeRows').innerHTML = items.map(scopeRowHTML).join('');
+  $('scopeRows').querySelectorAll('.scopeRemove').forEach(b => b.onclick = () => b.closest('.scopeRow').remove());
+}
+async function openEditor(user) {
+  editingUser = user;
+  $('editUsername').value = user.username;
+  $('editRole').value = user.role;
+  $('editStatus').value = user.status;
+  $('editPassword').value = '';
+  $('editorTitle').textContent = `编辑用户 ${user.username}`;
+  const scopes = await api(`/admin/users/${user.id}/scopes`);
+  renderScopeRows(scopes);
+  $('userEditor').showModal();
+}
+
+$('loginBtn').onclick = doLogin;
+$('loginPassword').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+$('reloadBtn').onclick = loadUsers;
+$('createUserBtn').onclick = async () => {
+  try {
+    await api('/admin/users', 'POST', {
+      username: $('newUsername').value.trim(),
+      password: $('newPassword').value,
+      role: $('newRole').value,
+    });
+    $('newUsername').value = ''; $('newPassword').value = '';
+    notify('用户已创建', 'good');
+    await loadUsers();
+  } catch (e) { notify(e.message, 'error'); }
+};
+$('addScopeBtn').onclick = () => {
+  const div = document.createElement('div');
+  div.innerHTML = scopeRowHTML();
+  div.querySelector('.scopeRemove').onclick = () => div.remove();
+  $('scopeRows').appendChild(div);
+};
+$('cancelBtn').onclick = () => $('userEditor').close();
+$('saveBtn').onclick = async () => {
+  try {
+    const id = editingUser.id;
+    await api(`/admin/users/${id}`, 'PATCH', {role: $('editRole').value});
+    await api(`/admin/users/${id}`, 'PATCH', {status: $('editStatus').value});
+    const pw = $('editPassword').value.trim();
+    if (pw) await api(`/admin/users/${id}/reset-password`, 'POST', {password: pw});
+    const scopes = [...$('scopeRows').querySelectorAll('.scopeRow')].map(r => ({
+      scope_type: r.querySelector('.scopeType').value,
+      scope_value: r.querySelector('.scopeValue').value.trim(),
+    })).filter(x => x.scope_value);
+    await api(`/admin/users/${id}/scopes`, 'PUT', {scopes});
+    $('userEditor').close();
+    notify('已保存', 'good');
+    await loadUsers();
+  } catch (e) { notify(e.message, 'error'); }
+};
+
+// 页面加载时尝试恢复登录态
+(async () => {
+  try {
+    const me = await api('/auth/me');
+    if (me.authenticated && me.role === 'admin' && me.csrf_token) {
+      csrf = me.csrf_token;
+      $('account').textContent = me.username;
+      $('loginCard').classList.add('hidden');
+      $('panel').classList.remove('hidden');
+      await loadUsers();
+    }
+  } catch {}
+})();
+</script>
+</body>
+</html>

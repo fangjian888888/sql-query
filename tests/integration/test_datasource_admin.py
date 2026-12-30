@@ -2,7 +2,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src import web_main as web
+from src import web_admin, web_main as web
+from src.datasource_registry import DatasourceRegistry
 from src.sql_policy import SQLPolicyError, enforce_row_limit
 
 
@@ -14,10 +15,13 @@ def test_session_boundary(client):
 
 
 def test_config_sources(client, monkeypatch, tmp_path):
-    monkeypatch.setattr(web, '_datasource_registry', web.DatasourceRegistry(tmp_path / 'registry.db'))
+    registry = DatasourceRegistry(tmp_path / 'registry.db')
+    monkeypatch.setattr(web, '_datasource_registry', registry)
+    monkeypatch.setattr(web_admin, '_datasource_registry', registry)
     db = dict(host='db', port=3306, database='practice', user='reader', password='never-echo')
     config = {'database': {**db, 'datasources': {'practice': dict(db)}}}
     monkeypatch.setattr(web, 'load_config', lambda: config)
+    monkeypatch.setattr('src.web_deps.load_config', lambda: config)
     monkeypatch.setattr('src.vector_store.get_table_structure_by_table', lambda cfg: {'orders': 'id int'})
     root = '/admin/datasources'
     response = client.get(root)
@@ -36,8 +40,10 @@ def test_config_sources(client, monkeypatch, tmp_path):
 
 
 def test_external_lifecycle(client, monkeypatch, tmp_path):
-    registry = web.DatasourceRegistry(tmp_path / 'registry.db')
+    registry = DatasourceRegistry(tmp_path / 'registry.db')
     monkeypatch.setattr(web, '_datasource_registry', registry)
+    monkeypatch.setattr(web_admin, '_datasource_registry', registry)
+    monkeypatch.setattr('src.web_deps._datasource_registry', registry)
     monkeypatch.setattr(web, '_audit_store', web.AuditStore(tmp_path / 'audit.db'))
     monkeypatch.setenv('SQL_QUERY_DB_REPORT', 'not-for-output')
     conn = MagicMock()

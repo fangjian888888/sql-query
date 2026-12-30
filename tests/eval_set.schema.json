@@ -3,7 +3,11 @@
   "title": "Evaluation Set Schema",
   "description": "评测集文件结构定义（v2.0）",
   "type": "object",
-  "required": ["version", "questions", "stats"],
+  "required": [
+    "version",
+    "questions",
+    "stats"
+  ],
   "properties": {
     "version": {
       "type": "string",
@@ -15,7 +19,13 @@
       "description": "题目列表",
       "items": {
         "type": "object",
-        "required": ["id", "question", "category", "risk", "difficulty"],
+        "required": [
+          "id",
+          "question",
+          "category",
+          "risk",
+          "difficulty"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -60,18 +70,27 @@
               "negative",
               "cross_db",
               "ambiguous_time",
-              "null_boundary"
+              "null_boundary",
+              "governance"
             ]
           },
           "risk": {
             "type": "string",
             "description": "风险等级",
-            "enum": ["high", "medium", "low"]
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
           },
           "difficulty": {
             "type": "string",
             "description": "难度等级",
-            "enum": ["easy", "medium", "hard"]
+            "enum": [
+              "easy",
+              "medium",
+              "hard"
+            ]
           },
           "explanation": {
             "type": "string",
@@ -84,6 +103,10 @@
           "expected_clarify": {
             "type": "boolean",
             "description": "是否触发澄清（clarification_trigger 类）"
+          },
+          "governance": {
+            "type": "object",
+            "description": "治理类用例的期望行为（type: mask/role_full/row_scope/row_scope_reject/deny_cross_db/allow_current_db/scope_inject）"
           }
         }
       }
@@ -98,7 +121,12 @@
     },
     "stats": {
       "type": "object",
-      "required": ["total", "by_category", "by_difficulty", "by_risk"],
+      "required": [
+        "total",
+        "by_category",
+        "by_difficulty",
+        "by_risk"
+      ],
       "properties": {
         "total": {
           "type": "integer",
@@ -116,18 +144,36 @@
           "type": "object",
           "description": "按难度统计",
           "properties": {
-            "easy": {"type": "integer", "minimum": 0},
-            "medium": {"type": "integer", "minimum": 0},
-            "hard": {"type": "integer", "minimum": 0}
+            "easy": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "medium": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "hard": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         },
         "by_risk": {
           "type": "object",
           "description": "按风险统计",
           "properties": {
-            "high": {"type": "integer", "minimum": 0},
-            "medium": {"type": "integer", "minimum": 0},
-            "low": {"type": "integer", "minimum": 0}
+            "high": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "medium": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "low": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         }
       }

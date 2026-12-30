@@ -133,8 +133,3 @@ class RecordStore:
         self.save_all(kind, items)
         path.rename(path.with_suffix(path.suffix + ".migrated"))
         return len(items)
-
-
-def get_store() -> RecordStore:
-    """模块级共享入口（同库 operations.sqlite3，与 AuditStore 并存）。"""
-    return RecordStore()

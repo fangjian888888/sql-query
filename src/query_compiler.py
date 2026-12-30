@@ -41,15 +41,73 @@ def _display_is_plain_column(column: Any) -> bool:
     )
 
 
-def _fact_cte(index: int, fact: dict[str, Any], keys: list[tuple[str, str]], user_predicates: list[str], time_expr: str | None = None) -> str:
+def _join_chain_to_table(start_table: str, target_table: str, relationships: list[dict], datasource: str | None) -> list[str] | None:
+    """BFS 找从 start_table 到 target_table 的关系链，返回 JOIN 子句列表。"""
+    if start_table == target_table:
+        return []
+    adjacency: dict[str, list[tuple[str, str, str]]] = {}
+    for rel in relationships:
+        if rel.get("datasource") not in (None, datasource):
+            continue
+        frm, to = rel.get("from"), rel.get("to")
+        if not frm or not to or "." not in frm or "." not in to:
+            continue
+        ft, fc = frm.split(".", 1)
+        tt, tc = to.split(".", 1)
+        adjacency.setdefault(ft, []).append((tt, fc, tc))
+        adjacency.setdefault(tt, []).append((ft, tc, fc))
+    queue = [(start_table, [])]
+    visited = {start_table}
+    while queue:
+        current, path = queue.pop(0)
+        for nxt, col_a, col_b in adjacency.get(current, []):
+            if nxt in visited:
+                continue
+            new_path = path + [f"JOIN {nxt} ON {current}.{col_a} = {nxt}.{col_b}"]
+            if nxt == target_table:
+                return new_path
+            visited.add(nxt)
+            queue.append((nxt, new_path))
+    return None
+
+
+def _sql_string_literal(value) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _scope_predicate_for_fact(decl: dict[str, str], scope: dict, config: dict | None, datasource: str | None) -> str | None:
+    """按 scope_columns 声明生成范围谓词（字符串形式，供 CTE WHERE 使用）。"""
+    from src.user_scopes import expand_regions_to_stores
+
+    parts = []
+    if decl.get("region") and scope.get("regions"):
+        vals = ", ".join(_sql_string_literal(v) for v in scope["regions"])
+        parts.append(f"{decl['region']} IN ({vals})")
+    if decl.get("store"):
+        values = list(scope.get("stores") or [])
+        if scope.get("regions"):
+            values += expand_regions_to_stores(scope["regions"], config or {}, datasource)
+        if values:
+            vals = ", ".join(_sql_string_literal(v) for v in sorted(set(values)))
+            parts.append(f"{decl['store']} IN ({vals})")
+    if not parts:
+        return None
+    return "(" + " OR ".join(f"({p})" for p in parts) + ")"
+
+
+def _fact_cte(index: int, fact: dict[str, Any], keys: list[tuple[str, str]], user_predicates: list[str], time_expr: str | None = None, scope_joins: list[str] | None = None, scope_predicate: str | None = None) -> str:
     select_parts = [f"{column} AS `{dimension}_key`" for dimension, column in keys]
     if time_expr:
         # 文章启示吸收 Phase 1：时间粒度聚合（time_dim_expr 展开，如 DATE_FORMAT(order_date,'%Y-%m')）。
         select_parts.append(f"{time_expr} AS `{_TIME_KEY_ALIAS}`")
     select_parts.append(f"{fact['expression']} AS `{fact['metric']}`")
     sql = f"SELECT {', '.join(select_parts)} FROM {fact['fact_table']}"
+    if scope_joins:
+        sql += " " + " ".join(scope_joins)
     conditions = [f"({condition})" for condition in (fact.get("default_filters") or [])]
     conditions.extend(f"({predicate})" for predicate in user_predicates)
+    if scope_predicate:
+        conditions.append(scope_predicate)
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
     group_cols = [column for _, column in keys]
@@ -67,6 +125,7 @@ def compile_recipe(
     config: dict | None = None,
     user_filters: list[dict[str, Any]] | None = None,
     approval_check: Callable[[str, str], bool] | None = None,
+    scope: dict | None = None,
 ) -> dict[str, Any]:
     """Compile a blocker-free recipe into policy-checked SQL; refuse otherwise.
 
@@ -184,7 +243,41 @@ def compile_recipe(
     # Build one CTE per fact.
     ctes = []
     for index, fact in enumerate(facts):
-        ctes.append(_fact_cte(index, fact, fact_keys[index], fact_predicates[index], time_expr=time_expr))
+        scope_joins: list[str] = []
+        scope_predicate: str | None = None
+        if scope is not None:
+            from src.semantic_model import fact_scope_columns
+
+            decl = fact_scope_columns(model, fact.get("fact_table", ""))
+            if not decl:
+                return _refuse(
+                    "scope_columns_missing",
+                    f"事实表 {fact.get('fact_table')} 未声明 scope_columns，拒绝为 business 角色编译。",
+                    fact_table=fact.get("fact_table"),
+                )
+            scope_predicate = _scope_predicate_for_fact(decl, scope, config, datasource)
+            if scope_predicate is None:
+                return _refuse(
+                    "scope_unresolvable",
+                    f"事实表 {fact.get('fact_table')} 的范围无法解析，拒绝为 business 角色编译。",
+                    fact_table=fact.get("fact_table"),
+                )
+            # 范围列在维度表上时，需要 JOIN 链到达该表。
+            for col in decl.values():
+                col_table = col.split(".", 1)[0]
+                if col_table != fact.get("fact_table"):
+                    chain = _join_chain_to_table(fact["fact_table"], col_table, relationships, datasource)
+                    if chain is None:
+                        return _refuse(
+                            "scope_join_unreachable",
+                            f"事实表 {fact.get('fact_table')} 无法经关系到达范围列 {col}，拒绝编译。",
+                            fact_table=fact.get("fact_table"),
+                        )
+                    for clause in chain:
+                        if clause not in scope_joins:
+                            scope_joins.append(clause)
+        ctes.append(_fact_cte(index, fact, fact_keys[index], fact_predicates[index], time_expr=time_expr,
+                              scope_joins=scope_joins, scope_predicate=scope_predicate))
 
     base_index = 0
     base_alias = "t0"

@@ -1,19 +1,19 @@
 {
-  "created_at": "2026-12-29T05:43:43.825150+00:00",
+  "created_at": "2026-12-30T02:12:36.840685+00:00",
   "versions": {
     "semantic_model": "1.1.0",
     "sql_policy": "readonly-v1",
     "eval_set": "eval_set.json",
     "eval_version": "v2"
   },
-  "total": 200,
-  "correct": 185,
-  "accuracy": 0.925,
+  "total": 310,
+  "correct": 252,
+  "accuracy": 0.8129,
   "categories": {
     "simple_aggregation": {
       "total": 11,
-      "correct": 10,
-      "accuracy": 0.9091
+      "correct": 11,
+      "accuracy": 1.0
     },
     "time_series": {
       "total": 10,
@@ -22,8 +22,8 @@
     },
     "join_aggregation": {
       "total": 7,
-      "correct": 6,
-      "accuracy": 0.8571
+      "correct": 5,
+      "accuracy": 0.7143
     },
     "group_distribution": {
       "total": 3,
@@ -122,8 +122,8 @@
     },
     "chart_recommendation": {
       "total": 20,
-      "correct": 16,
-      "accuracy": 0.8
+      "correct": 20,
+      "accuracy": 1.0
     },
     "followup_understanding": {
       "total": 13,
@@ -134,6 +134,11 @@
       "total": 58,
       "correct": 58,
       "accuracy": 1.0
+    },
+    "bird": {
+      "total": 110,
+      "correct": 63,
+      "accuracy": 0.5727
     }
   },
   "details": [
@@ -149,14 +154,14 @@
       "question": "每个月的订单数",
       "category": "time_series",
       "correct": true,
-      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count\nFROM orders\nGROUP BY month\nORDER BY month"
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count FROM orders GROUP BY month ORDER BY month"
     },
     {
       "id": "eval-003",
       "question": "各门店的销售额",
       "category": "join_aggregation",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC"
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC"
     },
     {
       "id": "eval-004",
@@ -170,21 +175,21 @@
       "question": "销售额最高的前10个客户",
       "category": "join_limit",
       "correct": true,
-      "generated_sql": "SELECT c.name AS customer_name, SUM(o.pay_amount) AS sales_amount\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nWHERE o.status = 2\nGROUP BY c.customer_id, c.name\nORDER BY sales_amount DESC\nLIMIT 10;"
+      "generated_sql": "SELECT c.name AS customer_name, SUM(o.pay_amount) AS sales_amount FROM orders o JOIN customers c ON o.customer_id = c.customer_id WHERE o.status = 2 GROUP BY c.customer_id, c.name ORDER BY sales_amount DESC LIMIT 10"
     },
     {
       "id": "eval-006",
       "question": "各品类的销售额",
       "category": "multi_join",
       "correct": true,
-      "generated_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\nGROUP BY p.category\nORDER BY sales_amount DESC"
+      "generated_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC"
     },
     {
       "id": "eval-007",
       "question": "各大区的订单数",
       "category": "join_group",
       "correct": true,
-      "generated_sql": "SELECT s.region, COUNT(*) AS order_count\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nGROUP BY s.region\nORDER BY order_count DESC"
+      "generated_sql": "SELECT s.region, COUNT(*) AS order_count FROM orders o JOIN stores s ON o.store_id = s.store_id GROUP BY s.region ORDER BY order_count DESC"
     },
     {
       "id": "eval-008",
@@ -254,21 +259,21 @@
       "question": "各城市的销售额",
       "category": "join_aggregation",
       "correct": true,
-      "generated_sql": "SELECT s.city, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.city\nORDER BY sales_amount DESC"
+      "generated_sql": "SELECT s.city, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.city ORDER BY sales_amount DESC"
     },
     {
       "id": "eval-018",
       "question": "销售额最高的前5个门店",
       "category": "join_limit",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC\nLIMIT 5"
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC LIMIT 5"
     },
     {
       "id": "eval-019",
       "question": "销售额最低的5个门店",
       "category": "join_limit",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name\nORDER BY sales_amount ASC\nLIMIT 5"
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount ASC LIMIT 5"
     },
     {
       "id": "eval-020",
@@ -289,21 +294,21 @@
       "question": "本月的销售额",
       "category": "time_filter",
       "correct": true,
-      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= '2026-12-01'\n  AND order_date < '2027-01-01'"
+      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m')"
     },
     {
       "id": "eval-023",
       "question": "上个月的订单数",
       "category": "time_filter",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM orders\nWHERE status = 2\n  AND order_date >= '2026-11-01'\n  AND order_date < '2026-12-01'"
+      "generated_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE status = 2 AND DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 1 MONTH), '%Y-%m')"
     },
     {
       "id": "eval-024",
       "question": "今年的销售额",
       "category": "time_filter",
       "correct": true,
-      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= '2026-01-01'\n  AND order_date < '2026-12-29'"
+      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE())"
     },
     {
       "id": "eval-025",
@@ -317,98 +322,98 @@
       "question": "各门店的平均订单金额",
       "category": "join_aggregation",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, AVG(o.pay_amount) AS avg_order_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name\nORDER BY avg_order_amount DESC"
+      "generated_sql": "SELECT s.name AS store_name, AVG(o.pay_amount) AS avg_order_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY avg_order_amount DESC"
     },
     {
       "id": "eval-027",
       "question": "各大区的销售额排名",
       "category": "join_group",
       "correct": true,
-      "generated_sql": "SELECT s.region, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.region\nORDER BY sales_amount DESC"
+      "generated_sql": "SELECT s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.region ORDER BY sales_amount DESC"
     },
     {
       "id": "eval-028",
       "question": "销售额最高的前10个商品",
       "category": "multi_join",
       "correct": true,
-      "generated_sql": "SELECT p.name AS product_name, SUM(oi.quantity * oi.unit_price) AS sales_amount\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\nGROUP BY p.product_id, p.name\nORDER BY sales_amount DESC\nLIMIT 10;"
+      "generated_sql": "SELECT p.name AS product_name, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.name ORDER BY sales_amount DESC LIMIT 10"
     },
     {
       "id": "eval-029",
       "question": "各性别的订单数",
       "category": "join_group",
       "correct": true,
-      "generated_sql": "SELECT c.gender, COUNT(*) AS order_count\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nGROUP BY c.gender\nORDER BY c.gender"
+      "generated_sql": "SELECT c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.gender ORDER BY c.gender"
     },
     {
       "id": "eval-030",
       "question": "各品类每个月的销售额",
       "category": "multi_join",
       "correct": true,
-      "generated_sql": "SELECT p.category, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(oi.quantity * oi.unit_price) AS sales_amount\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\nGROUP BY p.category, month\nORDER BY p.category, month"
+      "generated_sql": "SELECT p.category, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category, month ORDER BY p.category, month"
     },
     {
       "id": "eval-031",
       "question": "本季度的销售额是多少",
       "category": "time_filter",
       "correct": true,
-      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= '2026-10-01'\n  AND order_date < '2027-01-01'"
+      "generated_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2 AND order_date >= MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH AND order_date < MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL QUARTER(CURDATE()) * 3 MONTH"
     },
     {
       "id": "eval-032",
       "question": "上季度的订单数是多少",
       "category": "time_filter",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM orders\nWHERE order_date >= '2026-07-01'\n  AND order_date < '2026-10-01'"
+      "generated_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE QUARTER(order_date) = QUARTER(DATE_SUB(CURDATE(), INTERVAL 3 MONTH)) AND YEAR(order_date) = YEAR(DATE_SUB(CURDATE(), INTERVAL 3 MONTH))"
     },
     {
       "id": "eval-033",
       "question": "最近7天的销售额是多少",
       "category": "time_filter",
       "correct": true,
-      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= '2026-12-22'\n  AND order_date < '2026-12-29'"
+      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)"
     },
     {
       "id": "eval-034",
       "question": "各品类各大区的销售额",
       "category": "multi_join",
       "correct": true,
-      "generated_sql": "SELECT p.category, s.region, SUM(oi.quantity * oi.unit_price) AS sales_amount\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nJOIN stores s ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY p.category, s.region\nORDER BY p.category, s.region"
+      "generated_sql": "SELECT p.category, s.region, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id JOIN stores s ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY p.category, s.region ORDER BY p.category, s.region"
     },
     {
       "id": "eval-035",
       "question": "各城市各性别的订单数",
       "category": "join_group",
       "correct": true,
-      "generated_sql": "SELECT c.city, c.gender, COUNT(*) AS order_count\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nGROUP BY c.city, c.gender\nORDER BY c.city, c.gender"
+      "generated_sql": "SELECT c.city, c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.city, c.gender ORDER BY c.city, c.gender"
     },
     {
       "id": "eval-036",
       "question": "销售额高于平均水平的门店有哪些",
       "category": "subquery_having",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name\nHAVING SUM(o.pay_amount) > (\n    SELECT AVG(store_sales)\n    FROM (\n        SELECT SUM(pay_amount) AS store_sales\n        FROM orders\n        WHERE status = 2\n        GROUP BY store_id\n    ) t\n)\nORDER BY sales_amount DESC"
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name HAVING SUM(o.pay_amount) > (SELECT AVG(store_sales) FROM (SELECT SUM(pay_amount) AS store_sales FROM orders WHERE status = 2 GROUP BY store_id) t)"
     },
     {
       "id": "eval-037",
       "question": "销售额超过10万的品类有哪些",
       "category": "having",
       "correct": true,
-      "generated_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\nGROUP BY p.category\nHAVING SUM(oi.quantity * oi.unit_price) > 100000\nORDER BY sales_amount DESC"
+      "generated_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category HAVING SUM(oi.quantity * oi.unit_price) > 100000"
     },
     {
       "id": "eval-038",
       "question": "销售额最高的前3个品类",
       "category": "multi_join_limit",
       "correct": true,
-      "generated_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\nGROUP BY p.category\nORDER BY sales_amount DESC\nLIMIT 3"
+      "generated_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC LIMIT 3"
     },
     {
       "id": "eval-039",
       "question": "销售额最低的3个门店",
       "category": "join_limit",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.name\nORDER BY sales_amount ASC\nLIMIT 3"
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount ASC LIMIT 3"
     },
     {
       "id": "eval-040",
@@ -422,84 +427,84 @@
       "question": "每周的销售额",
       "category": "time_series",
       "correct": true,
-      "generated_sql": "SELECT DATE_FORMAT(order_date, '%x-W%v') AS week, SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\nGROUP BY week\nORDER BY week"
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%x-W%v') AS week, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY week ORDER BY week"
     },
     {
       "id": "eval-042",
       "question": "订单数超过10笔的客户有哪些",
       "category": "having",
       "correct": true,
-      "generated_sql": "SELECT c.name AS customer_name, COUNT(o.order_id) AS order_count FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id, c.name HAVING COUNT(o.order_id) > 10"
+      "generated_sql": "SELECT c.name AS customer_name, COUNT(o.order_id) AS order_count FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id, c.name HAVING order_count > 10"
     },
     {
       "id": "eval-043",
       "question": "总销售额、总订单数、平均订单金额分别是多少",
       "category": "multi_aggregation",
       "correct": true,
-      "generated_sql": "SELECT (SELECT SUM(pay_amount) FROM orders WHERE status = 2) AS total_sales,\n       (SELECT COUNT(*) FROM orders) AS total_orders,\n       (SELECT AVG(pay_amount) FROM orders WHERE status = 2) AS avg_order_amount"
+      "generated_sql": "SELECT (SELECT SUM(pay_amount) FROM orders WHERE status = 2) AS total_sales, (SELECT COUNT(*) FROM orders) AS total_orders, (SELECT AVG(pay_amount) FROM orders WHERE status = 2) AS avg_order_amount"
     },
     {
       "id": "eval-044",
       "question": "各门店每个月的销售额",
       "category": "join_time_series",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.name, month\nORDER BY s.name, month"
+      "generated_sql": "SELECT s.name AS store_name, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name, month ORDER BY s.name, month"
     },
     {
       "id": "eval-045",
       "question": "各品类的平均订单金额",
       "category": "multi_join_aggregation",
       "correct": true,
-      "generated_sql": "SELECT p.category, AVG(o.pay_amount) AS avg_order_amount\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\nGROUP BY p.category\nORDER BY avg_order_amount DESC"
+      "generated_sql": "SELECT p.category, AVG(o.pay_amount) AS avg_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY avg_amount DESC"
     },
     {
       "id": "eval-046",
       "question": "下单最多的前5个客户",
       "category": "join_limit",
       "correct": true,
-      "generated_sql": "SELECT c.name AS customer_name, COUNT(*) AS order_count\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nGROUP BY c.customer_id, c.name\nORDER BY order_count DESC\nLIMIT 5"
+      "generated_sql": "SELECT c.name AS customer_name, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.customer_id, c.name ORDER BY order_count DESC LIMIT 5"
     },
     {
       "id": "eval-047",
       "question": "各门店的退款总额",
       "category": "join_left",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount\nFROM stores s\nLEFT JOIN orders o ON s.store_id = o.store_id\nLEFT JOIN refunds r ON o.order_id = r.order_id\nGROUP BY s.store_id, s.name\nORDER BY total_refund_amount DESC"
+      "generated_sql": "SELECT s.name AS store_name, COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount FROM stores s LEFT JOIN orders o ON s.store_id = o.store_id LEFT JOIN refunds r ON o.order_id = r.order_id GROUP BY s.store_id, s.name ORDER BY total_refund_amount DESC"
     },
     {
       "id": "eval-048",
       "question": "今年各个月的销售额",
       "category": "time_filter_aggregation",
       "correct": true,
-      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= '2026-01-01'\n  AND order_date < '2026-12-29'\nGROUP BY month\nORDER BY month"
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE()) GROUP BY month ORDER BY month"
     },
     {
       "id": "eval-049",
       "question": "各品类的订单数",
       "category": "multi_join_count",
       "correct": true,
-      "generated_sql": "SELECT p.category, COUNT(DISTINCT o.order_id) AS order_count\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nGROUP BY p.category\nORDER BY order_count DESC"
+      "generated_sql": "SELECT p.category, COUNT(DISTINCT o.order_id) AS order_count FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id GROUP BY p.category ORDER BY order_count DESC"
     },
     {
       "id": "eval-050",
       "question": "销售额最高的门店是哪个大区的",
       "category": "join_limit",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, s.region, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name, s.region\nORDER BY sales_amount DESC\nLIMIT 1"
+      "generated_sql": "SELECT s.name AS store_name, s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.store_id, s.name, s.region ORDER BY sales_amount DESC LIMIT 1"
     },
     {
       "id": "ts-001",
       "question": "每个分区的月度销售额是多少？",
       "category": "time_series",
       "correct": true,
-      "generated_sql": "SELECT s.region AS region,\n       DATE_FORMAT(o.order_date, '%Y-%m') AS stat_month,\n       SUM(o.pay_amount) AS sales_amount\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.region, DATE_FORMAT(o.order_date, '%Y-%m')\nORDER BY stat_month, s.region"
+      "generated_sql": "SELECT s.region AS region,\n       DATE_FORMAT(o.order_date, '%Y-%m') AS stat_month,\n       SUM(o.pay_amount) AS sales_amount\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.region, DATE_FORMAT(o.order_date, '%Y-%m')\nORDER BY s.region, stat_month"
     },
     {
       "id": "ts-002",
       "question": "每个分区的月度合同额是多少？",
       "category": "time_series",
       "correct": true,
-      "generated_sql": "-- 无法生成：当前 schema 中不存在“合同”相关表或字段（无合同金额、签约日期等列），\n-- 也没有“分区”对应的独立维度（仅有 stores.region 大区）。\n-- 若实际想问的是“各大区按月度的销售额”，可用：\nSELECT s.region AS region,\n       DATE_FORMAT(o.order_date, '%Y-%m') AS stat_month,\n       SUM(o.pay_amount) AS sales_amount\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.region, DATE_FORMAT(o.order_date, '%Y-%m')\nORDER BY s.region, stat_month;"
+      "generated_sql": "SELECT s.region AS region,\n       DATE_FORMAT(o.order_date, '%Y-%m') AS stat_month,\n       SUM(o.pay_amount) AS sales_amount\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.region, DATE_FORMAT(o.order_date, '%Y-%m')\nORDER BY s.region, stat_month"
     },
     {
       "id": "ja-363",
@@ -527,56 +532,56 @@
       "question": "明年销售额是多少",
       "category": "simple_aggregation",
       "correct": true,
-      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= MAKEDATE(YEAR(CURDATE()) + 1, 1)\n  AND order_date < MAKEDATE(YEAR(CURDATE()) + 1, 1) + INTERVAL 1 YEAR"
+      "generated_sql": "SELECT SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= MAKEDATE(YEAR(CURDATE()) + 1, 1)\n  AND order_date < MAKEDATE(YEAR(CURDATE()) + 2, 1)"
     },
     {
       "id": "at-001",
       "question": "最近30天各门店的销售额帮我排个名",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\n  AND o.order_date >= '2026-11-29'\n  AND o.order_date < '2026-12-29'\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC"
+      "generated_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\n  AND o.order_date >= '2026-11-30'\n  AND o.order_date < '2026-12-30'\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC"
     },
     {
       "id": "at-002",
       "question": "今年新注册的会员一共下了多少单？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM customers c\nJOIN orders o ON o.customer_id = c.customer_id\nWHERE c.register_date >= '2026-01-01'\n  AND c.register_date < '2026-12-29'"
+      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nWHERE c.register_date >= '2026-01-01' AND c.register_date < '2026-12-30'"
     },
     {
       "id": "at-003",
       "question": "近三个月差评最多的商品是哪几个？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT p.name AS product_name, COUNT(*) AS bad_review_count\nFROM reviews rv\nJOIN products p ON rv.product_id = p.product_id\nWHERE rv.rating <= 2\n  AND rv.review_date >= '2026-09-01'\n  AND rv.review_date < '2026-12-29'\nGROUP BY p.product_id, p.name\nORDER BY bad_review_count DESC\nLIMIT 10"
+      "generated_sql": "SELECT p.name AS product_name, COUNT(*) AS bad_review_count\nFROM reviews rv\nJOIN products p ON rv.product_id = p.product_id\nWHERE rv.rating <= 2\n  AND rv.status = 1\n  AND rv.review_date >= '2026-09-01'\n  AND rv.review_date < '2026-12-30'\nGROUP BY p.product_id, p.name\nORDER BY bad_review_count DESC"
     },
     {
       "id": "at-004",
       "question": "最近一周物流平均配送时长是多少小时？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT AVG(TIMESTAMPDIFF(MINUTE, l.ship_date, l.delivery_date)) / 60.0 AS avg_delivery_hours\nFROM logistics l\nWHERE l.delivery_date IS NOT NULL\n  AND l.delivery_date >= '2026-12-21'\n  AND l.delivery_date < '2026-12-28';"
+      "generated_sql": "SELECT ROUND(AVG(TIMESTAMPDIFF(MINUTE, ship_date, delivery_date)) / 60, 2) AS avg_delivery_hours\nFROM logistics\nWHERE ship_date >= '2026-12-21'\n  AND ship_date < '2026-12-28'\n  AND delivery_date IS NOT NULL;"
     },
     {
       "id": "at-005",
       "question": "最近半年复购率最高的商品有哪些？",
       "category": "ambiguous_time",
       "correct": false,
-      "generated_sql": "SELECT p.name AS product_name,\n       COUNT(*) AS buyer_count,\n       SUM(CASE WHEN t.buy_cnt > 1 THEN 1 ELSE 0 END) AS repeat_buyer_count,\n       ROUND(SUM(CASE WHEN t.buy_cnt > 1 THEN 1 ELSE 0 END) / COUNT(*) * 100, 2) AS repurchase_rate\nFROM (\n    SELECT oi.product_id,\n           o.customer_id,\n           COUNT(DISTINCT o.order_id) AS buy_cnt\n    FROM order_items oi\n    JOIN orders o ON oi.order_id = o.order_id\n    WHERE o.status = 2\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)\n    GROUP BY oi.product_id, o.customer_id\n) t\nJOIN products p ON t.product_id = p.product_id\nGROUP BY t.product_id, p.name\nHAVING COUNT(*) >= 2\nORDER BY repurchase_rate DESC, buyer_count DESC\nLIMIT 10;"
+      "generated_sql": "SELECT p.name AS product_name,\n       COUNT(*) AS buyer_count,\n       ROUND(SUM(CASE WHEN t.buy_cnt > 1 THEN 1 ELSE 0 END) / COUNT(*) * 100, 2) AS repurchase_rate\nFROM (\n    SELECT oi.product_id,\n           o.customer_id,\n           COUNT(DISTINCT o.order_id) AS buy_cnt\n    FROM order_items oi\n    JOIN orders o ON oi.order_id = o.order_id\n    WHERE o.status = 2\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)\n    GROUP BY oi.product_id, o.customer_id\n) t\nJOIN products p ON t.product_id = p.product_id\nGROUP BY p.product_id, p.name\nHAVING COUNT(*) > 1\nORDER BY repurchase_rate DESC, buyer_count DESC\nLIMIT 10"
     },
     {
       "id": "at-006",
       "question": "近90天没再下单的会员有多少？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS silent_member_count\nFROM customers c\nWHERE c.customer_id IN (\n    SELECT o.customer_id\n    FROM orders o\n    GROUP BY o.customer_id\n    HAVING MAX(o.order_date) < '2026-09-30'\n       AND MIN(o.order_date) < '2026-12-29'\n);"
+      "generated_sql": "SELECT COUNT(*) AS inactive_member_count\nFROM (\n    SELECT customer_id\n    FROM orders\n    GROUP BY customer_id\n    HAVING MAX(order_date) < '2026-10-01'\n       AND MIN(order_date) < '2026-12-30'\n) t"
     },
     {
       "id": "at-007",
       "question": "最近一个月哪个门店的退款率最高？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT s.store_id,\n       s.name AS store_name,\n       COUNT(DISTINCT r.refund_id) / COUNT(DISTINCT o.order_id) AS refund_rate\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nLEFT JOIN refunds r ON o.order_id = r.order_id\nWHERE o.order_date >= '2026-11-01'\n  AND o.order_date < '2026-12-29'\nGROUP BY s.store_id, s.name\nHAVING COUNT(DISTINCT o.order_id) > 0\nORDER BY refund_rate DESC\nLIMIT 1"
+      "generated_sql": "SELECT s.name AS store_name,\n       COUNT(DISTINCT r.refund_id) / COUNT(DISTINCT o.order_id) AS refund_rate\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nLEFT JOIN refunds r ON r.order_id = o.order_id\nWHERE o.order_date >= '2026-11-01' AND o.order_date < '2026-12-30'\nGROUP BY s.store_id, s.name\nORDER BY refund_rate DESC\nLIMIT 1"
     },
     {
       "id": "at-008",
@@ -590,77 +595,77 @@
       "question": "近90天一直没出过单的滞销SKU有多少个？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS slow_moving_sku_count\nFROM products p\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM order_items oi\n    JOIN orders o ON oi.order_id = o.order_id\n    WHERE oi.product_id = p.product_id\n      AND o.order_date >= '2026-09-30'\n      AND o.order_date < '2026-12-29'\n)"
+      "generated_sql": "SELECT COUNT(*) AS unsold_sku_count\nFROM products p\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM order_items oi\n    JOIN orders o ON oi.order_id = o.order_id\n    WHERE oi.product_id = p.product_id\n      AND o.order_date >= '2026-10-01'\n      AND o.order_date < '2026-12-30'\n);"
     },
     {
       "id": "at-010",
       "question": "最近30天哪个类目的退款金额最高？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT p.category AS category,\n       SUM(r.refund_amount) AS total_refund_amount\nFROM refunds r\nJOIN orders o ON r.order_id = o.order_id\nJOIN order_items oi ON o.order_id = oi.order_id\nJOIN products p ON oi.product_id = p.product_id\nWHERE r.refund_date >= '2026-11-29'\n  AND r.refund_date < '2026-12-29'\nGROUP BY p.category\nORDER BY total_refund_amount DESC\nLIMIT 1"
+      "generated_sql": "SELECT p.category AS category, SUM(r.refund_amount) AS total_refund_amount\nFROM refunds r\nJOIN orders o ON r.order_id = o.order_id\nJOIN order_items oi ON oi.order_id = o.order_id\nJOIN products p ON oi.product_id = p.product_id\nWHERE r.refund_date >= '2026-11-30' AND r.refund_date < '2026-12-30'\nGROUP BY p.category\nORDER BY total_refund_amount DESC\nLIMIT 1"
     },
     {
       "id": "at-011",
       "question": "今年以来的订单量按月是怎么变化的？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count\nFROM orders\nWHERE order_date >= '2026-01-01' AND order_date < '2026-12-29'\nGROUP BY month\nORDER BY month"
+      "generated_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count\nFROM orders\nWHERE order_date >= '2026-01-01' AND order_date < '2026-12-30'\nGROUP BY month\nORDER BY month"
     },
     {
       "id": "at-012",
       "question": "最近两周有多少笔订单还没发货？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS unshipped_order_count\nFROM orders o\nLEFT JOIN logistics l ON o.order_id = l.order_id\nWHERE o.order_date >= '2026-12-14'\n  AND o.order_date < '2026-12-28'\n  AND l.logistics_id IS NULL;"
+      "generated_sql": "SELECT COUNT(DISTINCT o.order_id) AS unshipped_order_count\nFROM orders o\nLEFT JOIN logistics l ON o.order_id = l.order_id\nWHERE o.order_date >= '2026-12-14'\n  AND o.order_date < '2026-12-28'\n  AND l.logistics_id IS NULL;"
     },
     {
       "id": "at-013",
       "question": "去年一年哪个城市的会员消费金额最高？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT c.city AS city, SUM(o.pay_amount) AS total_consume_amount\nFROM customers c\nJOIN orders o ON o.customer_id = c.customer_id\nWHERE o.status = 2\n  AND o.order_date >= '2025-01-01'\n  AND o.order_date < '2026-01-01'\nGROUP BY c.city\nORDER BY total_consume_amount DESC\nLIMIT 1"
+      "generated_sql": "SELECT c.city AS customer_city, SUM(o.pay_amount) AS total_consume_amount\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nWHERE o.status = 2\n  AND o.order_date >= '2025-01-01'\n  AND o.order_date < '2026-01-01'\nGROUP BY c.city\nORDER BY total_consume_amount DESC\nLIMIT 1"
     },
     {
       "id": "at-014",
       "question": "最近一周新注册的会员有多少人？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS new_members\nFROM customers\nWHERE register_date >= '2026-12-21'\n  AND register_date < '2026-12-28'"
+      "generated_sql": "SELECT COUNT(DISTINCT customer_id) AS new_member_count\nFROM customers\nWHERE register_date >= '2026-12-21'\n  AND register_date < '2026-12-28'"
     },
     {
       "id": "at-015",
       "question": "近三个月复购次数最多的商品有哪些？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT p.name AS product_name,\n       COUNT(DISTINCT o.order_id) AS repurchase_count\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\n  AND o.order_date >= '2026-09-01'\n  AND o.order_date < '2026-12-29'\nGROUP BY p.product_id, p.name\nHAVING COUNT(DISTINCT o.order_id) > 1\nORDER BY repurchase_count DESC\nLIMIT 10"
+      "generated_sql": "SELECT p.name AS product_name,\n       COUNT(DISTINCT o.order_id) AS repurchase_count\nFROM order_items oi\nJOIN products p ON oi.product_id = p.product_id\nJOIN orders o ON oi.order_id = o.order_id\nWHERE o.status = 2\n  AND o.order_date >= '2026-09-01'\n  AND o.order_date < '2026-12-30'\nGROUP BY p.product_id, p.name\nHAVING COUNT(DISTINCT o.order_id) > 1\nORDER BY repurchase_count DESC"
     },
     {
       "id": "at-016",
       "question": "今年新开的门店有几家？分别在哪些城市？",
       "category": "ambiguous_time",
       "correct": false,
-      "generated_sql": "SELECT city, COUNT(*) AS new_store_count\nFROM stores\nWHERE open_date >= '2026-01-01'\n  AND open_date < '2026-12-29'\nGROUP BY city\nORDER BY new_store_count DESC"
+      "generated_sql": "SELECT s.city,\n       COUNT(*) AS new_store_count,\n       GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR '、') AS store_names\nFROM stores s\nWHERE s.open_date >= '2026-01-01'\n  AND s.open_date < '2026-12-30'\nGROUP BY s.city\nORDER BY new_store_count DESC"
     },
     {
       "id": "at-017",
       "question": "最近30天各支付方式的订单金额占比是多少？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT\n  payment_method,\n  SUM(payment_amount) AS pay_amount,\n  ROUND(\n    SUM(payment_amount) * 100.0 / (\n      SELECT SUM(payment_amount)\n      FROM payments\n      WHERE status = 1\n        AND payment_date >= '2026-11-29'\n        AND payment_date < '2026-12-29'\n    ), 2\n  ) AS amount_ratio_pct\nFROM payments\nWHERE status = 1\n  AND payment_date >= '2026-11-29'\n  AND payment_date < '2026-12-29'\nGROUP BY payment_method\nORDER BY amount_ratio_pct DESC;"
+      "generated_sql": "SELECT\n    pm.payment_method AS payment_method,\n    SUM(o.pay_amount) AS pay_amount,\n    ROUND(\n        SUM(o.pay_amount) * 100.0 / SUM(SUM(o.pay_amount)) OVER (),\n        2\n    ) AS amount_ratio\nFROM orders o\nJOIN payments pm_t ON pm_t.order_id = o.order_id\nJOIN payments pm ON pm.payment_id = pm_t.payment_id\nWHERE o.status = 2\n  AND o.order_date >= '2026-11-30'\n  AND o.order_date < '2026-12-30'\nGROUP BY pm.payment_method\nORDER BY amount_ratio DESC"
     },
     {
       "id": "at-018",
       "question": "过去半年平均配送时长是多少小时？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT ROUND(AVG(TIMESTAMPDIFF(SECOND, l.ship_date, l.delivery_date)) / 3600, 2) AS avg_delivery_hours\nFROM logistics l\nWHERE l.delivery_date IS NOT NULL\n  AND l.ship_date IS NOT NULL\n  AND l.delivery_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH);"
+      "generated_sql": "SELECT ROUND(AVG(TIMESTAMPDIFF(MINUTE, l.ship_date, l.delivery_date)) / 60, 2) AS avg_delivery_hours\nFROM logistics l\nWHERE l.delivery_date IS NOT NULL\n  AND l.delivery_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH);"
     },
     {
       "id": "at-019",
       "question": "最近一个月退款率最高的三家门店是哪几家？",
       "category": "ambiguous_time",
       "correct": true,
-      "generated_sql": "SELECT s.name AS store_name,\n       COUNT(DISTINCT o.order_id) AS order_count,\n       COUNT(r.refund_id) AS refund_count,\n       ROUND(COUNT(r.refund_id) / COUNT(DISTINCT o.order_id), 4) AS refund_rate\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nLEFT JOIN refunds r ON r.order_id = o.order_id\nWHERE o.order_date >= '2026-11-01'\n  AND o.order_date < '2026-12-29'\nGROUP BY s.store_id, s.name\nORDER BY refund_rate DESC\nLIMIT 3"
+      "generated_sql": "SELECT s.store_id,\n       s.name AS store_name,\n       COUNT(DISTINCT r.refund_id) AS refund_order_count,\n       COUNT(DISTINCT o.order_id) AS total_order_count,\n       COUNT(DISTINCT r.refund_id) / COUNT(DISTINCT o.order_id) AS refund_rate\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nLEFT JOIN refunds r ON o.order_id = r.order_id\nWHERE o.order_date >= '2026-11-01'\n  AND o.order_date < '2026-12-30'\nGROUP BY s.store_id, s.name\nHAVING COUNT(DISTINCT r.refund_id) > 0\nORDER BY refund_rate DESC\nLIMIT 3;"
     },
     {
       "id": "at-020",
@@ -680,64 +685,64 @@
       "id": "nb-002",
       "question": "哪些商品的库存已经低于安全库存线了？",
       "category": "null_boundary",
-      "correct": true,
-      "generated_sql": "SELECT p.product_id,\n       p.name AS product_name,\n       i.store_id,\n       i.stock_quantity,\n       i.safety_stock\nFROM inventory i\nJOIN products p ON i.product_id = p.product_id\nWHERE i.stock_quantity < i.safety_stock\nORDER BY i.stock_quantity - i.safety_stock ASC"
+      "correct": false,
+      "generated_sql": "SELECT p.product_id, p.name, p.category, inv.stock_quantity, inv.safety_stock\nFROM products p\nJOIN inventory inv ON p.product_id = inv.product_id\nWHERE inv.stock_quantity < inv.safety_stock\nORDER BY inv.stock_quantity ASC"
     },
     {
       "id": "nb-003",
       "question": "上个月退款金额超过 1 万的订单有几笔？",
       "category": "null_boundary",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM refunds\nWHERE refund_amount > 10000\n  AND refund_date >= '2026-11-01'\n  AND refund_date < '2026-12-01'"
+      "generated_sql": "SELECT COUNT(DISTINCT order_id) AS refund_order_count\nFROM refunds\nWHERE refund_amount > 10000\n  AND refund_date >= '2026-11-01'\n  AND refund_date < '2026-12-01'"
     },
     {
       "id": "nb-004",
       "question": "有多少订单到现在还没生成物流单号？",
       "category": "null_boundary",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS no_tracking_orders\nFROM orders o\nLEFT JOIN logistics l ON o.order_id = l.order_id\nWHERE l.logistics_id IS NULL\n   OR l.tracking_number IS NULL\n   OR l.tracking_number = '';"
+      "generated_sql": "SELECT COUNT(*) AS orders_without_tracking_number\nFROM orders o\nLEFT JOIN logistics l ON o.order_id = o.order_id\nWHERE l.logistics_id IS NULL OR l.tracking_number IS NULL;"
     },
     {
       "id": "nb-005",
       "question": "有多少客户注册之后一单都没下过？",
       "category": "null_boundary",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS no_order_customer_count\nFROM customers c\nLEFT JOIN orders o ON c.customer_id = o.customer_id\nWHERE o.order_id IS NULL"
+      "generated_sql": "SELECT COUNT(*) AS customer_count\nFROM customers c\nLEFT JOIN orders o ON c.customer_id = o.customer_id\nWHERE o.order_id IS NULL"
     },
     {
       "id": "nb-006",
       "question": "哪些门店最近 30 天一单都没出？",
       "category": "null_boundary",
-      "correct": true,
-      "generated_sql": "SELECT s.store_id, s.name AS store_name\nFROM stores s\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.store_id = s.store_id\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\n)\nGROUP BY s.store_id, s.name\nORDER BY s.store_id;"
+      "correct": false,
+      "generated_sql": "SELECT s.name AS store_name\nFROM stores s\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.store_id = s.store_id\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\n)"
     },
     {
       "id": "nb-007",
       "question": "实付金额在 100 到 500 之间的订单有多少笔？",
       "category": "null_boundary",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE pay_amount BETWEEN 100 AND 500"
+      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM orders\nWHERE pay_amount BETWEEN 100 AND 500;"
     },
     {
       "id": "nb-008",
       "question": "有多少买家下单之后一直没写过评价？",
       "category": "null_boundary",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS buyers_without_review\nFROM customers c\nWHERE EXISTS (\n        SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id\n      )\n  AND NOT EXISTS (\n        SELECT 1 FROM reviews r WHERE r.customer_id = c.customer_id\n      )"
+      "generated_sql": "SELECT COUNT(DISTINCT o.customer_id) AS no_review_buyer_count\nFROM orders o\nWHERE o.customer_id NOT IN (\n    SELECT r.customer_id FROM reviews r WHERE r.customer_id IS NOT NULL\n)"
     },
     {
       "id": "nb-009",
       "question": "有几个商品现在的库存正好是 0？",
       "category": "null_boundary",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS zero_stock_product_count\nFROM inventory\nWHERE stock_quantity = 0"
+      "generated_sql": "SELECT COUNT(*) AS zero_stock_product_count FROM inventory WHERE stock_quantity = 0"
     },
     {
       "id": "nb-010",
       "question": "有多少笔订单完全没打折，优惠金额算下来是 0 元？",
       "category": "null_boundary",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS undiscounted_order_count\nFROM orders\nWHERE discount_amount = 0;"
+      "generated_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE discount_amount = 0"
     },
     {
       "id": "nb-011",
@@ -751,21 +756,21 @@
       "question": "有多少门店的库存总金额是 0，等于一件货都没压着？",
       "category": "null_boundary",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS store_count\nFROM stores s\nWHERE COALESCE((\n    SELECT SUM(inv.stock_quantity * p.price)\n    FROM inventory inv\n    JOIN products p ON p.product_id = inv.product_id\n    WHERE inv.store_id = s.store_id\n), 0) = 0"
+      "generated_sql": "SELECT COUNT(*) AS zero_stock_value_store_count\nFROM (\n    SELECT inv.store_id,\n           SUM(inv.stock_quantity * p.price) AS stock_value\n    FROM inventory inv\n    JOIN products p ON p.product_id = inv.product_id\n    GROUP BY inv.store_id\n    HAVING SUM(inv.stock_quantity * p.price) = 0\n) t"
     },
     {
       "id": "nb-013",
       "question": "有多少订单发货都超过 15 天了还没确认收货？",
       "category": "null_boundary",
-      "correct": false,
-      "generated_sql": "SELECT COUNT(*) AS pending_delivery_overdue_orders\nFROM logistics l\nWHERE l.ship_date < DATE_SUB(NOW(), INTERVAL 15 DAY)\n  AND l.status <> 3;"
+      "correct": true,
+      "generated_sql": "SELECT COUNT(DISTINCT l.order_id) AS overdue_undelivered_orders\nFROM logistics l\nWHERE l.ship_date IS NOT NULL\n  AND l.delivery_date IS NULL\n  AND DATEDIFF(CURDATE(), l.ship_date) > 15"
     },
     {
       "id": "nb-014",
       "question": "帮我查下有多少笔订单的金额超过 1 万元，这种大额订单占比高不高？",
       "category": "null_boundary",
       "correct": false,
-      "generated_sql": "SELECT\n  COUNT(*) AS total_orders,\n  SUM(CASE WHEN pay_amount > 10000 THEN 1 ELSE 0 END) AS large_order_count,\n  ROUND(SUM(CASE WHEN pay_amount > 10000 THEN 1 ELSE 0 END) / COUNT(*) * 100, 2) AS large_order_ratio_pct\nFROM orders;"
+      "generated_sql": "SELECT\n  COUNT(*) AS total_order_count,\n  SUM(CASE WHEN pay_amount > 10000 THEN 1 ELSE 0 END) AS large_order_count,\n  ROUND(SUM(CASE WHEN pay_amount > 10000 THEN 1 ELSE 0 END) / COUNT(*) * 100, 2) AS large_order_ratio_pct\nFROM orders;"
     },
     {
       "id": "nb-015",
@@ -778,15 +783,15 @@
       "id": "nb-016",
       "question": "退款金额大于 500 元的订单一共多少笔？",
       "category": "null_boundary",
-      "correct": false,
-      "generated_sql": "SELECT COUNT(*) AS order_count\nFROM refunds\nWHERE refund_amount > 500"
+      "correct": true,
+      "generated_sql": "SELECT COUNT(DISTINCT order_id) AS refund_order_count FROM refunds WHERE refund_amount > 500"
     },
     {
       "id": "nb-017",
       "question": "系统里有多少员工还没分配门店？",
       "category": "null_boundary",
       "correct": true,
-      "generated_sql": "SELECT COUNT(*) AS unassigned_employee_count\nFROM employees\nWHERE store_id IS NULL;"
+      "generated_sql": "SELECT COUNT(*) AS unassigned_employee_count\nFROM employees e\nWHERE e.store_id IS NULL\n   OR NOT EXISTS (SELECT 1 FROM stores s WHERE s.store_id = e.store_id)"
     },
     {
       "id": "nb-018",
@@ -813,22 +818,22 @@
       "id": "ja-364",
       "question": "各个城市的门店平均每天能出多少单？",
       "category": "join_aggregation",
-      "correct": false,
-      "generated_sql": "SELECT city, AVG(daily_orders) AS avg_daily_orders\nFROM (\n  SELECT s.city AS city, o.store_id AS store_id,\n         COUNT(*) / COUNT(DISTINCT DATE(o.order_date)) AS daily_orders\n  FROM stores s\n  JOIN orders o ON o.store_id = s.store_id\n  GROUP BY s.city, o.store_id\n) t\nGROUP BY city\nORDER BY avg_daily_orders DESC"
+      "correct": true,
+      "generated_sql": "SELECT city, ROUND(AVG(daily_orders), 2) AS avg_daily_orders_per_store\nFROM (\n  SELECT s.city AS city,\n         o.store_id AS store_id,\n         COUNT(*) / COUNT(DISTINCT DATE(o.order_date)) AS daily_orders\n  FROM stores s\n  JOIN orders o ON o.store_id = s.store_id\n  GROUP BY s.city, o.store_id\n) t\nGROUP BY city\nORDER BY avg_daily_orders_per_store DESC"
     },
     {
       "id": "ja-365",
       "question": "今年各品类商品的复购率怎么样？买过两次以上的客户占比",
       "category": "join_aggregation",
-      "correct": true,
-      "generated_sql": "SELECT\n  t.category,\n  COUNT(*) AS customer_count,\n  SUM(CASE WHEN t.order_cnt >= 2 THEN 1 ELSE 0 END) AS repeat_customer_count,\n  ROUND(SUM(CASE WHEN t.order_cnt >= 2 THEN 1 ELSE 0 END) / COUNT(*) * 100, 2) AS repurchase_rate_pct\nFROM (\n  SELECT\n    p.category AS category,\n    o.customer_id AS customer_id,\n    COUNT(DISTINCT o.order_id) AS order_cnt\n  FROM order_items oi\n  JOIN orders o ON oi.order_id = o.order_id\n  JOIN products p ON oi.product_id = p.product_id\n  WHERE o.status = 2\n    AND o.order_date >= '2026-01-01'\n    AND o.order_date < '2026-12-29'\n  GROUP BY p.category, o.customer_id\n) t\nGROUP BY t.category\nORDER BY repurchase_rate_pct DESC"
+      "correct": false,
+      "error": "SQL could not be parsed safely"
     },
     {
       "id": "ja-366",
       "question": "各个大区客户的客单价和下单频次有什么差异？",
       "category": "join_aggregation",
-      "correct": true,
-      "generated_sql": "SELECT s.region AS region,\n       ROUND(AVG(o.pay_amount), 2) AS avg_order_amount,\n       ROUND(COUNT(o.order_id) / COUNT(DISTINCT o.customer_id), 2) AS order_frequency\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.region\nORDER BY avg_order_amount DESC"
+      "correct": false,
+      "generated_sql": "SELECT s.region AS region,\n       ROUND(SUM(CASE WHEN o.status = 2 THEN o.pay_amount ELSE 0 END) / NULLIF(SUM(CASE WHEN o.status = 2 THEN 1 ELSE 0 END), 0), 2) AS avg_order_amount,\n       ROUND(COUNT(o.order_id) / NULLIF(COUNT(DISTINCT o.customer_id), 0), 2) AS order_frequency\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nGROUP BY s.region\nORDER BY avg_order_amount DESC"
     },
     {
       "id": "gd-001",
@@ -856,7 +861,7 @@
       "question": "2025年双十一当天的客单价跟平时比高多少",
       "category": "time_filter",
       "correct": false,
-      "generated_sql": "SELECT\n  ROUND(AVG(CASE WHEN o.order_date >= '2025-11-11' AND o.order_date < '2025-11-12' THEN o.pay_amount END), 2) AS double11_avg_order_amount,\n  ROUND(AVG(CASE WHEN NOT (o.order_date >= '2025-11-11' AND o.order_date < '2025-11-12') THEN o.pay_amount END), 2) AS normal_day_avg_order_amount,\n  ROUND(AVG(CASE WHEN o.order_date >= '2025-11-11' AND o.order_date < '2025-11-12' THEN o.pay_amount END)\n      - AVG(CASE WHEN NOT (o.order_date >= '2025-11-11' AND o.order_date < '2025-11-12') THEN o.pay_amount END), 2) AS avg_order_amount_diff,\n  ROUND((AVG(CASE WHEN o.order_date >= '2025-11-11' AND o.order_date < '2025-11-12' THEN o.pay_amount END)\n      / AVG(CASE WHEN NOT (o.order_date >= '2025-11-11' AND o.order_date < '2025-11-12') THEN o.pay_amount END) - 1) * 100, 2) AS avg_order_amount_diff_pct\nFROM orders o\nWHERE o.status = 2\n  AND o.order_date >= '2025-01-01'\n  AND o.order_date < '2026-01-01';"
+      "generated_sql": "SELECT\n  ROUND(AVG(CASE WHEN DATE(order_date) = '2025-11-11' THEN pay_amount END), 2) AS double11_avg_order_amount,\n  ROUND(AVG(CASE WHEN DATE(order_date) <> '2025-11-11' THEN pay_amount END), 2) AS normal_day_avg_order_amount,\n  ROUND(AVG(CASE WHEN DATE(order_date) = '2025-11-11' THEN pay_amount END)\n      - AVG(CASE WHEN DATE(order_date) <> '2025-11-11' THEN pay_amount END), 2) AS avg_order_amount_diff\nFROM orders\nWHERE status = 2\n  AND order_date >= '2025-01-01'\n  AND order_date < '2026-01-01';"
     },
     {
       "id": "sa-004",
@@ -869,8 +874,8 @@
       "id": "sa-005",
       "question": "所有订单的平均金额是多少？",
       "category": "simple_aggregation",
-      "correct": false,
-      "generated_sql": "SELECT AVG(pay_amount) AS avg_order_amount FROM orders WHERE status = 2;"
+      "correct": true,
+      "generated_sql": "SELECT AVG(pay_amount) AS avg_order_amount FROM orders WHERE status = 2"
     },
     {
       "id": "sa-006",
@@ -891,14 +896,14 @@
       "question": "2026年每个季度的销售额",
       "category": "time_series",
       "correct": false,
-      "generated_sql": "SELECT CONCAT(YEAR(order_date), '-Q', QUARTER(order_date)) AS quarter,\n       SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= '2026-01-01'\n  AND order_date < '2027-01-01'\nGROUP BY quarter\nORDER BY quarter"
+      "generated_sql": "SELECT CONCAT(YEAR(order_date), '-Q', QUARTER(order_date)) AS quarter, SUM(pay_amount) AS sales_amount\nFROM orders\nWHERE status = 2\n  AND order_date >= '2026-01-01'\n  AND order_date < '2027-01-01'\nGROUP BY quarter\nORDER BY quarter"
     },
     {
       "id": "ts-005",
       "question": "按月统计各门店的订单数",
       "category": "time_series",
       "correct": true,
-      "generated_sql": "SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS month, s.name AS store_name, COUNT(*) AS order_count\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nGROUP BY month, s.name\nORDER BY month, order_count DESC"
+      "generated_sql": "SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS month, s.name AS store_name, COUNT(*) AS order_count\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nGROUP BY DATE_FORMAT(o.order_date, '%Y-%m'), s.store_id, s.name\nORDER BY month, order_count DESC"
     },
     {
       "id": "chart-001",
@@ -928,9 +933,9 @@
       "id": "chart-004",
       "question": "2024年各季度销售额",
       "category": "chart_recommendation",
-      "correct": false,
+      "correct": true,
       "expected_chart": "line",
-      "actual_chart": null
+      "actual_chart": "line"
     },
     {
       "id": "chart-005",
@@ -1000,9 +1005,9 @@
       "id": "chart-013",
       "question": "各门店的销售额",
       "category": "chart_recommendation",
-      "correct": false,
+      "correct": true,
       "expected_chart": "bar",
-      "actual_chart": null
+      "actual_chart": "bar"
     },
     {
       "id": "chart-014",
@@ -1016,9 +1021,9 @@
       "id": "chart-015",
       "question": "各月占比",
       "category": "chart_recommendation",
-      "correct": false,
+      "correct": true,
       "expected_chart": "line",
-      "actual_chart": "pie"
+      "actual_chart": "line"
     },
     {
       "id": "chart-016",
@@ -1048,9 +1053,9 @@
       "id": "chart-019",
       "question": "各门店销售额（含 NULL 列）",
       "category": "chart_recommendation",
-      "correct": false,
+      "correct": true,
       "expected_chart": "bar",
-      "actual_chart": null
+      "actual_chart": "bar"
     },
     {
       "id": "chart-020",
@@ -1627,33 +1632,705 @@
       "correct": true,
       "expected_clarify": true,
       "actual_triggered": true
+    },
+    {
+      "id": "bird-0",
+      "question": "What is the highest eligible free rate for K-12 students in the schools in Alameda County?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1",
+      "question": "Please list the lowest three eligible free rates for students aged 5-17 in continuation schools.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-2",
+      "question": "Please list the zip code of all the charter schools in Fresno County Office of Education.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-3",
+      "question": "What is the unabbreviated mailing street address of the school with the highest FRPM count for K-12 students?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-4",
+      "question": "Please list the phone numbers of the direct charter-funded schools that are opened after 2000/1/1.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-5",
+      "question": "How many schools with an average score in Math greater than 400 in the SAT test are exclusively virtual?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-6",
+      "question": "Among the schools with the SAT test takers of over 500, please list the schools that are magnet schools or offer a magnet program.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-7",
+      "question": "What is the phone number of the school that has the highest number of test takers with an SAT score of over 1500?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-8",
+      "question": "What is the number of SAT test takers of the schools with the highest FRPM count for K-12 students?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-9",
+      "question": "Among the schools with the average score in Math over 560 in the SAT test, how many schools are directly charter-funded?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-89",
+      "question": "How many accounts who choose issuance after transaction are staying in East Bohemia region?",
+      "category": "bird",
+      "correct": false,
+      "error": "LLM 调用失败: 'content'"
+    },
+    {
+      "id": "bird-90",
+      "question": "How many accounts who have region in Prague are eligible for loans?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-91",
+      "question": "The average unemployment ratio of 1995 and 1996, which one has higher percentage?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-92",
+      "question": "List out the no. of districts that have female average salary is more than 6000 but less than 10000?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-93",
+      "question": "How many male customers who are living in North Bohemia have average salary greater than 8000?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-94",
+      "question": "List out the account numbers of female clients who are oldest and has lowest average salary, calculate the gap between this lowest average salary with the highest average salary?",
+      "category": "bird",
+      "correct": false,
+      "error": "LLM 调用失败: 'content'"
+    },
+    {
+      "id": "bird-95",
+      "question": "List out the account numbers of clients who are youngest and have highest average salary?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-96",
+      "question": "How many customers who choose statement of weekly issuance are Owner?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-97",
+      "question": "List out the id number of client who choose statement of issuance after transaction are Disponent?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-98",
+      "question": "Among the accounts who have approved loan date in 1997, list out the accounts that have the lowest approved amount and choose weekly issuance statement.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-195",
+      "question": "What is the most common bond type?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-196",
+      "question": "In the non-carcinogenic molecules, how many contain chlorine atoms?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-197",
+      "question": "Calculate the average number of oxygen atoms in single-bonded molecules.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-198",
+      "question": "On average how many carcinogenic molecules are single bonded?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-199",
+      "question": "In the molecule containing sodium atoms, how many are non-carcinogenic?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-200",
+      "question": "Find the triple-bonded molecules which are carcinogenic.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-201",
+      "question": "What is the percentage of carbon in double-bond molecules?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-202",
+      "question": "How many triple type bonds are there?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-203",
+      "question": "In how many atoms is there no bromine?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-204",
+      "question": "Of the first 100 molecules in number order, how many are carcinogenic?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-340",
+      "question": "Which are the cards that have incredibly powerful foils.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-341",
+      "question": "What are the borderless cards available without powerful foils?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-342",
+      "question": "List the card names with value that cost more converted mana for the face.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-343",
+      "question": "Name all cards with 2015 frame style ranking below 100 on EDHRec.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-344",
+      "question": "List all the mythic rarity print cards banned in gladiator format.",
+      "category": "bird",
+      "correct": false,
+      "error": "LLM 调用失败: 'content'"
+    },
+    {
+      "id": "bird-345",
+      "question": "For artifact type of cards that do not have multiple faces on the same card, state its legalities status for vintage play format.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-346",
+      "question": "List all the card id and artist with unknown power which are legal for commander play format.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-347",
+      "question": "Find all cards illustrated by Stephen Daniel and describe the text of the ruling of these cards. State if these cards have missing or degraded properties and values.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-348",
+      "question": "Describe the information about rulings for card named 'Sublime Epiphany' with number 74s.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-349",
+      "question": "Name the card and artist with the most ruling information. Also state if the card is a promotional printing.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-531",
+      "question": "Which user has a higher reputation, Harlan or Jarrod Dixon?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-532",
+      "question": "Please list the display names of all the users whose accounts were created in the year 2011.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-533",
+      "question": "How many users last accessed the website after 2014/9/1?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-534",
+      "question": "What is the display name of the user who has the most number of views?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-535",
+      "question": "Among the users who have more than 100 upvotes, how many of them have more then 1 downvotes?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-536",
+      "question": "How many users with more than 10 views created their account after the year 2013?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-537",
+      "question": "How many posts does the user csgillespie own?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-538",
+      "question": "Please list the titles of the posts owned by the user csgillespie?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-539",
+      "question": "Who is the owner of the post \"Eliciting priors from experts\"?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-540",
+      "question": "What is the title of the post that is owned by csgillespie and has the highest popularity?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-717",
+      "question": "Please list all the superpowers of 3-D Man.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-718",
+      "question": "How many superheroes have the super power of \"Super Strength\"?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-719",
+      "question": "Among the superheroes with the super power of \"Super Strength\", how many of them have a height of over 200cm?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-720",
+      "question": "Please list the full names of all the superheroes with over 15 super powers.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-721",
+      "question": "How many superheroes have blue eyes?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-722",
+      "question": "What is the colour of Apocalypse's skin?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-723",
+      "question": "Among the superheroes with blue eyes, how many of them have the super power of \"Agility\"?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-724",
+      "question": "Please list the superhero names of all the superheroes that have blue eyes and blond hair.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-725",
+      "question": "How many superheroes are published by Marvel Comics?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-726",
+      "question": "Rank heroes published by Marvel Comics by their height in descending order.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-846",
+      "question": "Please list the reference names of the drivers who are eliminated in the first period in race number 20.",
+      "category": "bird",
+      "correct": false,
+      "error": "LLM 调用失败: 'content'"
+    },
+    {
+      "id": "bird-847",
+      "question": "What is the surname of the driver with the best lap time in race number 19 in the second qualifying period?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-848",
+      "question": "Please list the year during which the race is held on circuits in Shanghai.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-849",
+      "question": "Where can the introduction of the races held on Circuit de Barcelona-Catalunya be found?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-850",
+      "question": "Please give the name of the race held on the circuits in Germany.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-851",
+      "question": "Please list the positions of the circuits built by the constructor Renault.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-852",
+      "question": "How many races in the year 2010 are held on grand prixs outside Asia and Europe?",
+      "category": "bird",
+      "correct": false,
+      "error": "执行失败"
+    },
+    {
+      "id": "bird-853",
+      "question": "Please give the names of the races held on the circuits in Spain.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-854",
+      "question": "What is the coordinates location of the circuits for Australian grand prix?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-855",
+      "question": "Where can I find the information about the races held on Sepang International Circuit?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1020",
+      "question": "Which player has the highest overall rating? Indicate the player's api id.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1021",
+      "question": "What is the height of the tallest player? Indicate his name.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1022",
+      "question": "What is the preferred foot when attacking of the player with the lowest potential?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1023",
+      "question": "Among the players with an overall rating between 60 to 65, how many players whose going to be in all of your attack moves instead of defensing?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1024",
+      "question": "Who are the top 5 players who perform better in crossing actions? Indicate their player id.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1025",
+      "question": "Give the name of the league had the most goals in the 2016 season?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1026",
+      "question": "Which home team had lost the fewest matches in the 2016 season?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1027",
+      "question": "Indicate the full names of the top 10 players with the highest number of penalties.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1028",
+      "question": "In Scotland Premier League, which away team won the most during the 2010 season?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1029",
+      "question": "What are the speed in which attacks are put together of the top 4 teams with the highest build Up Play Speed?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1149",
+      "question": "Are there more in-patient or outpatient who were male? What is the deviation in percentage?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1150",
+      "question": "What is the percentage of female patient were born after 1930?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1151",
+      "question": "For patient born between Year 1930 to 1940, how many percent of them were inpatient?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1152",
+      "question": "What is the ratio of outpatient to inpatient followed up treatment among all the 'SLE' diagnosed patient?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1153",
+      "question": "What is the disease patient '30609' diagnosed with. List all the date of laboratory tests done for this patient.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1154",
+      "question": "State the sex and birthday of patient ID '163109'. When was the examination taken and what symptom does the patient had.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1155",
+      "question": "List the patient ID, sex and birthday of patient with LDH beyond normal range.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1156",
+      "question": "State the ID and age of patient with positive degree of coagulation.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1157",
+      "question": "For patients with severe degree of thrombosis, list their ID, sex and disease the patient is diagnosed with.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1158",
+      "question": "List all patients who were born in 1937 whose total cholesterol was beyond the normal range.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1312",
+      "question": "What's Angela Sanders's major?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1313",
+      "question": "How many students in the Student_Club are from the College of Engineering?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1314",
+      "question": "Please list the full names of the students in the Student_Club that come from the Art and Design Department.",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1315",
+      "question": "How many students of the Student_Club have attended the event \"Women's Soccer\"?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1316",
+      "question": "Please list the phone numbers of the students from the Student_Club that has attended the event \"Women's Soccer\".",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1317",
+      "question": "Among the students from the Student_Club who attended the event \"Women's Soccer\", how many of them want a T-shirt that's in medium size?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1318",
+      "question": "What is the event that has the highest attendance of the students from the Student_Club?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1319",
+      "question": "Which college is the vice president of the Student_Club from?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1320",
+      "question": "Please list the event names of all the events attended by Maya Mclean.",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1321",
+      "question": "How many events of the Student_Club did Sacha Harrison attend in 2019?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1470",
+      "question": "How many gas stations in CZE has Premium gas?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1471",
+      "question": "What is the ratio of customers who pay in EUR against customers who pay in CZK?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1472",
+      "question": "In 2012, who had the least consumption in LAM?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1473",
+      "question": "What was the average monthly consumption of customers in SME for the year 2013?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1474",
+      "question": "Which customers, paying in CZK, consumed the most gas in 2011?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1475",
+      "question": "How many customers in KAM had a consumption of less than 30,000 for the year 2012?",
+      "category": "bird",
+      "correct": false,
+      "error": "执行失败"
+    },
+    {
+      "id": "bird-1476",
+      "question": "What was the difference in gas consumption between CZK-paying customers and EUR-paying customers in 2012?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1477",
+      "question": "Which year recorded the most gas use paid in EUR?",
+      "category": "bird",
+      "correct": false
+    },
+    {
+      "id": "bird-1478",
+      "question": "Which segment had the least consumption?",
+      "category": "bird",
+      "correct": true
+    },
+    {
+      "id": "bird-1479",
+      "question": "Which year recorded the most consumption of gas paid in CZK?",
+      "category": "bird",
+      "correct": true
     }
   ],
-  "weighted_accuracy": 0.9184,
+  "weighted_accuracy": 0.9057,
   "tracks": {
     "sql_generation": {
       "total": 67,
       "correct": 63,
       "accuracy": 0.9403,
-      "weight": 0.5
+      "weight": 0.45
     },
     "governance": {
       "total": 42,
       "correct": 36,
       "accuracy": 0.8571,
-      "weight": 0.15
+      "weight": 0.135
     },
     "intent": {
       "total": 33,
-      "correct": 28,
-      "accuracy": 0.8485,
-      "weight": 0.2
+      "correct": 32,
+      "accuracy": 0.9697,
+      "weight": 0.18
     },
     "clarification": {
       "total": 58,
       "correct": 58,
       "accuracy": 1.0,
-      "weight": 0.15
+      "weight": 0.135
+    },
+    "bird": {
+      "total": 110,
+      "correct": 63,
+      "accuracy": 0.5727,
+      "weight": 0.1
     }
   }
 }

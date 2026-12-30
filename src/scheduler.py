@@ -103,9 +103,15 @@ class MonitorScheduler:
         return bool(self._thread and self._thread.is_alive())
 
     def _loop(self):
+        _last_health_report: str | None = None
         while not self._stop_event.is_set():
             try:
                 run_due_monitors(self._config_provider())
+                # 失败查询周报：每 24h 一次（随调度器同生共死，不另建线程）
+                if is_due(_last_health_report, 24 * 60):
+                    from src.query_health import run_weekly_report
+                    report = run_weekly_report(self._config_provider())
+                    _last_health_report = report["generated_at"]
             except Exception as exc:  # noqa: BLE001 — 调度循环永不因异常退出
                 logger.warning("调度 tick 失败: %s", exc)
             self._stop_event.wait(self._tick_seconds)
@@ -127,8 +133,4 @@ def start_scheduler(config: dict) -> "MonitorScheduler | None":
         return _SCHEDULER
     _SCHEDULER = MonitorScheduler(tick_seconds=float(cfg.get("tick_seconds", 60)))
     _SCHEDULER.start()
-    return _SCHEDULER
-
-
-def get_scheduler() -> MonitorScheduler | None:
     return _SCHEDULER

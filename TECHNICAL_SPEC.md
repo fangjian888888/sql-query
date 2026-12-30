@@ -1,9 +1,9 @@
 # sql-query 技术说明书
 
 > **Agentic Analytics / ChatBI / NL2SQL 平台**
-> 版本：4.0.0 ｜ 编制日期：2026-12-22 ｜ 修订：2026-12-23 ｜ 用途：技术交流
+> 版本：5.0.0 ｜ 编制日期：2026-12-22 ｜ 修订：2026-12-29 ｜ 用途：技术交流
 >
-> v4.0.0 变更：吸收 2026-12-23 审计修复（Tier 1-3，20/21 步）与文章启示（objects / time_dimension / 语义校验）；新增 VQR 已验证查询库、值 grounding、时间解析注入、SQL 语义校验、国产数据库方言层；澄清状态机改同步 + 惰性超时；意图层改 fail-open；口径双时态字段删除。
+> v5.0.0 变更：多用户生产化改造——单管理员 → 多用户账号体系（users/sessions、登录锁定、强制改密）；角色与授权范围由服务端会话派生（不再信任请求体自报）；统一权限组件 `permission_enforcer`（business 按语义模型 `scope_columns` 声明下推范围谓词，治理路径编译时注入，跨库分库聚合注入）；权限拒绝立即返回不重试；`/admin/*` 中间件层仅系统管理员可访问；MCP 改为专用服务账号；方言执行层修复（Oracle/达梦/金仓游标分发）；新增登录页与独立人员维护页（`/login`、`/users`），主界面齿轮仅管理员可用。
 
 ---
 
@@ -17,10 +17,7 @@
 6. [API 设计](#6-api-设计)
 7. [治理体系](#7-治理体系)
 8. [多轮对话与澄清](#8-多轮对话与澄清)
-9. [可视化体系](#9-可视化体系)
-10. [质量保障](#10-质量保障)
-11. [部署运维](#11-部署运维)
-12. [业界对标](#12-业界对标)
+8. [多用户身份与权限](#8-多用户身份与权限v5-新增)
 
 ---
 
@@ -40,12 +37,12 @@ sql-query 是一个 **Agentic Analytics 平台**，让业务用户用自然语�
 
 | 维度 | 数值 |
 |---|---|
-| 代码量 | 13,364 行（src，59 模块）+ 6,702 行（tests） |
-| API 端点 | 71 个 HTTP（web_main 67 + auth 4）+ MCP 3 工具 |
-| 测试 | 504 个（单元 62 文件 / 集成 9 / e2e 1） |
+| 代码量 | 14,832 行（src，64 模块）+ 7,123 行（tests） |
+| API 端点 | 90 个 HTTP（web_main 78 + auth 12）+ MCP 3 工具 |
+| 测试 | 520 个（单元 67 文件 / 集成 9 / e2e 1） |
 | 评测集 | 90 条（SQL 生成 50 + 图表推荐 20 + 追问理解 12 + 澄清触发 8），总体 94.4% |
 | 已验证查询库 | 50 条 approved（VQR 种子，源自评测集 golden SQL） |
-| Git 提交 | 36 次 |
+| Git 提交 | 41 次 |
 
 ### 1.3 设计哲学
 
@@ -64,13 +61,16 @@ sql-query 是一个 **Agentic Analytics 平台**，让业务用户用自然语�
 ```
 ┌─────────────────────────────────────────────────────────┐
 │  前端层（纯 HTML + 内联 JS，无构建工具）                    │
-│  ├─ index.html    问数页（对话流 + 图表 + 报表）            │
-│  ├─ admin.html    管理页（数据源 + 语义模型治理工作台）       │
+│  ├─ login.html    登录页（所有角色入口，首次登录强制改密）     │
+│  ├─ index.html    主检索页（对话流 + 图表 + 报表 + 齿轮入口）  │
+│  ├─ admin.html    数据管理页（数据源 + 语义模型治理工作台）     │
+│  ├─ users.html    人员维护页（用户增删改 + 授权范围）          │
 │  └─ canvas.html   仪表盘页（网格拖拽 + KPI 卡 + 主题切换）    │
 ├─────────────────────────────────────────────────────────┤
-│  API 层（FastAPI + Pydantic，71 个 HTTP 端点）             │
+│  API 层（FastAPI + Pydantic，90 个 HTTP 端点）             │
 │  ├─ /ask          提问 → SQL → 执行 → 结果                 │
-│  ├─ /admin/*      管理端点（数据源/语义模型/审批/VQR/对话）    │
+│  ├─ /admin/*      管理端点（仅系统管理员：数据源/语义模型/审批/VQR/对话/用户）│
+│  ├─ /users        人员维护页（仅系统管理员）                  │
 │  └─ /canvas/*     仪表盘端点                               │
 ├─────────────────────────────────────────────────────────┤
 │  智能层（oMLX 本地 LLM + 规则引擎）                         │
@@ -98,10 +98,18 @@ sql-query 是一个 **Agentic Analytics 平台**，让业务用户用自然语�
 │  ├─ sql_policy                只读 AST 闸门（单 SELECT/函数白名单/行数上限）│
 │  ├─ execution.py              SQL 执行（超时/行数限制）        │
 │  ├─ cross_query.py            跨库查询（聚合下推 + BFS join + 基数检查）│
-│  └─ permissions.py            权限过滤（行级/列级脱敏）        │
+│  ├─ permissions.py            权限过滤（行级/列级脱敏，兼容层）  │
+│  └─ permission_enforcer       统一权限组件（按 scope_columns 下推范围谓词）│
+├─────────────────────────────────────────────────────────┤
+│  身份与权限层（多用户）                                      │
+│  ├─ admin_auth                多用户账号（users/sessions，锁定/强制改密）│
+│  ├─ user_scopes               授权范围（store/region 并集 + 动态展开）│
+│  └─ auth_routes               登录/改密/登出 + 用户管理端点     │
 ├─────────────────────────────────────────────────────────┤
 │  存储层（SQLite + YAML + 向量库）                           │
 │  ├─ data/*.sqlite3            审批/审计/对话/步骤栈/仪表盘/监控/VQR │
+│  ├─ data/auth.sqlite3         users / sessions（多用户账号）   │
+│  ├─ data/user_scopes.sqlite3  用户授权范围                     │
 │  ├─ knowledge/*.yaml          语义模型/口径/术语               │
 │  └─ chromadb                  向量索引（知识检索）            │
 └─────────────────────────────────────────────────────────┘
@@ -112,7 +120,8 @@ sql-query 是一个 **Agentic Analytics 平台**，让业务用户用自然语�
 ```
 用户提问
   │
-  ├─ 0. 缓存检查（sha256(question+role+datasource+user_context+workspace)）
+  ├─ 0. 服务端身份派生（_apply_server_identity：角色/范围取自会话用户记录，
+  │     不信任请求体自报的 role/user_context）→ 缓存检查（sha256(question+user_id+…)）
   │     └─ 命中 → 重跑角色校验 + 写审计（不重新生成）
   │
   ├─ 1. 意图理解（intent_understanding，fail-open）
@@ -128,7 +137,7 @@ sql-query 是一个 **Agentic Analytics 平台**，让业务用户用自然语�
   │     └─ 代词/省略句/比较级 → 消解后问题（失败降级原问题）
   │
   ├─ 5. 跨库查询检测（cross_query.plan_cross_datasource_query）
-  │     └─ 多数据源 → 分库聚合下推 + 应用层合并
+  │     └─ 多数据源 → 分库聚合下推 + 应用层合并（按发起人身份施加范围过滤）
   │
   ├─ 6. VQR 精确匹配（verified_query_retrieval）
   │     └─ approved 条目逐字命中 → 直接复用 SQL（sql_source=verified，不生成）
@@ -148,8 +157,10 @@ sql-query 是一个 **Agentic Analytics 平台**，让业务用户用自然语�
   ├─ 10. SQL 语义校验（sql_semantic_validation，仅 LLM 路径）
   │     └─ 口径 sql_patterns / 时间区间不符 → 触发一次重生成（无循环）
   │
-  ├─ 11. 权限过滤（permissions）
-  │     └─ 行级过滤（business 角色）+ 列级脱敏
+  ├─ 11. 权限过滤（permission_enforcer.enforce_scope）
+  │     └─ business：按 scope_columns 声明把范围谓词下推到事实表（未声明/未知表/多事实 LLM SQL → 拒绝）
+  │     └─ 治理路径：编译时注入每个事实 CTE（JOIN 链到达范围列）
+  │     └─ 跨库：分库聚合注入范围谓词；权限拒绝立即返回，不重试（不重新生成 SQL）
   │
   ├─ 12. 执行（sql_policy 只读 AST 闸门 → execution.execute_sql）
   │     └─ 错误 → 自纠错（错误类型检测 + 知识重检索注入，限轮次）
@@ -340,8 +351,9 @@ H1 数据特征驱动：全量扫描列分析（NULL率/类型一致性/基数/�
 | 存储 | 用途 |
 |---|---|
 | SQLite（WAL） | 审批/审计/对话/步骤栈/仪表盘/数据源注册/监控/技能 |
-| YAML | 语义模型/口径/术语（版本化、可 diff） |
 | SQLite | 已验证查询（VQR）、审批/审计/对话/步骤栈/仪表盘/监控 |
+| SQLite | 多用户账号（`auth.sqlite3`：users/sessions）、授权范围（`user_scopes.sqlite3`） |
+| YAML | 语义模型/口径/术语（版本化、可 diff） |
 | chromadb | 向量索引（知识检索） |
 
 ---
@@ -365,6 +377,7 @@ semantic_model:
       time_dimension: {field: order_date, default_grain: month}  # v4：时间维度声明
       allowed_dimensions: [store, region, city, customer, gender, month]
       default_filters: [orders.status = 2]  # 业务规则
+      scope_columns: {store: orders.store_id, region: stores.region}  # v5：范围列声明（权限下推依据；未声明 → business 拒绝）
       verification_status: draft | approved  # v4：审批状态（派生指标可释放为 approved）
       definition: SUM(pay_amount) WHERE status=2
       caliber: sales_caliber               # 关联口径规则
@@ -436,7 +449,9 @@ calibers:
 | | conversations | 对话历史（conversation_id/role/content） |
 | | step_stack | 分析步骤栈（持久化） |
 | | conversation_context | 多轮上下文（v4：内存字典 → SQLite 持久化） |
-| auth.sqlite3 | sessions | 管理员会话（scrypt 密码哈希） |
+| auth.sqlite3 | users | 多用户账号（username/password_hash/role/status/must_change_password/failed_attempts/locked_until） |
+| | sessions | 服务端会话（sid 为 token 的 HMAC，token 本身不落库） |
+| user_scopes.sqlite3 | user_scopes | 用户授权范围（user_id/scope_type/scope_value） |
 | datasources.sqlite3 | datasources | 数据源注册（加密凭据） |
 | operations.sqlite3 | monitors/alerts/actions/skills/evolve | 监控/告警/行动/技能/自进化记录 |
 | audit_store | audit | 审计日志 |
@@ -445,7 +460,7 @@ calibers:
 
 ## 6. API 设计
 
-### 6.1 核心端点（71 个 HTTP + MCP 3 工具）
+### 6.1 核心端点（90 个 HTTP + MCP 3 工具）
 
 | 类别 | 端点 | 说明 |
 |---|---|---|
@@ -474,13 +489,20 @@ calibers:
 | | `GET /admin/conversations/{id}/messages` | 会话消息 |
 | **仪表盘** | `GET/PUT/DELETE /admin/canvas-dashboards` | 仪表盘 CRUD |
 | **跨库** | `GET /admin/cross-domain-candidates` | MDM 键域候选 |
-| **认证** | `POST /auth/login` / `GET /auth/me` / `POST /auth/password` / `POST /auth/logout` | 单管理员会话（CSRF） |
+| **认证** | `POST /auth/login` / `GET /auth/me` / `POST /auth/password` / `POST /auth/logout` | 多用户会话（CSRF，失败 5 次锁 15 分钟） |
+| **用户管理** | `GET/POST /admin/users`、`PATCH /admin/users/{id}`、`POST /admin/users/{id}/reset-password`、`POST /admin/users/{id}/unlock`、`DELETE /admin/users/{id}`、`GET/PUT /admin/users/{id}/scopes` | 仅系统管理员（中间件层角色校验） |
+| **页面** | `GET /login`、`GET /users`、`GET /admin`、`GET /`、`GET /canvas` | 登录页 / 人员维护页 / 数据管理页 / 主检索页 / 仪表盘页 |
 | **监控** | `GET /metrics` / `GET /health` | Prometheus 指标 / 健康检查 |
 
 ### 6.2 认证与安全
 
-- **单管理员**：cookie session（`sql_query_session`），CSRF token（`X-CSRF-Token`）；审计记录真实登录身份（非请求体角色）
-- **角色**：admin / business（行级过滤）/ management（页面角色仅用于模拟）
+- **多用户账号**：`users` 表（scrypt 密码哈希）；登录失败 5 次锁定 15 分钟；初始密码首次登录强制修改；会话有效期 1 小时（`session_ttl_seconds`），多设备登录；cookie session（`sql_query_session`）+ CSRF token（`X-CSRF-Token`）
+- **身份派生**：角色与授权范围一律取自服务端会话用户记录（`_apply_server_identity`），请求体自报的 `role`/`user_context` 被忽略；审计记录真实登录身份
+- **角色**：admin（全部数据 + 后台管理）、management（全部数据，无后台管理）、business（仅授权范围）
+- **授权范围**：管理员手工配置 store/region 列表；有效范围 = 被授权大区内的全部门店（动态展开）∪ 单独授权的门店；谓词形如 `region IN (...) OR store_id IN (...)`
+- **权限下推**：`permission_enforcer.enforce_scope` 按语义模型 `scope_columns` 声明把范围谓词下推到事实表；治理路径编译时注入每个事实 CTE；跨库分库聚合注入；事实未声明 `scope_columns`、引用模型外未知表、多事实 LLM SQL → 拒绝（fail closed）；权限拒绝立即返回，不重试、不重新生成 SQL
+- **admin-only**：中间件层统一校验——`/admin/*` 与 `/admin/users/*` 仅 `role=admin` 可访问（management/business 返回 403）；前端主界面齿轮仅管理员可用
+- **MCP**：专用服务账号（admin 角色）执行，不接受调用方自报角色；所有调用审计记录服务账号身份
 - **SQL 安全**：sqlglot AST 校验（只读 SQL，禁 DDL/DML，函数白名单，行数/OFFSET 上限）；所有执行入口（含重试）同一闸门
 - **凭据加密**：cryptography（Fernet），`SQL_QUERY_CREDENTIAL_KEY` / `SQL_QUERY_DB_*` 环境变量
 - **sql_source 三级**（v4）：verified（VQR 精确复用）/ governed（审批放行确定性编译）/ llm（生成兜底）——Prometheus `SQL_SOURCE_TOTAL` 计数 + trace 元数据，治理覆盖率可观测
@@ -536,3 +558,42 @@ calibers:
 
 **存储**：SQLite（`data/operations.sqlite3`，kind=`"verified_query"`），对称于技能管线。
 
+
+
+---
+
+## 8. 多用户身份与权限（v5 新增）
+
+### 8.1 主流程
+
+```
+未登录 → /login 登录页（所有角色）
+  → 登录成功 → 主检索界面（/，所有角色）
+      ├─ 齿轮 ⚙️（仅管理员可用）→ 维护界面分两页：
+      │     ├─ 数据管理（/admin）：数据源、语义模型治理、审批、VQR、技能
+      │     └─ 人员维护（/users）：用户增删改、角色、授权范围
+      └─ 非管理员：齿轮置灰禁用；直接访问 /admin/* 返回 403
+```
+
+### 8.2 角色与授权
+
+| 角色 | 数据范围 | 后台管理 |
+|---|---|---|
+| admin | 全部数据 | 可（用户/数据源/语义模型/审批） |
+| management | 全部数据 | 不可 |
+| business | 仅授权范围（store/region 并集，动态展开） | 不可 |
+
+- 授权由管理员在人员维护页手工配置（`user_scopes` 表）；region 授权动态展开为全部门店（含新增门店），无需重新授权。
+- 监控规则与行动触发以创建者/触发者身份执行，实时取其当前授权范围；创建者被禁用时监控暂停执行并告警。
+
+### 8.3 权限下推机制
+
+- **声明**：语义模型指标新增 `scope_columns: {store: "table.column", region: "table.column"}`，由管理员维护；bootstrap 提示 LLM 提出声明，语义健康检查提示缺失。
+- **LLM 路径**：`enforce_scope` 解析 SQL，定位事实表，按声明注入范围谓词（范围列直接在事实表上时）；间接范围列（经维度表）或多事实 → 拒绝，引导走治理路径。
+- **治理路径**：`compile_recipe(scope=...)` 编译时把范围谓词注入每个事实 CTE，范围列在维度表时自动补 JOIN 链（BFS 关系链）。
+- **跨库路径**：`MultiDatasourceExecutor` 每步按该数据源语义模型的 `scope_columns` 注入范围谓词；合并结果返回前做列级脱敏。
+- **拒绝语义**：权限拒绝是确定性结论——立即返回结构化提示并写审计（用户、问题、拒绝原因），不调用 LLM 重新生成。
+
+### 8.4 账号安全策略（标准档）
+
+- 密码最短 8 位（scrypt 哈希）；初始密码首次登录强制修改；连续登录失败 5 次锁定 15 分钟（自动过期解锁，管理员可手动解锁）；会话有效期 1 小时；允许同一账号多设备登录。

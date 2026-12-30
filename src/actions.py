@@ -39,9 +39,15 @@ VALID_ACTION_TYPES = {"notify", "approve", "writeback"}
 _NOTIFY_HANDLERS: dict[str, Callable[[dict[str, Any]], bool]] = {}
 
 
-def _register_notify_handler(name: str, handler: Callable[[dict[str, Any]], bool]) -> None:
+# 公开名：web_main.py startup 用 actions.register_notify_handler 注册回调
+# （历史上曾错用私有名导致 AttributeError 被吞、调度器静默不启动）。
+def register_notify_handler(name: str, handler: Callable[[dict[str, Any]], bool]) -> None:
     """注册通知投递 handler（可插拔：webhook / 邮件 / IM …）。"""
     _NOTIFY_HANDLERS[name] = handler
+
+
+# 兼容旧私有名（test_actions.py 在用）
+_register_notify_handler = register_notify_handler
 
 
 def _log_handler(action: dict[str, Any]) -> bool:
@@ -190,6 +196,8 @@ def trigger_action(
     results: list[dict],
     target: str = "",
     reason: str = "",
+    user_id: int | None = None,
+    username: str = "",
 ) -> dict:
     """触发行动（A5）。
 
@@ -218,6 +226,8 @@ def trigger_action(
         "reason": reason,
         "status": "pending",
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "user_id": user_id,
+        "username": username,
     }
 
     # 按类型确定执行语义（fail-safe：不自动写库）

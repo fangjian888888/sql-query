@@ -164,9 +164,16 @@ def build_query_plan(question: str, datasource: str | None = None, model: dict |
         allowed = current.get('allowed_dimensions')
         for dimension_ref in dimensions:
             dimension = dimension_catalog[dimension_ref["name"]]
-            # 维度不在指标 allowed_dimensions 内时跳过该维度（不报 ambiguity）：
-            # 歧义词（如「城市」同时命中 city 与 customer_city）优先用 metric 允许的维度消歧。
+            # 维度不在指标 allowed_dimensions 内：
+            # 同词命中多个维度（歧义词，如「城市」→ city/customer_city）→ 静默跳过、用允许维度消歧；
+            # 唯一命中则必须标记 incompatible_dimension——静默丢维度会把「按X分组」退化成全量总数。
             if allowed is not None and dimension_ref["name"] not in allowed:
+                siblings = [d["name"] for d in dimensions
+                            if d["name"] != dimension_ref["name"]
+                            and set(d["matched_terms"]) & set(dimension_ref["matched_terms"])]
+                if not siblings:
+                    ambiguities.append({"type": "incompatible_dimension",
+                                        "metric": current.get("name"), "dimension": dimension_ref["name"]})
                 continue
             if current.get("datasource") and dimension.get("datasource") and current.get("datasource") != dimension["datasource"]:
                 ambiguities.append({"type": "cross_datasource_dimension", "metric_datasource": current.get("datasource"), "dimension": dimension_ref["name"], "dimension_datasource": dimension["datasource"]})

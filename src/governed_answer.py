@@ -56,6 +56,7 @@ def try_governed_sql(
     store: ApprovalStore | None = None,
     conversation_context: dict | None = None,
     today: Any = None,
+    user_id: int | None = None,
 ) -> dict[str, Any] | None:
     """Return {'sql', 'recipe', 'signature', 'join_type'} or None to bypass.
 
@@ -164,10 +165,22 @@ def try_governed_sql(
                 return None
             join_type = choice["join_type"]
 
+        # business 角色：编译时把范围谓词注入每个事实 CTE（scope_columns 声明驱动）。
+        scope = None
+        if user_id is not None:
+            from src import admin_auth
+            from src.user_scopes import resolve_scope
+
+            user = admin_auth.get_user(user_id)
+            if user and user.get("role") == "business":
+                scope = resolve_scope(user_id)
+                if not scope["stores"] and not scope["regions"]:
+                    return None
         compiled = compile_recipe(
             recipe, model, join_type=join_type, config=config,
             approval_check=lambda ds, metric: metric in approved,
             user_filters=user_filters or None,
+            scope=scope,
         )
         if not compiled.get("ok"):
             return None

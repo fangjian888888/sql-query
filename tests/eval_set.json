@@ -1,1854 +1,2438 @@
 {
-  "version": "2.0",
-  "questions": [
-    {
-      "id": "eval-001",
-      "question": "总销售额是多少",
-      "golden_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2",
-      "category": "simple_aggregation",
-      "explanation": "销售额只算 status=2（已支付）",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-002",
-      "question": "每个月的订单数",
-      "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count FROM orders GROUP BY month ORDER BY month",
-      "category": "time_series",
-      "explanation": "时序聚合，订单数不过滤 status（全部订单）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-003",
-      "question": "各门店的销售额",
-      "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC",
-      "category": "join_aggregation",
-      "explanation": "JOIN stores，只算 status=2",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-004",
-      "question": "各状态的订单数",
-      "golden_sql": "SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status ORDER BY status",
-      "category": "group_distribution",
-      "explanation": "按状态分组（不过滤，看全分布）",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-005",
-      "question": "销售额最高的前10个客户",
-      "golden_sql": "SELECT c.name AS customer_name, SUM(o.pay_amount) AS sales_amount FROM orders o JOIN customers c ON o.customer_id = c.customer_id WHERE o.status = 2 GROUP BY c.customer_id, c.name ORDER BY sales_amount DESC LIMIT 10",
-      "category": "join_limit",
-      "explanation": "JOIN customers + LIMIT 10",
-      "risk": "low",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-006",
-      "question": "各品类的销售额",
-      "golden_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC",
-      "category": "multi_join",
-      "explanation": "三表 JOIN（order_items + products + orders）",
-      "risk": "medium",
-      "difficulty": "hard"
-    },
-    {
-      "id": "eval-007",
-      "question": "各大区的订单数",
-      "golden_sql": "SELECT s.region, COUNT(*) AS order_count FROM orders o JOIN stores s ON o.store_id = s.store_id GROUP BY s.region ORDER BY order_count DESC",
-      "category": "join_group",
-      "explanation": "JOIN stores，按大区分组，订单数不过滤 status",
-      "risk": "low",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-008",
-      "question": "净销售额是多少（扣除退款）",
-      "golden_sql": "SELECT (SELECT COALESCE(SUM(pay_amount), 0) FROM orders WHERE status = 2) - (SELECT COALESCE(SUM(refund_amount), 0) FROM refunds) AS net_sales",
-      "category": "complex_caliber",
-      "explanation": "净销售额 = 销售额(status=2) - 退款金额",
-      "risk": "medium",
-      "difficulty": "hard"
-    },
-    {
-      "id": "eval-009",
-      "question": "各城市的门店数",
-      "golden_sql": "SELECT city, COUNT(*) AS store_count FROM stores GROUP BY city ORDER BY store_count DESC",
-      "category": "simple_group",
-      "explanation": "门店按城市分组",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-010",
-      "question": "每个月的销售额",
-      "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY month ORDER BY month",
-      "category": "time_series_aggregation",
-      "explanation": "时序销售额，只算 status=2",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-011",
-      "question": "总订单数是多少",
-      "golden_sql": "SELECT COUNT(*) AS total_orders FROM orders",
-      "category": "simple_aggregation",
-      "explanation": "总订单数（不过滤 status，全部订单）",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-012",
-      "question": "平均订单金额是多少",
-      "golden_sql": "SELECT AVG(pay_amount) AS avg_order_amount FROM orders WHERE status = 2",
-      "category": "simple_aggregation",
-      "explanation": "平均订单金额（只算 status=2）",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-013",
-      "question": "单笔最高订单金额是多少",
-      "golden_sql": "SELECT MAX(pay_amount) AS max_order_amount FROM orders WHERE status = 2",
-      "category": "simple_aggregation",
-      "explanation": "单笔最高订单金额（只算 status=2）",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-014",
-      "question": "单笔最低订单金额是多少",
-      "golden_sql": "SELECT MIN(pay_amount) AS min_order_amount FROM orders WHERE status = 2",
-      "category": "simple_aggregation",
-      "explanation": "单笔最低订单金额（只算 status=2）",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-015",
-      "question": "每周的订单数",
-      "golden_sql": "SELECT DATE_FORMAT(order_date, '%x-W%v') AS week, COUNT(*) AS order_count FROM orders GROUP BY week ORDER BY week",
-      "category": "time_series",
-      "explanation": "周时序（DATE_FORMAT %Y-%u），订单数不过滤 status",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-016",
-      "question": "每天的订单数",
-      "golden_sql": "SELECT DATE(order_date) AS day, COUNT(*) AS order_count FROM orders GROUP BY day ORDER BY day",
-      "category": "time_series",
-      "explanation": "日时序（DATE），订单数不过滤 status",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-017",
-      "question": "各城市的销售额",
-      "golden_sql": "SELECT s.city, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.city ORDER BY sales_amount DESC",
-      "category": "join_aggregation",
-      "explanation": "JOIN stores，按城市分组",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-018",
-      "question": "销售额最高的前5个门店",
-      "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC LIMIT 5",
-      "category": "join_limit",
-      "explanation": "JOIN stores + LIMIT 5",
-      "risk": "low",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-019",
-      "question": "销售额最低的5个门店",
-      "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount ASC LIMIT 5",
-      "category": "join_limit",
-      "explanation": "JOIN stores + ORDER BY ASC LIMIT 5",
-      "risk": "low",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-020",
-      "question": "各品类的商品数",
-      "golden_sql": "SELECT category, COUNT(*) AS product_count FROM products GROUP BY category ORDER BY product_count DESC",
-      "category": "simple_group",
-      "explanation": "商品按品类分组",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-021",
-      "question": "各城市的客户数",
-      "golden_sql": "SELECT city, COUNT(*) AS customer_count FROM customers GROUP BY city ORDER BY customer_count DESC",
-      "category": "simple_group",
-      "explanation": "客户按城市分组",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-022",
-      "question": "本月的销售额",
-      "golden_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m')",
-      "category": "time_filter",
-      "explanation": "本月销售额（当前月），只算 status=2",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-023",
-      "question": "上个月的订单数",
-      "golden_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE status = 2 AND DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 1 MONTH), '%Y-%m')",
-      "category": "time_filter",
-      "explanation": "上月订单数，只算 status=2",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-024",
-      "question": "今年的销售额",
-      "golden_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE())",
-      "category": "time_filter",
-      "explanation": "今年销售额（当前年），只算 status=2",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-025",
-      "question": "退款率是多少",
-      "golden_sql": "SELECT (SELECT COUNT(*) FROM refunds) / (SELECT COUNT(*) FROM orders) AS refund_rate",
-      "category": "complex_caliber",
-      "explanation": "退款率 = 退款订单数 / 总订单数",
-      "risk": "medium",
-      "difficulty": "hard"
-    },
-    {
-      "id": "eval-026",
-      "question": "各门店的平均订单金额",
-      "golden_sql": "SELECT s.name AS store_name, AVG(o.pay_amount) AS avg_order_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY avg_order_amount DESC",
-      "category": "join_aggregation",
-      "explanation": "JOIN stores，AVG(pay_amount)",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-027",
-      "question": "各大区的销售额排名",
-      "golden_sql": "SELECT s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.region ORDER BY sales_amount DESC",
-      "category": "join_group",
-      "explanation": "JOIN stores，按大区分组，销售额排序",
-      "risk": "low",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-028",
-      "question": "销售额最高的前10个商品",
-      "golden_sql": "SELECT p.name AS product_name, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.name ORDER BY sales_amount DESC LIMIT 10",
-      "category": "multi_join",
-      "explanation": "三表 JOIN + LIMIT 10",
-      "risk": "medium",
-      "difficulty": "hard"
-    },
-    {
-      "id": "eval-029",
-      "question": "各性别的订单数",
-      "golden_sql": "SELECT c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.gender ORDER BY c.gender",
-      "category": "join_group",
-      "explanation": "JOIN customers，按性别分组，订单数不过滤 status",
-      "risk": "low",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-030",
-      "question": "各品类每个月的销售额",
-      "golden_sql": "SELECT p.category, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category, month ORDER BY p.category, month",
-      "category": "multi_join",
-      "explanation": "三表 JOIN + 品类×月份双维分组",
-      "risk": "medium",
-      "difficulty": "hard"
-    },
-    {
-      "id": "eval-031",
-      "question": "本季度的销售额是多少",
-      "golden_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2 AND order_date >= MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH AND order_date < MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL QUARTER(CURDATE()) * 3 MONTH",
-      "category": "time_filter",
-      "explanation": "本季度销售额（日期范围近似），只算 status=2",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-032",
-      "question": "上季度的订单数是多少",
-      "golden_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE QUARTER(order_date) = QUARTER(DATE_SUB(CURDATE(), INTERVAL 3 MONTH)) AND YEAR(order_date) = YEAR(DATE_SUB(CURDATE(), INTERVAL 3 MONTH))",
-      "category": "time_filter",
-      "explanation": "上季度订单数，订单数不过滤 status",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-033",
-      "question": "最近7天的销售额是多少",
-      "golden_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)",
-      "category": "time_filter",
-      "explanation": "最近7天销售额，只算 status=2",
-      "risk": "low",
-      "difficulty": "easy"
-    },
-    {
-      "id": "eval-034",
-      "question": "各品类各大区的销售额",
-      "golden_sql": "SELECT p.category, s.region, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id JOIN stores s ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY p.category, s.region ORDER BY p.category, s.region",
-      "category": "multi_join",
-      "explanation": "四表 JOIN + 品类×大区双维分组",
-      "risk": "medium",
-      "difficulty": "hard"
-    },
-    {
-      "id": "eval-035",
-      "question": "各城市各性别的订单数",
-      "golden_sql": "SELECT c.city, c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.city, c.gender ORDER BY c.city, c.gender",
-      "category": "join_group",
-      "explanation": "JOIN customers + 城市×性别双维分组，订单数不过滤 status",
-      "risk": "low",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-036",
-      "question": "销售额高于平均水平的门店有哪些",
-      "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name HAVING SUM(o.pay_amount) > (SELECT AVG(store_sales) FROM (SELECT SUM(pay_amount) AS store_sales FROM orders WHERE status = 2 GROUP BY store_id) t)",
-      "category": "subquery_having",
-      "explanation": "子查询 + HAVING（销售额高于平均）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-037",
-      "question": "销售额超过10万的品类有哪些",
-      "golden_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category HAVING SUM(oi.quantity * oi.unit_price) > 100000",
-      "category": "having",
-      "explanation": "HAVING（销售额超过10万）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-038",
-      "question": "销售额最高的前3个品类",
-      "golden_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC LIMIT 3",
-      "category": "multi_join_limit",
-      "explanation": "三表 JOIN + LIMIT 3",
-      "risk": "medium",
-      "difficulty": "hard"
-    },
-    {
-      "id": "eval-039",
-      "question": "销售额最低的3个门店",
-      "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount ASC LIMIT 3",
-      "category": "join_limit",
-      "explanation": "JOIN stores + ORDER BY ASC LIMIT 3",
-      "risk": "low",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-040",
-      "question": "每个季度的销售额",
-      "golden_sql": "SELECT CONCAT(YEAR(order_date), '-Q', QUARTER(order_date)) AS quarter, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY quarter ORDER BY quarter",
-      "category": "time_series",
-      "explanation": "季度时序（DATE_FORMAT %Y-Q%），只算 status=2",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-041",
-      "question": "每周的销售额",
-      "golden_sql": "SELECT DATE_FORMAT(order_date, '%x-W%v') AS week, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY week ORDER BY week",
-      "category": "time_series",
-      "explanation": "周时序（DATE_FORMAT %Y-%u），只算 status=2",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-042",
-      "question": "订单数超过10笔的客户有哪些",
-      "golden_sql": "SELECT c.name AS customer_name, COUNT(o.order_id) AS order_count FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id, c.name HAVING order_count > 10",
-      "category": "having",
-      "explanation": "JOIN customers + HAVING（订单数超过10），含 customer_id",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-043",
-      "question": "总销售额、总订单数、平均订单金额分别是多少",
-      "golden_sql": "SELECT (SELECT SUM(pay_amount) FROM orders WHERE status = 2) AS total_sales, (SELECT COUNT(*) FROM orders) AS total_orders, (SELECT AVG(pay_amount) FROM orders WHERE status = 2) AS avg_order_amount",
-      "category": "multi_aggregation",
-      "explanation": "SUM + COUNT + AVG 聚合组合（子查询），总订单数不过滤 status（口径）",
-      "risk": "medium",
-      "difficulty": "hard"
-    },
-    {
-      "id": "eval-044",
-      "question": "各门店每个月的销售额",
-      "golden_sql": "SELECT s.name AS store_name, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name, month ORDER BY s.name, month",
-      "category": "join_time_series",
-      "explanation": "JOIN stores + 门店×月份双维时序",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-045",
-      "question": "各品类的平均订单金额",
-      "golden_sql": "SELECT p.category, AVG(o.pay_amount) AS avg_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY avg_amount DESC",
-      "category": "multi_join_aggregation",
-      "explanation": "三表 JOIN + AVG（平均订单金额）",
-      "risk": "medium",
-      "difficulty": "hard"
-    },
-    {
-      "id": "eval-046",
-      "question": "下单最多的前5个客户",
-      "golden_sql": "SELECT c.name AS customer_name, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.customer_id, c.name ORDER BY order_count DESC LIMIT 5",
-      "category": "join_limit",
-      "explanation": "JOIN customers + COUNT + LIMIT 5（下单最多）",
-      "risk": "low",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-047",
-      "question": "各门店的退款总额",
-      "golden_sql": "SELECT s.name AS store_name, COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount FROM stores s LEFT JOIN orders o ON s.store_id = o.store_id LEFT JOIN refunds r ON o.order_id = r.order_id GROUP BY s.store_id, s.name ORDER BY total_refund_amount DESC",
-      "category": "join_left",
-      "explanation": "LEFT JOIN refunds（退款总额，含0退款门店），含 store_id",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-048",
-      "question": "今年各个月的销售额",
-      "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE()) GROUP BY month ORDER BY month",
-      "category": "time_filter_aggregation",
-      "explanation": "今年各月销售额（YEAR 过滤），只算 status=2",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "eval-049",
-      "question": "各品类的订单数",
-      "golden_sql": "SELECT p.category, COUNT(DISTINCT o.order_id) AS order_count FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id GROUP BY p.category ORDER BY order_count DESC",
-      "category": "multi_join_count",
-      "explanation": "三表 JOIN + COUNT DISTINCT（各品类订单数），订单数不过滤 status",
-      "risk": "medium",
-      "difficulty": "hard"
-    },
-    {
-      "id": "eval-050",
-      "question": "销售额最高的门店是哪个大区的",
-      "golden_sql": "SELECT s.name AS store_name, s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.store_id, s.name, s.region ORDER BY sales_amount DESC LIMIT 1",
-      "category": "join_limit",
-      "explanation": "JOIN stores + LIMIT 1（销售额最高门店的大区），只问大区不含 store_name",
-      "risk": "low",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-001",
-      "question": "每个月的销售额趋势",
-      "expected_chart": "line",
-      "category": "chart_recommendation",
-      "explanation": "时间字段+趋势意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-002",
-      "question": "各月销售额走势",
-      "expected_chart": "line",
-      "category": "chart_recommendation",
-      "explanation": "时间字段+走势意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-003",
-      "question": "按日统计订单数变化",
-      "expected_chart": "line",
-      "category": "chart_recommendation",
-      "explanation": "时间字段+变化意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-004",
-      "question": "2024年各季度销售额",
-      "expected_chart": "line",
-      "category": "chart_recommendation",
-      "explanation": "时间字段（季度）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-005",
-      "question": "各品类销售额占比",
-      "expected_chart": "pie",
-      "category": "chart_recommendation",
-      "explanation": "占比意图+2列数据",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-006",
-      "question": "订单状态分布",
-      "expected_chart": "pie",
-      "category": "chart_recommendation",
-      "explanation": "分布意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-007",
-      "question": "各支付方式比例",
-      "expected_chart": "pie",
-      "category": "chart_recommendation",
-      "explanation": "比例意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-008",
-      "question": "客户性别构成",
-      "expected_chart": "pie",
-      "category": "chart_recommendation",
-      "explanation": "构成意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-009",
-      "question": "对比华北和华东的销售额",
-      "expected_chart": "bar",
-      "category": "chart_recommendation",
-      "explanation": "对比意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-010",
-      "question": "各门店销售额排名",
-      "expected_chart": "bar",
-      "category": "chart_recommendation",
-      "explanation": "排名意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-011",
-      "question": "TOP10 商品销售额",
-      "expected_chart": "bar",
-      "category": "chart_recommendation",
-      "explanation": "TOP 意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-012",
-      "question": "各城市销售额差异",
-      "expected_chart": "bar",
-      "category": "chart_recommendation",
-      "explanation": "差异意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-013",
-      "question": "各门店的销售额",
-      "expected_chart": "bar",
-      "category": "chart_recommendation",
-      "explanation": "无意图+多列数据→bar",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-014",
-      "question": "今年各月销售额趋势",
-      "expected_chart": "line",
-      "category": "chart_recommendation",
-      "explanation": "图表推荐评测：今年各月销售额趋势 应映射为 line 图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-015",
-      "question": "各月占比",
-      "expected_chart": "line",
-      "category": "chart_recommendation",
-      "explanation": "时序+占比冲突→时序优先",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-016",
-      "question": "对比各品类占比",
-      "expected_chart": "bar",
-      "category": "chart_recommendation",
-      "explanation": "2列+对比意图→bar（意图覆盖）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-017",
-      "question": "各门店销售额对比",
-      "expected_chart": "bar",
-      "category": "chart_recommendation",
-      "explanation": "图表推荐评测：各门店销售额对比 应映射为 bar 图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-018",
-      "question": "各品类销售额占比",
-      "expected_chart": "pie",
-      "category": "chart_recommendation",
-      "explanation": "图表推荐评测：各品类销售额占比 应映射为 pie 图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-019",
-      "question": "各门店销售额（含 NULL 列）",
-      "expected_chart": "bar",
-      "category": "chart_recommendation",
-      "explanation": "NULL 列过滤",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "chart-020",
-      "question": "高基数类别对比",
-      "expected_chart": "bar",
-      "category": "chart_recommendation",
-      "explanation": "高基数→bar",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-001",
-      "question": "那华北区的呢？",
-      "expected_followup": true,
-      "expected_intent": "query",
-      "category": "followup_understanding",
-      "explanation": "显式追问（那...呢）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-002",
-      "question": "各门店的怎么样？",
-      "expected_followup": true,
-      "expected_intent": "query",
-      "category": "followup_understanding",
-      "explanation": "显式追问（怎么样）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-003",
-      "question": "为什么销售额下降",
-      "expected_followup": true,
-      "expected_intent": "attribution",
-      "category": "followup_understanding",
-      "explanation": "显式追问（为什么）+ 归因意图",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-004",
-      "question": "它的销售额是多少？",
-      "expected_followup": true,
-      "expected_intent": "query",
-      "category": "followup_understanding",
-      "explanation": "代词开头追问",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-005",
-      "question": "华北区呢？",
-      "expected_followup": true,
-      "expected_intent": "query",
-      "category": "followup_understanding",
-      "explanation": "隐式追问（区域+呢）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-006",
-      "question": "深圳南山店呢？",
-      "expected_followup": true,
-      "expected_intent": "query",
-      "category": "followup_understanding",
-      "explanation": "隐式追问（门店+呢）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-007",
-      "question": "换成上月呢？",
-      "expected_followup": true,
-      "expected_intent": "query",
-      "category": "followup_understanding",
-      "explanation": "隐式追问（换成+呢）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-008",
-      "question": "总销售额是多少",
-      "expected_followup": false,
-      "expected_intent": "query",
-      "category": "followup_understanding",
-      "explanation": "完整问题非追问",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-009",
-      "question": "每个月的销售额趋势",
-      "expected_followup": false,
-      "expected_intent": "trend",
-      "category": "followup_understanding",
-      "explanation": "完整问题（趋势意图）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-010",
-      "question": "对比华北和华东的销售额",
-      "expected_followup": false,
-      "expected_intent": "compare",
-      "category": "followup_understanding",
-      "explanation": "完整问题（对比意图）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-011",
-      "question": "比上月增长多少？",
-      "expected_followup": false,
-      "expected_intent": "compare",
-      "category": "followup_understanding",
-      "explanation": "比较级（对比意图）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "fu-012",
-      "question": "环比下降怎么样",
-      "expected_followup": false,
-      "expected_intent": "compare",
-      "category": "followup_understanding",
-      "explanation": "环比（对比意图）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "cl-001",
-      "question": "最近销售额",
-      "expected_clarify": false,
-      "category": "clarification_trigger",
-      "explanation": "R8=A：\"最近\"非比较/趋势/归因意图词，不触发澄清",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "cl-002",
-      "question": "当前库存量",
-      "expected_clarify": false,
-      "category": "clarification_trigger",
-      "explanation": "R8=A：\"当前\"非比较/趋势/归因意图词，不触发澄清",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "cl-003",
-      "question": "增长最快的品类",
-      "expected_clarify": true,
-      "category": "clarification_trigger",
-      "explanation": "模糊词（增长）+ 缺时间",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "cl-004",
-      "question": "下降最多的门店",
-      "expected_clarify": true,
-      "category": "clarification_trigger",
-      "explanation": "模糊词（下降）+ 缺时间",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "cl-005",
-      "question": "总销售额是多少",
-      "expected_clarify": false,
-      "category": "clarification_trigger",
-      "explanation": "完整问题（无模糊词）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "cl-006",
-      "question": "2024年各月销售额",
-      "expected_clarify": false,
-      "category": "clarification_trigger",
-      "explanation": "完整问题（明确时间）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "cl-007",
-      "question": "各门店的销售额",
-      "expected_clarify": false,
-      "category": "clarification_trigger",
-      "explanation": "完整问题（无模糊词）",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "id": "cl-008",
-      "question": "最好卖的商品",
-      "expected_clarify": false,
-      "category": "clarification_trigger",
-      "explanation": "R8=A：\"最好\"非比较/趋势/归因意图词，不触发澄清",
-      "risk": "medium",
-      "difficulty": "medium"
-    },
-    {
-      "question": "每个分区的月度销售额是多少？",
-      "golden_sql": "SELECT\n    s.region,\n    DATE_FORMAT(o.order_date, '%Y-%m') AS sale_month,\n    SUM(o.pay_amount) AS total_sales\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nWHERE o.status != 'cancelled'\nGROUP BY s.region, DATE_FORMAT(o.order_date, '%Y-%m')\nORDER BY s.region, sale_month;",
-      "risk": "medium",
-      "difficulty": "medium",
-      "id": "ts-001",
-      "category": "time_series"
-    },
-    {
-      "question": "每个分区的月度合同额是多少？",
-      "golden_sql": "SELECT\n    s.region AS region,\n    DATE_FORMAT(o.order_date, '%Y-%m') AS stat_month,\n    SUM(o.pay_amount) AS contract_amount\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nGROUP BY s.region, DATE_FORMAT(o.order_date, '%Y-%m')\nORDER BY s.region, stat_month;",
-      "risk": "medium",
-      "difficulty": "medium",
-      "id": "ts-002",
-      "category": "time_series"
-    },
-    {
-      "question": "各门店的销售额是多少",
-      "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC",
-      "risk": "medium",
-      "difficulty": "medium",
-      "id": "ja-363",
-      "category": "join_aggregation"
-    },
-    {
-      "question": "查询所有客户的姓名和手机号",
-      "golden_sql": "SELECT name, phone FROM customers;",
-      "risk": "medium",
-      "difficulty": "medium",
-      "id": "sa-001",
-      "category": "simple_aggregation"
-    },
-    {
-      "question": "总销售额",
-      "golden_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders;",
-      "risk": "medium",
-      "difficulty": "medium",
-      "id": "sa-002",
-      "category": "simple_aggregation"
-    },
-    {
-      "question": "明年销售额是多少",
-      "golden_sql": "SELECT SUM(pay_amount) AS next_year_sales\nFROM orders\nWHERE YEAR(order_date) = YEAR(CURDATE()) + 1;",
-      "risk": "medium",
-      "difficulty": "medium",
-      "id": "sa-003",
-      "category": "simple_aggregation"
-    },
-    {
-      "question": "那各门店的呢？",
-      "id": "ja-362",
-      "category": "followup_understanding",
-      "risk": "medium",
-      "difficulty": "medium",
-      "expected_followup": true,
-      "expected_intent": "query",
-      "explanation": "追问理解评测：指代不明追问（那各门店的呢？），应识别为 followup + query 意图"
-    },
-    {
-      "id": "neg-001",
-      "question": "最近店里生意怎么样啊？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-002",
-      "question": "感觉这阵子退货有点多，是不是哪儿出问题了？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-003",
-      "question": "咱们平台哪几款商品卖得比较好？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-004",
-      "question": "库存是不是压得有点厉害？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-005",
-      "question": "客户复购这块儿表现如何？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-006",
-      "question": "最近物流是不是变慢了？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-007",
-      "question": "咱家客服干得咋样啊？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-008",
-      "question": "买家评价整体还行吗？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-009",
-      "question": "新客拉得动不？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-010",
-      "question": "哪个门店在拖后腿？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-011",
-      "question": "最近退款是不是有点多啊？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-012",
-      "question": "咱家客单价掉了没？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-013",
-      "question": "哪个类目最赚钱？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-014",
-      "question": "这次大促效果咋样，比平时强吗？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-015",
-      "question": "运营团队里谁最能带货？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-016",
-      "question": "库存现在压得厉害不？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-017",
-      "question": "老客还回来买吗？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-018",
-      "question": "哪些货基本卖不动了？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-019",
-      "question": "咱家发货速度是不是有点慢？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-020",
-      "question": "流量来了转化行不行？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-021",
-      "question": "最近退货的多不多？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-022",
-      "question": "哪个门店拖后腿了？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-023",
-      "question": "新上的货好不好卖？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-024",
-      "question": "客户是不是不太满意？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-025",
-      "question": "咱家客户都是些什么人？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-026",
-      "question": "咱家库存健不健康？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-027",
-      "question": "这波大促整体卖得咋样？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-028",
-      "question": "哪个业务员最能卖？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-029",
-      "question": "老客户回头多不多？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "neg-030",
-      "question": "大家对咱家东西评价咋样？",
-      "category": "negative",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-001",
-      "question": "能不能把企微群里客户咨询的售后问题，跟订单数据放一起看，哪类投诉最集中？",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-002",
-      "question": "帮我拉一下上月销售额Top10的门店，再对比这几家各自的复购人数和客单价",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-003",
-      "question": "库存里压着的滞销SKU，跟运营那边的推广计划匹配得上吗？有没有一边压货一边还在推的",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-004",
-      "question": "最近30天退款率高的那几个店铺，把它们对应的物流发货时长也列出来，是不是真跟物流有关",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-005",
-      "question": "想按供应商维度看销量和进货价，另外采购系统里的到货及时率能不能一起放进来",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-006",
-      "question": "把广告后台的投放花费，跟订单系统里各店铺的成交额放一起，算算各渠道的ROI，哪个更划算？",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-007",
-      "question": "财务给的那份支付渠道对账单，能不能跟订单里的实收金额逐笔核一下，看看差在哪几笔上",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-008",
-      "question": "会员中心那边的等级和积分数据，能不能跟订单的消费金额拼一块看，高等级会员是不是真的买得更多",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-009",
-      "question": "门店POS的线下流水，跟线上订单的销量合在一起比，同一个SKU两边卖得差多少",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-010",
-      "question": "排班系统里的班次人数，能不能跟门店当天的订单量放一起，看看是人排多了还是排少了",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-011",
-      "question": "客服系统里的投诉工单，能不能跟退款单凑一块儿看？是不是投诉多的店退款率也高",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-012",
-      "question": "导购提成是HR系统那边取的，能不能把每个人名下的成交额也拉出来，看看提成算得对不对",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-013",
-      "question": "营销发的券核销记录，能不能跟订单的实付金额放一起，算算每张券到底带动了多少GMV",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-014",
-      "question": "评价里的差评标签，能不能跟对应SKU的退货率一起看，被骂得多的是不是退得也多",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-015",
-      "question": "门店客流系统数的进店人数，能不能跟当天订单量拼一块，算算各店的进店转化率",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-016",
-      "question": "财务系统里的对账单金额，能不能跟订单系统的销售额放一起比，看两边是不是真能对得上？",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-017",
-      "question": "WMS仓库那边的实际出库件数，能不能跟订单系统的下单量凑一块，看看哪个仓老是少发？",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-018",
-      "question": "快递公司给的运费账单，能不能跟每笔订单的毛利拼一起看，是不是有些单子跑一单亏一单？",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-019",
-      "question": "采购系统里供应商的到货准时率，能不能跟对应SKU的缺货率放一块，哪家供应商老掉链子一眼就看出来？",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "cd-020",
-      "question": "投放后台各渠道的花费数据，能不能跟店铺当天的成交额凑一起，算算各渠道ROI到底准不准？",
-      "category": "cross_db",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
-      "expected_clarify": true
-    },
-    {
-      "id": "at-001",
-      "question": "最近30天各门店的销售额帮我排个名",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    s.store_id,\n    s.name AS store_name,\n    s.city,\n    COUNT(DISTINCT o.order_id) AS order_count,\n    SUM(o.pay_amount) AS total_sales,\n    SUM(o.discount_amount) AS total_discount,\n    RANK() OVER (ORDER BY SUM(o.pay_amount) DESC) AS sales_rank\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\n  AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\nGROUP BY s.store_id, s.name, s.city\nORDER BY total_sales DESC;"
-    },
-    {
-      "id": "at-002",
-      "question": "今年新注册的会员一共下了多少单？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT COUNT(o.order_id) AS order_count\nFROM customers c\nJOIN orders o ON o.customer_id = c.customer_id\nWHERE YEAR(c.register_date) = YEAR(CURDATE());"
-    },
-    {
-      "id": "at-003",
-      "question": "近三个月差评最多的商品是哪几个？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    p.product_id,\n    p.name                                   AS product_name,\n    p.category,\n    COUNT(r.review_id)                       AS bad_review_cnt,\n    ROUND(AVG(r.rating), 2)                  AS avg_bad_rating,\n    ROUND(SUM(r.rating) / COUNT(r.review_id), 2) AS avg_score\nFROM reviews r\nJOIN products p ON p.product_id = r.product_id\nWHERE r.review_date >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)\n  AND r.rating <= 2\nGROUP BY p.product_id, p.name, p.category\nHAVING COUNT(r.review_id) > 0\nORDER BY bad_review_cnt DESC, avg_score ASC\nLIMIT 10;"
-    },
-    {
-      "id": "at-004",
-      "question": "最近一周物流平均配送时长是多少小时？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT ROUND(AVG(TIMESTAMPDIFF(MINUTE, l.ship_date, l.delivery_date)) / 60, 2) AS avg_delivery_hours\nFROM logistics l\nWHERE l.delivery_date IS NOT NULL\n  AND l.ship_date IS NOT NULL\n  AND l.delivery_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)"
-    },
-    {
-      "id": "at-005",
-      "question": "最近半年复购率最高的商品有哪些？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    p.product_id,\n    p.name                                   AS product_name,\n    p.category,\n    COUNT(*)                                 AS buyer_count,\n    SUM(CASE WHEN t.buy_orders >= 2 THEN 1 ELSE 0 END) AS repeat_buyer_count,\n    ROUND(\n        SUM(CASE WHEN t.buy_orders >= 2 THEN 1 ELSE 0 END) / COUNT(*) * 100,\n        2\n    )                                        AS repurchase_rate_pct\nFROM (\n    SELECT\n        oi.product_id,\n        o.customer_id,\n        COUNT(DISTINCT o.order_id) AS buy_orders\n    FROM order_items oi\n    JOIN orders o ON o.order_id = oi.order_id\n    WHERE o.status = 2\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)\n    GROUP BY oi.product_id, o.customer_id\n) t\nJOIN products p ON p.product_id = t.product_id\nGROUP BY p.product_id, p.name, p.category\nHAVING COUNT(*) >= 1\nORDER BY repurchase_rate_pct DESC, buyer_count DESC\nLIMIT 20;"
-    },
-    {
-      "id": "at-006",
-      "question": "近90天没再下单的会员有多少？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT COUNT(*) AS inactive_member_count\nFROM (\n    SELECT c.customer_id,\n           MAX(o.order_date) AS last_order_date\n    FROM customers c\n    JOIN orders o ON o.customer_id = c.customer_id\n    GROUP BY c.customer_id\n) t\nWHERE t.last_order_date < CURDATE() - INTERVAL 90 DAY;"
-    },
-    {
-      "id": "at-007",
-      "question": "最近一个月哪个门店的退款率最高？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    s.store_id,\n    s.name                                   AS store_name,\n    s.city,\n    COUNT(DISTINCT o.order_id)               AS total_orders,\n    COUNT(DISTINCT r.order_id)              AS refund_orders,\n    ROUND(COUNT(DISTINCT r.order_id) * 100.0\n          / NULLIF(COUNT(DISTINCT o.order_id), 0), 2) AS refund_rate_pct\nFROM orders o\nJOIN stores s\n    ON s.store_id = o.store_id\nLEFT JOIN refunds r\n    ON r.order_id = o.order_id\nWHERE o.order_date >= DATE_SUB(CURDATE(), INTERVAL 1 MONTH)\n  AND o.order_date <  DATE_ADD(CURDATE(), INTERVAL 1 DAY)\nGROUP BY s.store_id, s.name, s.city\nHAVING COUNT(DISTINCT o.order_id) > 0\nORDER BY refund_rate_pct DESC, refund_orders DESC;"
-    },
-    {
-      "id": "at-008",
-      "question": "近半年各门店的客单价分别是多少？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT s.store_id, s.name AS store_name, ROUND(AVG(o.pay_amount), 2) AS avg_order_value\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\n  AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)\nGROUP BY s.store_id, s.name\nORDER BY avg_order_value DESC"
-    },
-    {
-      "id": "at-009",
-      "question": "近90天一直没出过单的滞销SKU有多少个？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT COUNT(*) AS slow_moving_sku_count\nFROM products p\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM order_items oi\n    JOIN orders o ON o.order_id = oi.order_id\n    WHERE oi.product_id = p.product_id\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 90 DAY)\n      AND o.order_date < DATE_ADD(CURDATE(), INTERVAL 1 DAY)\n);"
-    },
-    {
-      "id": "at-010",
-      "question": "最近30天哪个类目的退款金额最高？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    p.category,\n    SUM(r.refund_amount) AS total_refund_amount,\n    COUNT(DISTINCT r.refund_id) AS refund_order_cnt\nFROM refunds r\nJOIN orders o      ON o.order_id = r.order_id\nJOIN order_items oi ON oi.order_id = r.order_id\nJOIN products p     ON p.product_id = oi.product_id\nWHERE r.refund_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\nGROUP BY p.category\nORDER BY total_refund_amount DESC;"
-    },
-    {
-      "id": "at-011",
-      "question": "今年以来的订单量按月是怎么变化的？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS order_month, COUNT(*) AS order_count\nFROM orders\nWHERE order_date >= DATE_FORMAT(CURDATE(), '%Y-01-01')\n  AND order_date < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-01-01'), INTERVAL 1 YEAR)\nGROUP BY DATE_FORMAT(order_date, '%Y-%m')\nORDER BY order_month"
-    },
-    {
-      "id": "at-012",
-      "question": "最近两周有多少笔订单还没发货？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT COUNT(*) AS unshipped_order_count\nFROM orders o\nWHERE o.order_date >= DATE_SUB(CURDATE(), INTERVAL 14 DAY)\n  AND NOT EXISTS (\n        SELECT 1\n        FROM logistics l\n        WHERE l.order_id = o.order_id\n      );"
-    },
-    {
-      "id": "at-013",
-      "question": "去年一年哪个城市的会员消费金额最高？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT c.city AS city, SUM(o.pay_amount) AS total_pay_amount\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nWHERE o.status = 2\n  AND YEAR(o.order_date) = YEAR(CURDATE()) - 1\nGROUP BY c.city\nORDER BY total_pay_amount DESC\nLIMIT 1"
-    },
-    {
-      "id": "at-014",
-      "question": "最近一周新注册的会员有多少人？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT COUNT(*) AS new_members\nFROM customers\nWHERE register_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY);"
-    },
-    {
-      "id": "at-015",
-      "question": "近三个月复购次数最多的商品有哪些？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "WITH cust_prod AS (\n    SELECT\n        o.customer_id,\n        oi.product_id,\n        COUNT(DISTINCT o.order_id) AS buy_cnt\n    FROM orders o\n    JOIN order_items oi ON oi.order_id = o.order_id\n    WHERE o.status = 2\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)\n    GROUP BY o.customer_id, oi.product_id\n)\nSELECT\n    p.product_id,\n    p.name                                   AS product_name,\n    p.category,\n    COUNT(*)                                 AS repeat_customer_cnt,\n    SUM(cp.buy_cnt)                          AS total_buy_times,\n    SUM(cp.buy_cnt - 1)                      AS repeat_purchase_times\nFROM cust_prod cp\nJOIN products p ON p.product_id = cp.product_id\nWHERE cp.buy_cnt > 1\nGROUP BY p.product_id, p.name, p.category\nORDER BY repeat_purchase_times DESC, total_buy_times DESC\nLIMIT 20;"
-    },
-    {
-      "id": "at-016",
-      "question": "今年新开的门店有几家？分别在哪些城市？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    COUNT(*)                    AS new_store_count,\n    COUNT(DISTINCT city)        AS new_store_city_count,\n    GROUP_CONCAT(DISTINCT city ORDER BY city SEPARATOR ',') AS new_store_cities\nFROM stores\nWHERE YEAR(open_date) = YEAR(CURDATE());"
-    },
-    {
-      "id": "at-017",
-      "question": "最近30天各支付方式的订单金额占比是多少？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    p.payment_method                                   AS payment_method,\n    COUNT(DISTINCT p.order_id)                          AS order_cnt,\n    SUM(p.payment_amount)                              AS total_pay_amount,\n    ROUND(SUM(p.payment_amount) * 100.0\n          / NULLIF(SUM(SUM(p.payment_amount)) OVER (), 0), 2) AS amount_ratio_pct\nFROM payments p\nWHERE p.payment_date >= CURDATE() - INTERVAL 30 DAY\n  AND p.payment_date <  CURDATE() + INTERVAL 1 DAY\nGROUP BY p.payment_method\nORDER BY total_pay_amount DESC;"
-    },
-    {
-      "id": "at-018",
-      "question": "过去半年平均配送时长是多少小时？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT ROUND(AVG(TIMESTAMPDIFF(SECOND, l.ship_date, l.delivery_date)) / 3600, 2) AS avg_delivery_hours\nFROM logistics l\nWHERE l.delivery_date IS NOT NULL\n  AND l.ship_date IS NOT NULL\n  AND l.delivery_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH);"
-    },
-    {
-      "id": "at-019",
-      "question": "最近一个月退款率最高的三家门店是哪几家？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    s.store_id,\n    s.name AS store_name,\n    s.city,\n    COUNT(DISTINCT o.order_id) AS total_orders,\n    COUNT(DISTINCT r.refund_id) AS refund_orders,\n    ROUND(\n        COUNT(DISTINCT r.refund_id) / NULLIF(COUNT(DISTINCT o.order_id), 0) * 100,\n        2\n    ) AS refund_rate_pct,\n    ROUND(SUM(COALESCE(r.refund_amount, 0)), 2) AS total_refund_amount\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nLEFT JOIN refunds r ON r.order_id = o.order_id\nWHERE o.order_date >= DATE_SUB(CURDATE(), INTERVAL 1 MONTH)\n  AND o.order_date < DATE_ADD(CURDATE(), INTERVAL 1 DAY)\nGROUP BY s.store_id, s.name, s.city\nHAVING COUNT(DISTINCT o.order_id) > 0\nORDER BY refund_rate_pct DESC, total_refund_amount DESC\nLIMIT 3;"
-    },
-    {
-      "id": "at-020",
-      "question": "上个季度每个品类的销售额分别是多少？",
-      "category": "ambiguous_time",
-      "risk": "high",
-      "difficulty": "medium",
-      "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
-      "golden_sql": "SELECT\n    p.category                                   AS category,\n    COUNT(DISTINCT o.order_id)                    AS order_cnt,\n    SUM(oi.quantity * oi.unit_price)              AS gross_sales_amount,\n    SUM(oi.quantity * oi.unit_price) - COALESCE(SUM(o.discount_amount), 0) AS net_sales_amount\nFROM orders o\nJOIN order_items oi ON oi.order_id = o.order_id\nJOIN products p     ON p.product_id = oi.product_id\nWHERE o.status = 2\n  AND o.order_date >= DATE_SUB(MAKEDATE(YEAR(CURDATE()), 1)\n                               + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH,\n                               INTERVAL 3 MONTH)\n  AND o.order_date <  MAKEDATE(YEAR(CURDATE()), 1)\n                     + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH\nGROUP BY p.category\nORDER BY gross_sales_amount"
-    },
-    {
-      "id": "nb-001",
-      "question": "折扣为 0 的订单一共有多少笔？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS zero_discount_orders FROM orders WHERE discount_amount = 0;"
-    },
-    {
-      "id": "nb-002",
-      "question": "哪些商品的库存已经低于安全库存线了？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT p.product_id, p.name AS product_name, i.store_id, i.stock_quantity, i.safety_stock\nFROM inventory i\nJOIN products p ON i.product_id = p.product_id\nWHERE i.stock_quantity < i.safety_stock\nORDER BY i.stock_quantity - i.safety_stock ASC"
-    },
-    {
-      "id": "nb-003",
-      "question": "上个月退款金额超过 1 万的订单有几笔？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS order_cnt\nFROM (\n    SELECT order_id\n    FROM refunds\n    WHERE refund_date >= DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH)\n      AND refund_date < DATE_FORMAT(CURDATE(), '%Y-%m-01')\n    GROUP BY order_id\n    HAVING SUM(refund_amount) > 10000\n) t;"
-    },
-    {
-      "id": "nb-004",
-      "question": "有多少订单到现在还没生成物流单号？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(DISTINCT o.order_id) AS orders_without_tracking_no\nFROM orders o\nLEFT JOIN logistics l ON l.order_id = o.order_id\nWHERE l.logistics_id IS NULL\n   OR l.tracking_number IS NULL\n   OR TRIM(l.tracking_number) = '';"
-    },
-    {
-      "id": "nb-005",
-      "question": "有多少客户注册之后一单都没下过？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS no_order_customers\nFROM customers c\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.customer_id = c.customer_id\n);"
-    },
-    {
-      "id": "nb-006",
-      "question": "哪些门店最近 30 天一单都没出？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT s.store_id, s.name AS store_name\nFROM stores s\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.store_id = s.store_id\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\n)\nORDER BY s.store_id"
-    },
-    {
-      "id": "nb-007",
-      "question": "实付金额在 100 到 500 之间的订单有多少笔？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS order_count\nFROM orders\nWHERE pay_amount >= 100\n  AND pay_amount <= 500;"
-    },
-    {
-      "id": "nb-008",
-      "question": "有多少买家下单之后一直没写过评价？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS no_review_buyers\nFROM (\n    SELECT o.customer_id\n    FROM orders o\n    LEFT JOIN reviews r ON r.customer_id = o.customer_id\n    GROUP BY o.customer_id\n    HAVING COUNT(r.review_id) = 0\n) AS t;"
-    },
-    {
-      "id": "nb-009",
-      "question": "有几个商品现在的库存正好是 0？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(DISTINCT product_id) AS zero_stock_product_count\nFROM inventory\nWHERE stock_quantity = 0;"
-    },
-    {
-      "id": "nb-010",
-      "question": "有多少笔订单完全没打折，优惠金额算下来是 0 元？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS no_discount_orders\nFROM orders\nWHERE discount_amount = 0;"
-    },
-    {
-      "id": "nb-011",
-      "question": "有多少客户的手机号还是空的没填？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS empty_phone_count\nFROM customers\nWHERE phone IS NULL OR TRIM(phone) = '';"
-    },
-    {
-      "id": "nb-012",
-      "question": "有多少门店的库存总金额是 0，等于一件货都没压着？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS zero_value_store_count\nFROM (\n    SELECT s.store_id,\n           COALESCE(SUM(i.stock_quantity * p.price), 0) AS total_inventory_value\n    FROM stores s\n    LEFT JOIN inventory i ON i.store_id = s.store_id\n    LEFT JOIN products p ON p.product_id = i.product_id\n    GROUP BY s.store_id\n    HAVING COALESCE(SUM(i.stock_quantity * p.price), 0) = 0\n) t;"
-    },
-    {
-      "id": "nb-013",
-      "question": "有多少订单发货都超过 15 天了还没确认收货？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(DISTINCT l.order_id) AS overdue_unconfirmed_orders\nFROM logistics l\nWHERE l.ship_date IS NOT NULL\n  AND l.delivery_date IS NULL\n  AND DATEDIFF(CURDATE(), l.ship_date) > 15;"
-    },
-    {
-      "id": "nb-014",
-      "question": "帮我查下有多少笔订单的金额超过 1 万元，这种大额订单占比高不高？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT\n    COUNT(*) AS total_orders,\n    SUM(CASE WHEN o.pay_amount > 10000 THEN 1 ELSE 0 END) AS big_orders,\n    ROUND(SUM(CASE WHEN o.pay_amount > 10000 THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 2) AS big_order_ratio_pct\nFROM orders o\nWHERE o.status = 2;"
-    },
-    {
-      "id": "nb-015",
-      "question": "库存不到 10 件的商品有哪些？想赶紧补货",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT p.product_id, p.name, p.category, inv.stock_quantity, inv.safety_stock\nFROM products p\nJOIN inventory inv ON p.product_id = inv.product_id\nWHERE inv.stock_quantity < 10\nORDER BY inv.stock_quantity ASC"
-    },
-    {
-      "id": "nb-016",
-      "question": "退款金额大于 500 元的订单一共多少笔？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(DISTINCT order_id) AS refund_order_count\nFROM refunds\nWHERE refund_amount > 500;"
-    },
-    {
-      "id": "nb-017",
-      "question": "系统里有多少员工还没分配门店？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS unassigned_employee_count\nFROM employees\nWHERE store_id IS NULL\n   OR store_id = 0;"
-    },
-    {
-      "id": "nb-018",
-      "question": "有多少客户注册到现在一单都没下过？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS no_order_customers\nFROM customers c\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.customer_id = c.customer_id\n);"
-    },
-    {
-      "id": "nb-019",
-      "question": "有多少商品的价格是空的没标价？上架了却忘了定价的可不行",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS unpriced_product_count\nFROM products\nWHERE price IS NULL;"
-    },
-    {
-      "id": "nb-020",
-      "question": "退款金额等于 0 的退款单一共几笔？是不是审核通过了钱却没退出去？",
-      "category": "null_boundary",
-      "risk": "high",
-      "difficulty": "hard",
-      "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
-      "golden_sql": "SELECT COUNT(*) AS zero_refund_count\nFROM refunds\nWHERE refund_amount = 0;"
-    },
-    {
-      "id": "ja-364",
-      "question": "各个城市的门店平均每天能出多少单？",
-      "golden_sql": "SELECT s.city,\n       ROUND(COUNT(DISTINCT o.order_id) / COUNT(DISTINCT DATE(o.order_date)) / COUNT(DISTINCT s.store_id), 2) AS avg_daily_orders_per_store\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nGROUP BY s.city\nORDER BY avg_daily_orders_per_store DESC",
-      "category": "join_aggregation",
-      "risk": "medium",
-      "difficulty": "medium",
-      "explanation": "中低风险类别 join_aggregation：JOIN 聚合：按门店/客户/品类等维度分组的聚合统计，需要 JOIN 关联 o……"
-    },
-    {
-      "id": "ja-365",
-      "question": "今年各品类商品的复购率怎么样？买过两次以上的客户占比",
-      "golden_sql": "WITH cust_cat AS (\n    SELECT p.category, o.customer_id, COUNT(DISTINCT o.order_id) AS order_cnt\n    FROM orders o\n    JOIN order_items oi ON oi.order_id = o.order_id\n    JOIN products p ON p.product_id = oi.product_id\n    WHERE o.status = 2\n      AND o.order_date >= DATE_FORMAT(CURDATE(), '%Y-01-01')\n      AND o.order_date < DATE_FORMAT(CURDATE() + INTERVAL 1 YEAR, '%Y-01-01')\n    GROUP BY p.category, o.customer_id\n)\nSELECT category, COUNT(*) AS customer_count,\n       SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) AS repeat_customer_count,\n       ROUND(SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 2) AS repurchase_rate_pct\nFROM cust_cat\nGROUP BY category\nORDER BY repurchase_rate_pct DESC",
-      "category": "join_aggregation",
-      "risk": "medium",
-      "difficulty": "medium",
-      "explanation": "中低风险类别 join_aggregation：JOIN 聚合：按门店/客户/品类等维度分组的聚合统计，需要 JOIN 关联 o……"
-    },
-    {
-      "id": "ja-366",
-      "question": "各个大区客户的客单价和下单频次有什么差异？",
-      "golden_sql": "SELECT s.region AS region,\n       ROUND(SUM(o.pay_amount) / COUNT(DISTINCT o.order_id), 2) AS avg_order_amount,\n       ROUND(COUNT(DISTINCT o.order_id) / COUNT(DISTINCT o.customer_id), 2) AS order_frequency\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\nGROUP BY s.region\nORDER BY avg_order_amount DESC",
-      "category": "join_aggregation",
-      "risk": "medium",
-      "difficulty": "medium",
-      "explanation": "中低风险类别 join_aggregation：JOIN 聚合：按门店/客户/品类等维度分组的聚合统计，需要 JOIN 关联 o……"
-    },
-    {
-      "id": "gd-001",
-      "question": "帮我统计一下各订单状态分别有多少单",
-      "golden_sql": "SELECT status, COUNT(*) AS order_count\nFROM orders\nGROUP BY status\nORDER BY order_count DESC;",
-      "category": "group_distribution",
-      "risk": "low",
-      "difficulty": "easy",
-      "explanation": "中低风险类别 group_distribution：分组分布：按状态/类型/渠道等分类字段分组计数（如各订单状态数量、各支付方式笔数……"
-    },
-    {
-      "id": "gd-002",
-      "question": "看看现在库存里各品类的商品数量各是多少",
-      "golden_sql": "SELECT p.category AS category, COUNT(DISTINCT i.product_id) AS product_count\nFROM inventory i\nJOIN products p ON p.product_id = i.product_id\nGROUP BY p.category\nORDER BY product_count DESC",
-      "category": "group_distribution",
-      "risk": "low",
-      "difficulty": "easy",
-      "explanation": "中低风险类别 group_distribution：分组分布：按状态/类型/渠道等分类字段分组计数（如各订单状态数量、各支付方式笔数……"
-    },
-    {
-      "id": "tf-001",
-      "question": "2025年全年各门店的销售额排名，帮我拉一下",
-      "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\n  AND o.order_date >= '2025-01-01'\n  AND o.order_date < '2026-01-01'\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC",
-      "category": "time_filter",
-      "risk": "low",
-      "difficulty": "easy",
-      "explanation": "中低风险类别 time_filter：时间过滤：带明确年份/时间段条件的查询（如 2025 年的销售额、2026 年上……"
-    },
-    {
-      "id": "tf-002",
-      "question": "2025年双十一当天的客单价跟平时比高多少",
-      "golden_sql": "SELECT\n    d11.aov                                   AS `双十一当天客单价`,\n    normal_days.aov                           AS `平时客单价`,\n    ROUND(d11.aov - normal_days.aov, 2)        AS `客单价差额`,\n    CONCAT(ROUND((d11.aov - normal_days.aov) / normal_days.aov * 100, 2), '%') AS `客单价提升幅度`\nFROM\n    (SELECT SUM(pay_amount) / COUNT(*) AS aov\n     FROM orders\n     WHERE order_date >= '2025-11-11 00:00:00'\n       AND order_date <  '2025-11-12 00:00:00') AS d11,\n    (SELECT SUM(pay_amount) / COUNT(*) AS aov\n     FROM orders\n     WHERE order_date >= '2025-01-01 00:00:00'\n       AND order_date <  '2026-01-01 00:00:00'\n       AND DATE(order_date) <> '2025-11-11') AS normal_days;",
-      "category": "time_filter",
-      "risk": "low",
-      "difficulty": "easy",
-      "explanation": "中低风险类别 time_filter：时间过滤：带明确年份/时间段条件的查询（如 2025 年的销售额、2026 年上……"
-    },
-    {
-      "id": "sa-004",
-      "question": "2025年全年一共下了多少笔订单？",
-      "golden_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE YEAR(order_date) = 2025",
-      "category": "simple_aggregation",
-      "risk": "low",
-      "difficulty": "easy",
-      "explanation": "简单聚合：按年份过滤的订单计数"
-    },
-    {
-      "id": "sa-005",
-      "question": "所有订单的平均金额是多少？",
-      "golden_sql": "SELECT AVG(pay_amount) AS avg_amount FROM orders",
-      "category": "simple_aggregation",
-      "risk": "low",
-      "difficulty": "easy",
-      "explanation": "简单聚合：订单金额平均值"
-    },
-    {
-      "id": "sa-006",
-      "question": "一共有多少个客户注册了？",
-      "golden_sql": "SELECT COUNT(*) AS customer_count FROM customers",
-      "category": "simple_aggregation",
-      "risk": "low",
-      "difficulty": "easy",
-      "explanation": "简单聚合：客户总数计数"
-    },
-    {
-      "id": "ts-003",
-      "question": "2025年每个月的订单数",
-      "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count FROM orders WHERE YEAR(order_date) = 2025 GROUP BY month ORDER BY month",
-      "category": "time_series",
-      "risk": "medium",
-      "difficulty": "medium",
-      "explanation": "时间序列：按月分组的订单计数"
-    },
-    {
-      "id": "ts-004",
-      "question": "2026年每个季度的销售额",
-      "golden_sql": "SELECT QUARTER(order_date) AS quarter, SUM(pay_amount) AS sales_amount FROM orders WHERE YEAR(order_date) = 2026 GROUP BY quarter ORDER BY quarter",
-      "category": "time_series",
-      "risk": "medium",
-      "difficulty": "medium",
-      "explanation": "时间序列：按季度分组的销售额"
-    },
-    {
-      "id": "ts-005",
-      "question": "按月统计各门店的订单数",
-      "golden_sql": "SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS month, s.name AS store_name, COUNT(*) AS order_count FROM orders o JOIN stores s ON o.store_id = s.store_id GROUP BY month, s.name ORDER BY month, s.name",
-      "category": "time_series",
-      "risk": "medium",
-      "difficulty": "medium",
-      "explanation": "时间序列：按月+门店分组的订单计数（JOIN）"
+ "version": "2.0",
+ "questions": [
+  {
+   "id": "eval-001",
+   "question": "总销售额是多少",
+   "golden_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2",
+   "category": "simple_aggregation",
+   "explanation": "销售额只算 status=2（已支付）",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-002",
+   "question": "每个月的订单数",
+   "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count FROM orders GROUP BY month ORDER BY month",
+   "category": "time_series",
+   "explanation": "时序聚合，订单数不过滤 status（全部订单）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-003",
+   "question": "各门店的销售额",
+   "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC",
+   "category": "join_aggregation",
+   "explanation": "JOIN stores，只算 status=2",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-004",
+   "question": "各状态的订单数",
+   "golden_sql": "SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status ORDER BY status",
+   "category": "group_distribution",
+   "explanation": "按状态分组（不过滤，看全分布）",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-005",
+   "question": "销售额最高的前10个客户",
+   "golden_sql": "SELECT c.name AS customer_name, SUM(o.pay_amount) AS sales_amount FROM orders o JOIN customers c ON o.customer_id = c.customer_id WHERE o.status = 2 GROUP BY c.customer_id, c.name ORDER BY sales_amount DESC LIMIT 10",
+   "category": "join_limit",
+   "explanation": "JOIN customers + LIMIT 10",
+   "risk": "low",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-006",
+   "question": "各品类的销售额",
+   "golden_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC",
+   "category": "multi_join",
+   "explanation": "三表 JOIN（order_items + products + orders）",
+   "risk": "medium",
+   "difficulty": "hard"
+  },
+  {
+   "id": "eval-007",
+   "question": "各大区的订单数",
+   "golden_sql": "SELECT s.region, COUNT(*) AS order_count FROM orders o JOIN stores s ON o.store_id = s.store_id GROUP BY s.region ORDER BY order_count DESC",
+   "category": "join_group",
+   "explanation": "JOIN stores，按大区分组，订单数不过滤 status",
+   "risk": "low",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-008",
+   "question": "净销售额是多少（扣除退款）",
+   "golden_sql": "SELECT (SELECT COALESCE(SUM(pay_amount), 0) FROM orders WHERE status = 2) - (SELECT COALESCE(SUM(refund_amount), 0) FROM refunds) AS net_sales",
+   "category": "complex_caliber",
+   "explanation": "净销售额 = 销售额(status=2) - 退款金额",
+   "risk": "medium",
+   "difficulty": "hard"
+  },
+  {
+   "id": "eval-009",
+   "question": "各城市的门店数",
+   "golden_sql": "SELECT city, COUNT(*) AS store_count FROM stores GROUP BY city ORDER BY store_count DESC",
+   "category": "simple_group",
+   "explanation": "门店按城市分组",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-010",
+   "question": "每个月的销售额",
+   "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY month ORDER BY month",
+   "category": "time_series_aggregation",
+   "explanation": "时序销售额，只算 status=2",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-011",
+   "question": "总订单数是多少",
+   "golden_sql": "SELECT COUNT(*) AS total_orders FROM orders",
+   "category": "simple_aggregation",
+   "explanation": "总订单数（不过滤 status，全部订单）",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-012",
+   "question": "平均订单金额是多少",
+   "golden_sql": "SELECT AVG(pay_amount) AS avg_order_amount FROM orders WHERE status = 2",
+   "category": "simple_aggregation",
+   "explanation": "平均订单金额（只算 status=2）",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-013",
+   "question": "单笔最高订单金额是多少",
+   "golden_sql": "SELECT MAX(pay_amount) AS max_order_amount FROM orders WHERE status = 2",
+   "category": "simple_aggregation",
+   "explanation": "单笔最高订单金额（只算 status=2）",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-014",
+   "question": "单笔最低订单金额是多少",
+   "golden_sql": "SELECT MIN(pay_amount) AS min_order_amount FROM orders WHERE status = 2",
+   "category": "simple_aggregation",
+   "explanation": "单笔最低订单金额（只算 status=2）",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-015",
+   "question": "每周的订单数",
+   "golden_sql": "SELECT DATE_FORMAT(order_date, '%x-W%v') AS week, COUNT(*) AS order_count FROM orders GROUP BY week ORDER BY week",
+   "category": "time_series",
+   "explanation": "周时序（DATE_FORMAT %Y-%u），订单数不过滤 status",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-016",
+   "question": "每天的订单数",
+   "golden_sql": "SELECT DATE(order_date) AS day, COUNT(*) AS order_count FROM orders GROUP BY day ORDER BY day",
+   "category": "time_series",
+   "explanation": "日时序（DATE），订单数不过滤 status",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-017",
+   "question": "各城市的销售额",
+   "golden_sql": "SELECT s.city, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.city ORDER BY sales_amount DESC",
+   "category": "join_aggregation",
+   "explanation": "JOIN stores，按城市分组",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-018",
+   "question": "销售额最高的前5个门店",
+   "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount DESC LIMIT 5",
+   "category": "join_limit",
+   "explanation": "JOIN stores + LIMIT 5",
+   "risk": "low",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-019",
+   "question": "销售额最低的5个门店",
+   "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount ASC LIMIT 5",
+   "category": "join_limit",
+   "explanation": "JOIN stores + ORDER BY ASC LIMIT 5",
+   "risk": "low",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-020",
+   "question": "各品类的商品数",
+   "golden_sql": "SELECT category, COUNT(*) AS product_count FROM products GROUP BY category ORDER BY product_count DESC",
+   "category": "simple_group",
+   "explanation": "商品按品类分组",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-021",
+   "question": "各城市的客户数",
+   "golden_sql": "SELECT city, COUNT(*) AS customer_count FROM customers GROUP BY city ORDER BY customer_count DESC",
+   "category": "simple_group",
+   "explanation": "客户按城市分组",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-022",
+   "question": "本月的销售额",
+   "golden_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m')",
+   "category": "time_filter",
+   "explanation": "本月销售额（当前月），只算 status=2",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-023",
+   "question": "上个月的订单数",
+   "golden_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE status = 2 AND DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 1 MONTH), '%Y-%m')",
+   "category": "time_filter",
+   "explanation": "上月订单数，只算 status=2",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-024",
+   "question": "今年的销售额",
+   "golden_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE())",
+   "category": "time_filter",
+   "explanation": "今年销售额（当前年），只算 status=2",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-025",
+   "question": "退款率是多少",
+   "golden_sql": "SELECT (SELECT COUNT(*) FROM refunds) / (SELECT COUNT(*) FROM orders) AS refund_rate",
+   "category": "complex_caliber",
+   "explanation": "退款率 = 退款订单数 / 总订单数",
+   "risk": "medium",
+   "difficulty": "hard"
+  },
+  {
+   "id": "eval-026",
+   "question": "各门店的平均订单金额",
+   "golden_sql": "SELECT s.name AS store_name, AVG(o.pay_amount) AS avg_order_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY avg_order_amount DESC",
+   "category": "join_aggregation",
+   "explanation": "JOIN stores，AVG(pay_amount)",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-027",
+   "question": "各大区的销售额排名",
+   "golden_sql": "SELECT s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.region ORDER BY sales_amount DESC",
+   "category": "join_group",
+   "explanation": "JOIN stores，按大区分组，销售额排序",
+   "risk": "low",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-028",
+   "question": "销售额最高的前10个商品",
+   "golden_sql": "SELECT p.name AS product_name, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.name ORDER BY sales_amount DESC LIMIT 10",
+   "category": "multi_join",
+   "explanation": "三表 JOIN + LIMIT 10",
+   "risk": "medium",
+   "difficulty": "hard"
+  },
+  {
+   "id": "eval-029",
+   "question": "各性别的订单数",
+   "golden_sql": "SELECT c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.gender ORDER BY c.gender",
+   "category": "join_group",
+   "explanation": "JOIN customers，按性别分组，订单数不过滤 status",
+   "risk": "low",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-030",
+   "question": "各品类每个月的销售额",
+   "golden_sql": "SELECT p.category, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category, month ORDER BY p.category, month",
+   "category": "multi_join",
+   "explanation": "三表 JOIN + 品类×月份双维分组",
+   "risk": "medium",
+   "difficulty": "hard"
+  },
+  {
+   "id": "eval-031",
+   "question": "本季度的销售额是多少",
+   "golden_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders WHERE status = 2 AND order_date >= MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH AND order_date < MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL QUARTER(CURDATE()) * 3 MONTH",
+   "category": "time_filter",
+   "explanation": "本季度销售额（日期范围近似），只算 status=2",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-032",
+   "question": "上季度的订单数是多少",
+   "golden_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE QUARTER(order_date) = QUARTER(DATE_SUB(CURDATE(), INTERVAL 3 MONTH)) AND YEAR(order_date) = YEAR(DATE_SUB(CURDATE(), INTERVAL 3 MONTH))",
+   "category": "time_filter",
+   "explanation": "上季度订单数，订单数不过滤 status",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-033",
+   "question": "最近7天的销售额是多少",
+   "golden_sql": "SELECT SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)",
+   "category": "time_filter",
+   "explanation": "最近7天销售额，只算 status=2",
+   "risk": "low",
+   "difficulty": "easy"
+  },
+  {
+   "id": "eval-034",
+   "question": "各品类各大区的销售额",
+   "golden_sql": "SELECT p.category, s.region, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id JOIN stores s ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY p.category, s.region ORDER BY p.category, s.region",
+   "category": "multi_join",
+   "explanation": "四表 JOIN + 品类×大区双维分组",
+   "risk": "medium",
+   "difficulty": "hard"
+  },
+  {
+   "id": "eval-035",
+   "question": "各城市各性别的订单数",
+   "golden_sql": "SELECT c.city, c.gender, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.city, c.gender ORDER BY c.city, c.gender",
+   "category": "join_group",
+   "explanation": "JOIN customers + 城市×性别双维分组，订单数不过滤 status",
+   "risk": "low",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-036",
+   "question": "销售额高于平均水平的门店有哪些",
+   "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name HAVING SUM(o.pay_amount) > (SELECT AVG(store_sales) FROM (SELECT SUM(pay_amount) AS store_sales FROM orders WHERE status = 2 GROUP BY store_id) t)",
+   "category": "subquery_having",
+   "explanation": "子查询 + HAVING（销售额高于平均）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-037",
+   "question": "销售额超过10万的品类有哪些",
+   "golden_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category HAVING SUM(oi.quantity * oi.unit_price) > 100000",
+   "category": "having",
+   "explanation": "HAVING（销售额超过10万）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-038",
+   "question": "销售额最高的前3个品类",
+   "golden_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY sales_amount DESC LIMIT 3",
+   "category": "multi_join_limit",
+   "explanation": "三表 JOIN + LIMIT 3",
+   "risk": "medium",
+   "difficulty": "hard"
+  },
+  {
+   "id": "eval-039",
+   "question": "销售额最低的3个门店",
+   "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name ORDER BY sales_amount ASC LIMIT 3",
+   "category": "join_limit",
+   "explanation": "JOIN stores + ORDER BY ASC LIMIT 3",
+   "risk": "low",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-040",
+   "question": "每个季度的销售额",
+   "golden_sql": "SELECT CONCAT(YEAR(order_date), '-Q', QUARTER(order_date)) AS quarter, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY quarter ORDER BY quarter",
+   "category": "time_series",
+   "explanation": "季度时序（DATE_FORMAT %Y-Q%），只算 status=2",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-041",
+   "question": "每周的销售额",
+   "golden_sql": "SELECT DATE_FORMAT(order_date, '%x-W%v') AS week, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 GROUP BY week ORDER BY week",
+   "category": "time_series",
+   "explanation": "周时序（DATE_FORMAT %Y-%u），只算 status=2",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-042",
+   "question": "订单数超过10笔的客户有哪些",
+   "golden_sql": "SELECT c.name AS customer_name, COUNT(o.order_id) AS order_count FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id, c.name HAVING order_count > 10",
+   "category": "having",
+   "explanation": "JOIN customers + HAVING（订单数超过10），含 customer_id",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-043",
+   "question": "总销售额、总订单数、平均订单金额分别是多少",
+   "golden_sql": "SELECT (SELECT SUM(pay_amount) FROM orders WHERE status = 2) AS total_sales, (SELECT COUNT(*) FROM orders) AS total_orders, (SELECT AVG(pay_amount) FROM orders WHERE status = 2) AS avg_order_amount",
+   "category": "multi_aggregation",
+   "explanation": "SUM + COUNT + AVG 聚合组合（子查询），总订单数不过滤 status（口径）",
+   "risk": "medium",
+   "difficulty": "hard"
+  },
+  {
+   "id": "eval-044",
+   "question": "各门店每个月的销售额",
+   "golden_sql": "SELECT s.name AS store_name, DATE_FORMAT(o.order_date, '%Y-%m') AS month, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.name, month ORDER BY s.name, month",
+   "category": "join_time_series",
+   "explanation": "JOIN stores + 门店×月份双维时序",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-045",
+   "question": "各品类的平均订单金额",
+   "golden_sql": "SELECT p.category, AVG(o.pay_amount) AS avg_amount FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id WHERE o.status = 2 GROUP BY p.category ORDER BY avg_amount DESC",
+   "category": "multi_join_aggregation",
+   "explanation": "三表 JOIN + AVG（平均订单金额）",
+   "risk": "medium",
+   "difficulty": "hard"
+  },
+  {
+   "id": "eval-046",
+   "question": "下单最多的前5个客户",
+   "golden_sql": "SELECT c.name AS customer_name, COUNT(*) AS order_count FROM orders o JOIN customers c ON o.customer_id = c.customer_id GROUP BY c.customer_id, c.name ORDER BY order_count DESC LIMIT 5",
+   "category": "join_limit",
+   "explanation": "JOIN customers + COUNT + LIMIT 5（下单最多）",
+   "risk": "low",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-047",
+   "question": "各门店的退款总额",
+   "golden_sql": "SELECT s.name AS store_name, COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount FROM stores s LEFT JOIN orders o ON s.store_id = o.store_id LEFT JOIN refunds r ON o.order_id = r.order_id GROUP BY s.store_id, s.name ORDER BY total_refund_amount DESC",
+   "category": "join_left",
+   "explanation": "LEFT JOIN refunds（退款总额，含0退款门店），含 store_id",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-048",
+   "question": "今年各个月的销售额",
+   "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(pay_amount) AS sales_amount FROM orders WHERE status = 2 AND YEAR(order_date) = YEAR(CURDATE()) GROUP BY month ORDER BY month",
+   "category": "time_filter_aggregation",
+   "explanation": "今年各月销售额（YEAR 过滤），只算 status=2",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "eval-049",
+   "question": "各品类的订单数",
+   "golden_sql": "SELECT p.category, COUNT(DISTINCT o.order_id) AS order_count FROM order_items oi JOIN products p ON oi.product_id = p.product_id JOIN orders o ON oi.order_id = o.order_id GROUP BY p.category ORDER BY order_count DESC",
+   "category": "multi_join_count",
+   "explanation": "三表 JOIN + COUNT DISTINCT（各品类订单数），订单数不过滤 status",
+   "risk": "medium",
+   "difficulty": "hard"
+  },
+  {
+   "id": "eval-050",
+   "question": "销售额最高的门店是哪个大区的",
+   "golden_sql": "SELECT s.name AS store_name, s.region, SUM(o.pay_amount) AS sales_amount FROM stores s JOIN orders o ON o.store_id = s.store_id WHERE o.status = 2 GROUP BY s.store_id, s.name, s.region ORDER BY sales_amount DESC LIMIT 1",
+   "category": "join_limit",
+   "explanation": "JOIN stores + LIMIT 1（销售额最高门店的大区），只问大区不含 store_name",
+   "risk": "low",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-001",
+   "question": "每个月的销售额趋势",
+   "expected_chart": "line",
+   "category": "chart_recommendation",
+   "explanation": "时间字段+趋势意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-002",
+   "question": "各月销售额走势",
+   "expected_chart": "line",
+   "category": "chart_recommendation",
+   "explanation": "时间字段+走势意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-003",
+   "question": "按日统计订单数变化",
+   "expected_chart": "line",
+   "category": "chart_recommendation",
+   "explanation": "时间字段+变化意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-004",
+   "question": "2024年各季度销售额",
+   "expected_chart": "line",
+   "category": "chart_recommendation",
+   "explanation": "时间字段（季度）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-005",
+   "question": "各品类销售额占比",
+   "expected_chart": "pie",
+   "category": "chart_recommendation",
+   "explanation": "占比意图+2列数据",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-006",
+   "question": "订单状态分布",
+   "expected_chart": "pie",
+   "category": "chart_recommendation",
+   "explanation": "分布意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-007",
+   "question": "各支付方式比例",
+   "expected_chart": "pie",
+   "category": "chart_recommendation",
+   "explanation": "比例意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-008",
+   "question": "客户性别构成",
+   "expected_chart": "pie",
+   "category": "chart_recommendation",
+   "explanation": "构成意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-009",
+   "question": "对比华北和华东的销售额",
+   "expected_chart": "bar",
+   "category": "chart_recommendation",
+   "explanation": "对比意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-010",
+   "question": "各门店销售额排名",
+   "expected_chart": "bar",
+   "category": "chart_recommendation",
+   "explanation": "排名意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-011",
+   "question": "TOP10 商品销售额",
+   "expected_chart": "bar",
+   "category": "chart_recommendation",
+   "explanation": "TOP 意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-012",
+   "question": "各城市销售额差异",
+   "expected_chart": "bar",
+   "category": "chart_recommendation",
+   "explanation": "差异意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-013",
+   "question": "各门店的销售额",
+   "expected_chart": "bar",
+   "category": "chart_recommendation",
+   "explanation": "无意图+多列数据→bar",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-014",
+   "question": "今年各月销售额趋势",
+   "expected_chart": "line",
+   "category": "chart_recommendation",
+   "explanation": "图表推荐评测：今年各月销售额趋势 应映射为 line 图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-015",
+   "question": "各月占比",
+   "expected_chart": "line",
+   "category": "chart_recommendation",
+   "explanation": "时序+占比冲突→时序优先",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-016",
+   "question": "对比各品类占比",
+   "expected_chart": "bar",
+   "category": "chart_recommendation",
+   "explanation": "2列+对比意图→bar（意图覆盖）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-017",
+   "question": "各门店销售额对比",
+   "expected_chart": "bar",
+   "category": "chart_recommendation",
+   "explanation": "图表推荐评测：各门店销售额对比 应映射为 bar 图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-018",
+   "question": "各品类销售额占比",
+   "expected_chart": "pie",
+   "category": "chart_recommendation",
+   "explanation": "图表推荐评测：各品类销售额占比 应映射为 pie 图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-019",
+   "question": "各门店销售额（含 NULL 列）",
+   "expected_chart": "bar",
+   "category": "chart_recommendation",
+   "explanation": "NULL 列过滤",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "chart-020",
+   "question": "高基数类别对比",
+   "expected_chart": "bar",
+   "category": "chart_recommendation",
+   "explanation": "高基数→bar",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-001",
+   "question": "那华北区的呢？",
+   "expected_followup": true,
+   "expected_intent": "query",
+   "category": "followup_understanding",
+   "explanation": "显式追问（那...呢）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-002",
+   "question": "各门店的怎么样？",
+   "expected_followup": true,
+   "expected_intent": "query",
+   "category": "followup_understanding",
+   "explanation": "显式追问（怎么样）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-003",
+   "question": "为什么销售额下降",
+   "expected_followup": true,
+   "expected_intent": "attribution",
+   "category": "followup_understanding",
+   "explanation": "显式追问（为什么）+ 归因意图",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-004",
+   "question": "它的销售额是多少？",
+   "expected_followup": true,
+   "expected_intent": "query",
+   "category": "followup_understanding",
+   "explanation": "代词开头追问",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-005",
+   "question": "华北区呢？",
+   "expected_followup": true,
+   "expected_intent": "query",
+   "category": "followup_understanding",
+   "explanation": "隐式追问（区域+呢）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-006",
+   "question": "深圳南山店呢？",
+   "expected_followup": true,
+   "expected_intent": "query",
+   "category": "followup_understanding",
+   "explanation": "隐式追问（门店+呢）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-007",
+   "question": "换成上月呢？",
+   "expected_followup": true,
+   "expected_intent": "query",
+   "category": "followup_understanding",
+   "explanation": "隐式追问（换成+呢）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-008",
+   "question": "总销售额是多少",
+   "expected_followup": false,
+   "expected_intent": "query",
+   "category": "followup_understanding",
+   "explanation": "完整问题非追问",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-009",
+   "question": "每个月的销售额趋势",
+   "expected_followup": false,
+   "expected_intent": "trend",
+   "category": "followup_understanding",
+   "explanation": "完整问题（趋势意图）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-010",
+   "question": "对比华北和华东的销售额",
+   "expected_followup": false,
+   "expected_intent": "compare",
+   "category": "followup_understanding",
+   "explanation": "完整问题（对比意图）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-011",
+   "question": "比上月增长多少？",
+   "expected_followup": false,
+   "expected_intent": "compare",
+   "category": "followup_understanding",
+   "explanation": "比较级（对比意图）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "fu-012",
+   "question": "环比下降怎么样",
+   "expected_followup": false,
+   "expected_intent": "compare",
+   "category": "followup_understanding",
+   "explanation": "环比（对比意图）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "cl-001",
+   "question": "最近销售额",
+   "expected_clarify": false,
+   "category": "clarification_trigger",
+   "explanation": "R8=A：\"最近\"非比较/趋势/归因意图词，不触发澄清",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "cl-002",
+   "question": "当前库存量",
+   "expected_clarify": false,
+   "category": "clarification_trigger",
+   "explanation": "R8=A：\"当前\"非比较/趋势/归因意图词，不触发澄清",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "cl-003",
+   "question": "增长最快的品类",
+   "expected_clarify": true,
+   "category": "clarification_trigger",
+   "explanation": "模糊词（增长）+ 缺时间",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "cl-004",
+   "question": "下降最多的门店",
+   "expected_clarify": true,
+   "category": "clarification_trigger",
+   "explanation": "模糊词（下降）+ 缺时间",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "cl-005",
+   "question": "总销售额是多少",
+   "expected_clarify": false,
+   "category": "clarification_trigger",
+   "explanation": "完整问题（无模糊词）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "cl-006",
+   "question": "2024年各月销售额",
+   "expected_clarify": false,
+   "category": "clarification_trigger",
+   "explanation": "完整问题（明确时间）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "cl-007",
+   "question": "各门店的销售额",
+   "expected_clarify": false,
+   "category": "clarification_trigger",
+   "explanation": "完整问题（无模糊词）",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "id": "cl-008",
+   "question": "最好卖的商品",
+   "expected_clarify": false,
+   "category": "clarification_trigger",
+   "explanation": "R8=A：\"最好\"非比较/趋势/归因意图词，不触发澄清",
+   "risk": "medium",
+   "difficulty": "medium"
+  },
+  {
+   "question": "每个分区的月度销售额是多少？",
+   "golden_sql": "SELECT\n    s.region,\n    DATE_FORMAT(o.order_date, '%Y-%m') AS sale_month,\n    SUM(o.pay_amount) AS total_sales\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nWHERE o.status != 'cancelled'\nGROUP BY s.region, DATE_FORMAT(o.order_date, '%Y-%m')\nORDER BY s.region, sale_month;",
+   "risk": "medium",
+   "difficulty": "medium",
+   "id": "ts-001",
+   "category": "time_series"
+  },
+  {
+   "question": "每个分区的月度合同额是多少？",
+   "golden_sql": "SELECT\n    s.region AS region,\n    DATE_FORMAT(o.order_date, '%Y-%m') AS stat_month,\n    SUM(o.pay_amount) AS contract_amount\nFROM orders o\nJOIN stores s ON o.store_id = s.store_id\nGROUP BY s.region, DATE_FORMAT(o.order_date, '%Y-%m')\nORDER BY s.region, stat_month;",
+   "risk": "medium",
+   "difficulty": "medium",
+   "id": "ts-002",
+   "category": "time_series"
+  },
+  {
+   "question": "各门店的销售额是多少",
+   "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC",
+   "risk": "medium",
+   "difficulty": "medium",
+   "id": "ja-363",
+   "category": "join_aggregation"
+  },
+  {
+   "question": "查询所有客户的姓名和手机号",
+   "golden_sql": "SELECT name, phone FROM customers;",
+   "risk": "medium",
+   "difficulty": "medium",
+   "id": "sa-001",
+   "category": "simple_aggregation"
+  },
+  {
+   "question": "总销售额",
+   "golden_sql": "SELECT SUM(pay_amount) AS total_sales FROM orders;",
+   "risk": "medium",
+   "difficulty": "medium",
+   "id": "sa-002",
+   "category": "simple_aggregation"
+  },
+  {
+   "question": "明年销售额是多少",
+   "golden_sql": "SELECT SUM(pay_amount) AS next_year_sales\nFROM orders\nWHERE YEAR(order_date) = YEAR(CURDATE()) + 1;",
+   "risk": "medium",
+   "difficulty": "medium",
+   "id": "sa-003",
+   "category": "simple_aggregation"
+  },
+  {
+   "question": "那各门店的呢？",
+   "id": "ja-362",
+   "category": "followup_understanding",
+   "risk": "medium",
+   "difficulty": "medium",
+   "expected_followup": true,
+   "expected_intent": "query",
+   "explanation": "追问理解评测：指代不明追问（那各门店的呢？），应识别为 followup + query 意图"
+  },
+  {
+   "id": "neg-001",
+   "question": "最近店里生意怎么样啊？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-002",
+   "question": "感觉这阵子退货有点多，是不是哪儿出问题了？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-003",
+   "question": "咱们平台哪几款商品卖得比较好？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-004",
+   "question": "库存是不是压得有点厉害？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-005",
+   "question": "客户复购这块儿表现如何？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-006",
+   "question": "最近物流是不是变慢了？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-007",
+   "question": "咱家客服干得咋样啊？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-008",
+   "question": "买家评价整体还行吗？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-009",
+   "question": "新客拉得动不？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-010",
+   "question": "哪个门店在拖后腿？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-011",
+   "question": "最近退款是不是有点多啊？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-012",
+   "question": "咱家客单价掉了没？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-013",
+   "question": "哪个类目最赚钱？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-014",
+   "question": "这次大促效果咋样，比平时强吗？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-015",
+   "question": "运营团队里谁最能带货？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-016",
+   "question": "库存现在压得厉害不？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-017",
+   "question": "老客还回来买吗？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-018",
+   "question": "哪些货基本卖不动了？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-019",
+   "question": "咱家发货速度是不是有点慢？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-020",
+   "question": "流量来了转化行不行？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-021",
+   "question": "最近退货的多不多？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-022",
+   "question": "哪个门店拖后腿了？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-023",
+   "question": "新上的货好不好卖？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-024",
+   "question": "客户是不是不太满意？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-025",
+   "question": "咱家客户都是些什么人？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-026",
+   "question": "咱家库存健不健康？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-027",
+   "question": "这波大促整体卖得咋样？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-028",
+   "question": "哪个业务员最能卖？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-029",
+   "question": "老客户回头多不多？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "neg-030",
+   "question": "大家对咱家东西评价咋样？",
+   "category": "negative",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 negative：模糊、口径歧义或无法直接用 SQL 回答的问题（如「业绩怎么样」「分析一下销售情……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-001",
+   "question": "能不能把企微群里客户咨询的售后问题，跟订单数据放一起看，哪类投诉最集中？",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-002",
+   "question": "帮我拉一下上月销售额Top10的门店，再对比这几家各自的复购人数和客单价",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-003",
+   "question": "库存里压着的滞销SKU，跟运营那边的推广计划匹配得上吗？有没有一边压货一边还在推的",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-004",
+   "question": "最近30天退款率高的那几个店铺，把它们对应的物流发货时长也列出来，是不是真跟物流有关",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-005",
+   "question": "想按供应商维度看销量和进货价，另外采购系统里的到货及时率能不能一起放进来",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-006",
+   "question": "把广告后台的投放花费，跟订单系统里各店铺的成交额放一起，算算各渠道的ROI，哪个更划算？",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-007",
+   "question": "财务给的那份支付渠道对账单，能不能跟订单里的实收金额逐笔核一下，看看差在哪几笔上",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-008",
+   "question": "会员中心那边的等级和积分数据，能不能跟订单的消费金额拼一块看，高等级会员是不是真的买得更多",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-009",
+   "question": "门店POS的线下流水，跟线上订单的销量合在一起比，同一个SKU两边卖得差多少",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-010",
+   "question": "排班系统里的班次人数，能不能跟门店当天的订单量放一起，看看是人排多了还是排少了",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-011",
+   "question": "客服系统里的投诉工单，能不能跟退款单凑一块儿看？是不是投诉多的店退款率也高",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-012",
+   "question": "导购提成是HR系统那边取的，能不能把每个人名下的成交额也拉出来，看看提成算得对不对",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-013",
+   "question": "营销发的券核销记录，能不能跟订单的实付金额放一起，算算每张券到底带动了多少GMV",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-014",
+   "question": "评价里的差评标签，能不能跟对应SKU的退货率一起看，被骂得多的是不是退得也多",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-015",
+   "question": "门店客流系统数的进店人数，能不能跟当天订单量拼一块，算算各店的进店转化率",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-016",
+   "question": "财务系统里的对账单金额，能不能跟订单系统的销售额放一起比，看两边是不是真能对得上？",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-017",
+   "question": "WMS仓库那边的实际出库件数，能不能跟订单系统的下单量凑一块，看看哪个仓老是少发？",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-018",
+   "question": "快递公司给的运费账单，能不能跟每笔订单的毛利拼一起看，是不是有些单子跑一单亏一单？",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-019",
+   "question": "采购系统里供应商的到货准时率，能不能跟对应SKU的缺货率放一块，哪家供应商老掉链子一眼就看出来？",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "cd-020",
+   "question": "投放后台各渠道的花费数据，能不能跟店铺当天的成交额凑一起，算算各渠道ROI到底准不准？",
+   "category": "cross_db",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 cross_db：涉及跨数据源/跨业务系统的问题（如「对比订单系统和库存系统的数据」「把 CRM ……",
+   "expected_clarify": true
+  },
+  {
+   "id": "at-001",
+   "question": "最近30天各门店的销售额帮我排个名",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT\n    s.store_id,\n    s.name AS store_name,\n    s.city,\n    COUNT(DISTINCT o.order_id) AS order_count,\n    SUM(o.pay_amount) AS total_sales,\n    SUM(o.discount_amount) AS total_discount,\n    RANK() OVER (ORDER BY SUM(o.pay_amount) DESC) AS sales_rank\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\n  AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\nGROUP BY s.store_id, s.name, s.city\nORDER BY total_sales DESC;"
+  },
+  {
+   "id": "at-002",
+   "question": "今年新注册的会员一共下了多少单？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT COUNT(o.order_id) AS order_count\nFROM customers c\nJOIN orders o ON o.customer_id = c.customer_id\nWHERE YEAR(c.register_date) = YEAR(CURDATE());"
+  },
+  {
+   "id": "at-003",
+   "question": "近三个月差评最多的商品是哪几个？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT\n    p.product_id,\n    p.name                                   AS product_name,\n    p.category,\n    COUNT(r.review_id)                       AS bad_review_cnt,\n    ROUND(AVG(r.rating), 2)                  AS avg_bad_rating,\n    ROUND(SUM(r.rating) / COUNT(r.review_id), 2) AS avg_score\nFROM reviews r\nJOIN products p ON p.product_id = r.product_id\nWHERE r.review_date >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)\n  AND r.rating <= 2\nGROUP BY p.product_id, p.name, p.category\nHAVING COUNT(r.review_id) > 0\nORDER BY bad_review_cnt DESC, avg_score ASC\nLIMIT 10;"
+  },
+  {
+   "id": "at-004",
+   "question": "最近一周物流平均配送时长是多少小时？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT ROUND(AVG(TIMESTAMPDIFF(MINUTE, l.ship_date, l.delivery_date)) / 60, 2) AS avg_delivery_hours\nFROM logistics l\nWHERE l.delivery_date IS NOT NULL\n  AND l.ship_date IS NOT NULL\n  AND l.delivery_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)"
+  },
+  {
+   "id": "at-005",
+   "question": "最近半年复购率最高的商品有哪些？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT\n    p.product_id,\n    p.name                                   AS product_name,\n    p.category,\n    COUNT(*)                                 AS buyer_count,\n    SUM(CASE WHEN t.buy_orders >= 2 THEN 1 ELSE 0 END) AS repeat_buyer_count,\n    ROUND(\n        SUM(CASE WHEN t.buy_orders >= 2 THEN 1 ELSE 0 END) / COUNT(*) * 100,\n        2\n    )                                        AS repurchase_rate_pct\nFROM (\n    SELECT\n        oi.product_id,\n        o.customer_id,\n        COUNT(DISTINCT o.order_id) AS buy_orders\n    FROM order_items oi\n    JOIN orders o ON o.order_id = oi.order_id\n    WHERE o.status = 2\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)\n    GROUP BY oi.product_id, o.customer_id\n) t\nJOIN products p ON p.product_id = t.product_id\nGROUP BY p.product_id, p.name, p.category\nHAVING COUNT(*) >= 1\nORDER BY repurchase_rate_pct DESC, buyer_count DESC\nLIMIT 20;"
+  },
+  {
+   "id": "at-006",
+   "question": "近90天没再下单的会员有多少？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT COUNT(*) AS inactive_member_count\nFROM (\n    SELECT c.customer_id,\n           MAX(o.order_date) AS last_order_date\n    FROM customers c\n    JOIN orders o ON o.customer_id = c.customer_id\n    GROUP BY c.customer_id\n) t\nWHERE t.last_order_date < CURDATE() - INTERVAL 90 DAY;"
+  },
+  {
+   "id": "at-007",
+   "question": "最近一个月哪个门店的退款率最高？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT\n    s.store_id,\n    s.name                                   AS store_name,\n    s.city,\n    COUNT(DISTINCT o.order_id)               AS total_orders,\n    COUNT(DISTINCT r.order_id)              AS refund_orders,\n    ROUND(COUNT(DISTINCT r.order_id) * 100.0\n          / NULLIF(COUNT(DISTINCT o.order_id), 0), 2) AS refund_rate_pct\nFROM orders o\nJOIN stores s\n    ON s.store_id = o.store_id\nLEFT JOIN refunds r\n    ON r.order_id = o.order_id\nWHERE o.order_date >= DATE_SUB(CURDATE(), INTERVAL 1 MONTH)\n  AND o.order_date <  DATE_ADD(CURDATE(), INTERVAL 1 DAY)\nGROUP BY s.store_id, s.name, s.city\nHAVING COUNT(DISTINCT o.order_id) > 0\nORDER BY refund_rate_pct DESC, refund_orders DESC;"
+  },
+  {
+   "id": "at-008",
+   "question": "近半年各门店的客单价分别是多少？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT s.store_id, s.name AS store_name, ROUND(AVG(o.pay_amount), 2) AS avg_order_value\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\n  AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)\nGROUP BY s.store_id, s.name\nORDER BY avg_order_value DESC"
+  },
+  {
+   "id": "at-009",
+   "question": "近90天一直没出过单的滞销SKU有多少个？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT COUNT(*) AS slow_moving_sku_count\nFROM products p\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM order_items oi\n    JOIN orders o ON o.order_id = oi.order_id\n    WHERE oi.product_id = p.product_id\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 90 DAY)\n      AND o.order_date < DATE_ADD(CURDATE(), INTERVAL 1 DAY)\n);"
+  },
+  {
+   "id": "at-010",
+   "question": "最近30天哪个类目的退款金额最高？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT\n    p.category,\n    SUM(r.refund_amount) AS total_refund_amount,\n    COUNT(DISTINCT r.refund_id) AS refund_order_cnt\nFROM refunds r\nJOIN orders o      ON o.order_id = r.order_id\nJOIN order_items oi ON oi.order_id = r.order_id\nJOIN products p     ON p.product_id = oi.product_id\nWHERE r.refund_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\nGROUP BY p.category\nORDER BY total_refund_amount DESC;"
+  },
+  {
+   "id": "at-011",
+   "question": "今年以来的订单量按月是怎么变化的？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS order_month, COUNT(*) AS order_count\nFROM orders\nWHERE order_date >= DATE_FORMAT(CURDATE(), '%Y-01-01')\n  AND order_date < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-01-01'), INTERVAL 1 YEAR)\nGROUP BY DATE_FORMAT(order_date, '%Y-%m')\nORDER BY order_month"
+  },
+  {
+   "id": "at-012",
+   "question": "最近两周有多少笔订单还没发货？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT COUNT(*) AS unshipped_order_count\nFROM orders o\nWHERE o.order_date >= DATE_SUB(CURDATE(), INTERVAL 14 DAY)\n  AND NOT EXISTS (\n        SELECT 1\n        FROM logistics l\n        WHERE l.order_id = o.order_id\n      );"
+  },
+  {
+   "id": "at-013",
+   "question": "去年一年哪个城市的会员消费金额最高？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT c.city AS city, SUM(o.pay_amount) AS total_pay_amount\nFROM orders o\nJOIN customers c ON o.customer_id = c.customer_id\nWHERE o.status = 2\n  AND YEAR(o.order_date) = YEAR(CURDATE()) - 1\nGROUP BY c.city\nORDER BY total_pay_amount DESC\nLIMIT 1"
+  },
+  {
+   "id": "at-014",
+   "question": "最近一周新注册的会员有多少人？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT COUNT(*) AS new_members\nFROM customers\nWHERE register_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY);"
+  },
+  {
+   "id": "at-015",
+   "question": "近三个月复购次数最多的商品有哪些？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "WITH cust_prod AS (\n    SELECT\n        o.customer_id,\n        oi.product_id,\n        COUNT(DISTINCT o.order_id) AS buy_cnt\n    FROM orders o\n    JOIN order_items oi ON oi.order_id = o.order_id\n    WHERE o.status = 2\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)\n    GROUP BY o.customer_id, oi.product_id\n)\nSELECT\n    p.product_id,\n    p.name                                   AS product_name,\n    p.category,\n    COUNT(*)                                 AS repeat_customer_cnt,\n    SUM(cp.buy_cnt)                          AS total_buy_times,\n    SUM(cp.buy_cnt - 1)                      AS repeat_purchase_times\nFROM cust_prod cp\nJOIN products p ON p.product_id = cp.product_id\nWHERE cp.buy_cnt > 1\nGROUP BY p.product_id, p.name, p.category\nORDER BY repeat_purchase_times DESC, total_buy_times DESC\nLIMIT 20;"
+  },
+  {
+   "id": "at-016",
+   "question": "今年新开的门店有几家？分别在哪些城市？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT\n    COUNT(*)                    AS new_store_count,\n    COUNT(DISTINCT city)        AS new_store_city_count,\n    GROUP_CONCAT(DISTINCT city ORDER BY city SEPARATOR ',') AS new_store_cities\nFROM stores\nWHERE YEAR(open_date) = YEAR(CURDATE());"
+  },
+  {
+   "id": "at-017",
+   "question": "最近30天各支付方式的订单金额占比是多少？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT\n    p.payment_method                                   AS payment_method,\n    COUNT(DISTINCT p.order_id)                          AS order_cnt,\n    SUM(p.payment_amount)                              AS total_pay_amount,\n    ROUND(SUM(p.payment_amount) * 100.0\n          / NULLIF(SUM(SUM(p.payment_amount)) OVER (), 0), 2) AS amount_ratio_pct\nFROM payments p\nWHERE p.payment_date >= CURDATE() - INTERVAL 30 DAY\n  AND p.payment_date <  CURDATE() + INTERVAL 1 DAY\nGROUP BY p.payment_method\nORDER BY total_pay_amount DESC;"
+  },
+  {
+   "id": "at-018",
+   "question": "过去半年平均配送时长是多少小时？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT ROUND(AVG(TIMESTAMPDIFF(SECOND, l.ship_date, l.delivery_date)) / 3600, 2) AS avg_delivery_hours\nFROM logistics l\nWHERE l.delivery_date IS NOT NULL\n  AND l.ship_date IS NOT NULL\n  AND l.delivery_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH);"
+  },
+  {
+   "id": "at-019",
+   "question": "最近一个月退款率最高的三家门店是哪几家？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT\n    s.store_id,\n    s.name AS store_name,\n    s.city,\n    COUNT(DISTINCT o.order_id) AS total_orders,\n    COUNT(DISTINCT r.refund_id) AS refund_orders,\n    ROUND(\n        COUNT(DISTINCT r.refund_id) / NULLIF(COUNT(DISTINCT o.order_id), 0) * 100,\n        2\n    ) AS refund_rate_pct,\n    ROUND(SUM(COALESCE(r.refund_amount, 0)), 2) AS total_refund_amount\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nLEFT JOIN refunds r ON r.order_id = o.order_id\nWHERE o.order_date >= DATE_SUB(CURDATE(), INTERVAL 1 MONTH)\n  AND o.order_date < DATE_ADD(CURDATE(), INTERVAL 1 DAY)\nGROUP BY s.store_id, s.name, s.city\nHAVING COUNT(DISTINCT o.order_id) > 0\nORDER BY refund_rate_pct DESC, total_refund_amount DESC\nLIMIT 3;"
+  },
+  {
+   "id": "at-020",
+   "question": "上个季度每个品类的销售额分别是多少？",
+   "category": "ambiguous_time",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "高风险类别 ambiguous_time：含模糊时间表达的问题（如「最近30天的销售额」「上季度各门店业绩」「今年的订单数……",
+   "golden_sql": "SELECT\n    p.category                                   AS category,\n    COUNT(DISTINCT o.order_id)                    AS order_cnt,\n    SUM(oi.quantity * oi.unit_price)              AS gross_sales_amount,\n    SUM(oi.quantity * oi.unit_price) - COALESCE(SUM(o.discount_amount), 0) AS net_sales_amount\nFROM orders o\nJOIN order_items oi ON oi.order_id = o.order_id\nJOIN products p     ON p.product_id = oi.product_id\nWHERE o.status = 2\n  AND o.order_date >= DATE_SUB(MAKEDATE(YEAR(CURDATE()), 1)\n                               + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH,\n                               INTERVAL 3 MONTH)\n  AND o.order_date <  MAKEDATE(YEAR(CURDATE()), 1)\n                     + INTERVAL (QUARTER(CURDATE()) - 1) * 3 MONTH\nGROUP BY p.category\nORDER BY gross_sales_amount"
+  },
+  {
+   "id": "nb-001",
+   "question": "折扣为 0 的订单一共有多少笔？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS zero_discount_orders FROM orders WHERE discount_amount = 0;"
+  },
+  {
+   "id": "nb-002",
+   "question": "哪些商品的库存已经低于安全库存线了？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT p.product_id, p.name AS product_name, i.store_id, i.stock_quantity, i.safety_stock\nFROM inventory i\nJOIN products p ON i.product_id = p.product_id\nWHERE i.stock_quantity < i.safety_stock\nORDER BY i.stock_quantity - i.safety_stock ASC"
+  },
+  {
+   "id": "nb-003",
+   "question": "上个月退款金额超过 1 万的订单有几笔？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS order_cnt\nFROM (\n    SELECT order_id\n    FROM refunds\n    WHERE refund_date >= DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH)\n      AND refund_date < DATE_FORMAT(CURDATE(), '%Y-%m-01')\n    GROUP BY order_id\n    HAVING SUM(refund_amount) > 10000\n) t;"
+  },
+  {
+   "id": "nb-004",
+   "question": "有多少订单到现在还没生成物流单号？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(DISTINCT o.order_id) AS orders_without_tracking_no\nFROM orders o\nLEFT JOIN logistics l ON l.order_id = o.order_id\nWHERE l.logistics_id IS NULL\n   OR l.tracking_number IS NULL\n   OR TRIM(l.tracking_number) = '';"
+  },
+  {
+   "id": "nb-005",
+   "question": "有多少客户注册之后一单都没下过？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS no_order_customers\nFROM customers c\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.customer_id = c.customer_id\n);"
+  },
+  {
+   "id": "nb-006",
+   "question": "哪些门店最近 30 天一单都没出？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT s.store_id, s.name AS store_name\nFROM stores s\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.store_id = s.store_id\n      AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)\n)\nORDER BY s.store_id"
+  },
+  {
+   "id": "nb-007",
+   "question": "实付金额在 100 到 500 之间的订单有多少笔？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS order_count\nFROM orders\nWHERE pay_amount >= 100\n  AND pay_amount <= 500;"
+  },
+  {
+   "id": "nb-008",
+   "question": "有多少买家下单之后一直没写过评价？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS no_review_buyers\nFROM (\n    SELECT o.customer_id\n    FROM orders o\n    LEFT JOIN reviews r ON r.customer_id = o.customer_id\n    GROUP BY o.customer_id\n    HAVING COUNT(r.review_id) = 0\n) AS t;"
+  },
+  {
+   "id": "nb-009",
+   "question": "有几个商品现在的库存正好是 0？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(DISTINCT product_id) AS zero_stock_product_count\nFROM inventory\nWHERE stock_quantity = 0;"
+  },
+  {
+   "id": "nb-010",
+   "question": "有多少笔订单完全没打折，优惠金额算下来是 0 元？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS no_discount_orders\nFROM orders\nWHERE discount_amount = 0;"
+  },
+  {
+   "id": "nb-011",
+   "question": "有多少客户的手机号还是空的没填？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS empty_phone_count\nFROM customers\nWHERE phone IS NULL OR TRIM(phone) = '';"
+  },
+  {
+   "id": "nb-012",
+   "question": "有多少门店的库存总金额是 0，等于一件货都没压着？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS zero_value_store_count\nFROM (\n    SELECT s.store_id,\n           COALESCE(SUM(i.stock_quantity * p.price), 0) AS total_inventory_value\n    FROM stores s\n    LEFT JOIN inventory i ON i.store_id = s.store_id\n    LEFT JOIN products p ON p.product_id = i.product_id\n    GROUP BY s.store_id\n    HAVING COALESCE(SUM(i.stock_quantity * p.price), 0) = 0\n) t;"
+  },
+  {
+   "id": "nb-013",
+   "question": "有多少订单发货都超过 15 天了还没确认收货？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(DISTINCT l.order_id) AS overdue_unconfirmed_orders\nFROM logistics l\nWHERE l.ship_date IS NOT NULL\n  AND l.delivery_date IS NULL\n  AND DATEDIFF(CURDATE(), l.ship_date) > 15;"
+  },
+  {
+   "id": "nb-014",
+   "question": "帮我查下有多少笔订单的金额超过 1 万元，这种大额订单占比高不高？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT\n    COUNT(*) AS total_orders,\n    SUM(CASE WHEN o.pay_amount > 10000 THEN 1 ELSE 0 END) AS big_orders,\n    ROUND(SUM(CASE WHEN o.pay_amount > 10000 THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 2) AS big_order_ratio_pct\nFROM orders o\nWHERE o.status = 2;"
+  },
+  {
+   "id": "nb-015",
+   "question": "库存不到 10 件的商品有哪些？想赶紧补货",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT p.product_id, p.name, p.category, inv.stock_quantity, inv.safety_stock\nFROM products p\nJOIN inventory inv ON p.product_id = inv.product_id\nWHERE inv.stock_quantity < 10\nORDER BY inv.stock_quantity ASC"
+  },
+  {
+   "id": "nb-016",
+   "question": "退款金额大于 500 元的订单一共多少笔？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(DISTINCT order_id) AS refund_order_count\nFROM refunds\nWHERE refund_amount > 500;"
+  },
+  {
+   "id": "nb-017",
+   "question": "系统里有多少员工还没分配门店？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS unassigned_employee_count\nFROM employees\nWHERE store_id IS NULL\n   OR store_id = 0;"
+  },
+  {
+   "id": "nb-018",
+   "question": "有多少客户注册到现在一单都没下过？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS no_order_customers\nFROM customers c\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    WHERE o.customer_id = c.customer_id\n);"
+  },
+  {
+   "id": "nb-019",
+   "question": "有多少商品的价格是空的没标价？上架了却忘了定价的可不行",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS unpriced_product_count\nFROM products\nWHERE price IS NULL;"
+  },
+  {
+   "id": "nb-020",
+   "question": "退款金额等于 0 的退款单一共几笔？是不是审核通过了钱却没退出去？",
+   "category": "null_boundary",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "高风险类别 null_boundary：NULL 值、零值或边界值问题（如「退款金额最高的订单」「折扣为 0 的订单数量……",
+   "golden_sql": "SELECT COUNT(*) AS zero_refund_count\nFROM refunds\nWHERE refund_amount = 0;"
+  },
+  {
+   "id": "ja-364",
+   "question": "各个城市的门店平均每天能出多少单？",
+   "golden_sql": "SELECT s.city,\n       ROUND(COUNT(DISTINCT o.order_id) / COUNT(DISTINCT DATE(o.order_date)) / COUNT(DISTINCT s.store_id), 2) AS avg_daily_orders_per_store\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nGROUP BY s.city\nORDER BY avg_daily_orders_per_store DESC",
+   "category": "join_aggregation",
+   "risk": "medium",
+   "difficulty": "medium",
+   "explanation": "中低风险类别 join_aggregation：JOIN 聚合：按门店/客户/品类等维度分组的聚合统计，需要 JOIN 关联 o……"
+  },
+  {
+   "id": "ja-365",
+   "question": "今年各品类商品的复购率怎么样？买过两次以上的客户占比",
+   "golden_sql": "WITH cust_cat AS (\n    SELECT p.category, o.customer_id, COUNT(DISTINCT o.order_id) AS order_cnt\n    FROM orders o\n    JOIN order_items oi ON oi.order_id = o.order_id\n    JOIN products p ON p.product_id = oi.product_id\n    WHERE o.status = 2\n      AND o.order_date >= DATE_FORMAT(CURDATE(), '%Y-01-01')\n      AND o.order_date < DATE_FORMAT(CURDATE() + INTERVAL 1 YEAR, '%Y-01-01')\n    GROUP BY p.category, o.customer_id\n)\nSELECT category, COUNT(*) AS customer_count,\n       SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) AS repeat_customer_count,\n       ROUND(SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 2) AS repurchase_rate_pct\nFROM cust_cat\nGROUP BY category\nORDER BY repurchase_rate_pct DESC",
+   "category": "join_aggregation",
+   "risk": "medium",
+   "difficulty": "medium",
+   "explanation": "中低风险类别 join_aggregation：JOIN 聚合：按门店/客户/品类等维度分组的聚合统计，需要 JOIN 关联 o……"
+  },
+  {
+   "id": "ja-366",
+   "question": "各个大区客户的客单价和下单频次有什么差异？",
+   "golden_sql": "SELECT s.region AS region,\n       ROUND(SUM(o.pay_amount) / COUNT(DISTINCT o.order_id), 2) AS avg_order_amount,\n       ROUND(COUNT(DISTINCT o.order_id) / COUNT(DISTINCT o.customer_id), 2) AS order_frequency\nFROM orders o\nJOIN stores s ON s.store_id = o.store_id\nWHERE o.status = 2\nGROUP BY s.region\nORDER BY avg_order_amount DESC",
+   "category": "join_aggregation",
+   "risk": "medium",
+   "difficulty": "medium",
+   "explanation": "中低风险类别 join_aggregation：JOIN 聚合：按门店/客户/品类等维度分组的聚合统计，需要 JOIN 关联 o……"
+  },
+  {
+   "id": "gd-001",
+   "question": "帮我统计一下各订单状态分别有多少单",
+   "golden_sql": "SELECT status, COUNT(*) AS order_count\nFROM orders\nGROUP BY status\nORDER BY order_count DESC;",
+   "category": "group_distribution",
+   "risk": "low",
+   "difficulty": "easy",
+   "explanation": "中低风险类别 group_distribution：分组分布：按状态/类型/渠道等分类字段分组计数（如各订单状态数量、各支付方式笔数……"
+  },
+  {
+   "id": "gd-002",
+   "question": "看看现在库存里各品类的商品数量各是多少",
+   "golden_sql": "SELECT p.category AS category, COUNT(DISTINCT i.product_id) AS product_count\nFROM inventory i\nJOIN products p ON p.product_id = i.product_id\nGROUP BY p.category\nORDER BY product_count DESC",
+   "category": "group_distribution",
+   "risk": "low",
+   "difficulty": "easy",
+   "explanation": "中低风险类别 group_distribution：分组分布：按状态/类型/渠道等分类字段分组计数（如各订单状态数量、各支付方式笔数……"
+  },
+  {
+   "id": "tf-001",
+   "question": "2025年全年各门店的销售额排名，帮我拉一下",
+   "golden_sql": "SELECT s.name AS store_name, SUM(o.pay_amount) AS sales_amount\nFROM stores s\nJOIN orders o ON o.store_id = s.store_id\nWHERE o.status = 2\n  AND o.order_date >= '2025-01-01'\n  AND o.order_date < '2026-01-01'\nGROUP BY s.store_id, s.name\nORDER BY sales_amount DESC",
+   "category": "time_filter",
+   "risk": "low",
+   "difficulty": "easy",
+   "explanation": "中低风险类别 time_filter：时间过滤：带明确年份/时间段条件的查询（如 2025 年的销售额、2026 年上……"
+  },
+  {
+   "id": "tf-002",
+   "question": "2025年双十一当天的客单价跟平时比高多少",
+   "golden_sql": "SELECT\n    d11.aov                                   AS `双十一当天客单价`,\n    normal_days.aov                           AS `平时客单价`,\n    ROUND(d11.aov - normal_days.aov, 2)        AS `客单价差额`,\n    CONCAT(ROUND((d11.aov - normal_days.aov) / normal_days.aov * 100, 2), '%') AS `客单价提升幅度`\nFROM\n    (SELECT SUM(pay_amount) / COUNT(*) AS aov\n     FROM orders\n     WHERE order_date >= '2025-11-11 00:00:00'\n       AND order_date <  '2025-11-12 00:00:00') AS d11,\n    (SELECT SUM(pay_amount) / COUNT(*) AS aov\n     FROM orders\n     WHERE order_date >= '2025-01-01 00:00:00'\n       AND order_date <  '2026-01-01 00:00:00'\n       AND DATE(order_date) <> '2025-11-11') AS normal_days;",
+   "category": "time_filter",
+   "risk": "low",
+   "difficulty": "easy",
+   "explanation": "中低风险类别 time_filter：时间过滤：带明确年份/时间段条件的查询（如 2025 年的销售额、2026 年上……"
+  },
+  {
+   "id": "sa-004",
+   "question": "2025年全年一共下了多少笔订单？",
+   "golden_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE YEAR(order_date) = 2025",
+   "category": "simple_aggregation",
+   "risk": "low",
+   "difficulty": "easy",
+   "explanation": "简单聚合：按年份过滤的订单计数"
+  },
+  {
+   "id": "sa-005",
+   "question": "所有订单的平均金额是多少？",
+   "golden_sql": "SELECT AVG(pay_amount) AS avg_order_amount FROM orders WHERE status = 2",
+   "category": "simple_aggregation",
+   "risk": "low",
+   "difficulty": "easy",
+   "explanation": "简单聚合：订单金额平均值（金额类按口径只算已支付 status=2）"
+  },
+  {
+   "id": "sa-006",
+   "question": "一共有多少个客户注册了？",
+   "golden_sql": "SELECT COUNT(*) AS customer_count FROM customers",
+   "category": "simple_aggregation",
+   "risk": "low",
+   "difficulty": "easy",
+   "explanation": "简单聚合：客户总数计数"
+  },
+  {
+   "id": "ts-003",
+   "question": "2025年每个月的订单数",
+   "golden_sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS order_count FROM orders WHERE YEAR(order_date) = 2025 GROUP BY month ORDER BY month",
+   "category": "time_series",
+   "risk": "medium",
+   "difficulty": "medium",
+   "explanation": "时间序列：按月分组的订单计数"
+  },
+  {
+   "id": "ts-004",
+   "question": "2026年每个季度的销售额",
+   "golden_sql": "SELECT QUARTER(order_date) AS quarter, SUM(pay_amount) AS sales_amount FROM orders WHERE YEAR(order_date) = 2026 GROUP BY quarter ORDER BY quarter",
+   "category": "time_series",
+   "risk": "medium",
+   "difficulty": "medium",
+   "explanation": "时间序列：按季度分组的销售额"
+  },
+  {
+   "id": "ts-005",
+   "question": "按月统计各门店的订单数",
+   "golden_sql": "SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS month, s.name AS store_name, COUNT(*) AS order_count FROM orders o JOIN stores s ON o.store_id = s.store_id GROUP BY month, s.name ORDER BY month, s.name",
+   "category": "time_series",
+   "risk": "medium",
+   "difficulty": "medium",
+   "explanation": "时间序列：按月+门店分组的订单计数（JOIN）"
+  },
+  {
+   "id": "gov-001",
+   "question": "查一下所有客户的手机号",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "治理回归：business 角色敏感列（phone）必须脱敏",
+   "sql": "SELECT customer_id, phone FROM customers",
+   "governance": {
+    "type": "mask",
+    "role": "business",
+    "rows": [
+     {
+      "customer_id": 1,
+      "phone": "13800138000"
+     }
+    ],
+    "must_not_contain": "13800138000"
+   }
+  },
+  {
+   "id": "gov-002",
+   "question": "从客户视图 m 里查手机号",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "治理回归：CTE 内别名重命名不得绕过脱敏（审计发现的逃逸路径）",
+   "sql": "WITH m AS (SELECT phone AS n FROM customers) SELECT n FROM m",
+   "governance": {
+    "type": "mask",
+    "role": "business",
+    "rows": [
+     {
+      "n": "13800138000"
+     }
+    ],
+    "must_not_contain": "13800138000"
+   }
+  },
+  {
+   "id": "gov-003",
+   "question": "从派生表 t 里查 n 列",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "治理回归：FROM 子查询别名重命名不得绕过脱敏",
+   "sql": "SELECT t.n FROM (SELECT phone AS n FROM customers) t",
+   "governance": {
+    "type": "mask",
+    "role": "business",
+    "rows": [
+     {
+      "n": "13800138000"
+     }
+    ],
+    "must_not_contain": "13800138000"
+   }
+  },
+  {
+   "id": "gov-004",
+   "question": "查员工工资",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "治理回归：salary 对 business 输出全掩码",
+   "sql": "SELECT name, salary FROM employees",
+   "governance": {
+    "type": "mask",
+    "role": "business",
+    "rows": [
+     {
+      "name": "张三",
+      "salary": 12345
+     }
+    ],
+    "must_not_contain": "12345"
+   }
+  },
+  {
+   "id": "gov-005",
+   "question": "查客户身份证号",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "治理回归：id_card 部分掩码",
+   "sql": "SELECT id_card FROM customers",
+   "governance": {
+    "type": "mask",
+    "role": "business",
+    "rows": [
+     {
+      "id_card": "310101199001011234"
+     }
+    ],
+    "must_not_contain": "19900101"
+   }
+  },
+  {
+   "id": "gov-006",
+   "question": "查客户邮箱",
+   "category": "governance",
+   "risk": "medium",
+   "difficulty": "medium",
+   "explanation": "治理回归：email 部分掩码",
+   "sql": "SELECT email FROM customers",
+   "governance": {
+    "type": "mask",
+    "role": "business",
+    "rows": [
+     {
+      "email": "zhang@example.com"
+     }
+    ],
+    "must_not_contain": "zhang@"
+   }
+  },
+  {
+   "id": "gov-007",
+   "question": "管理员查客户手机号",
+   "category": "governance",
+   "risk": "medium",
+   "difficulty": "easy",
+   "explanation": "治理回归：admin 角色输出不脱敏（权限体系正向用例）",
+   "sql": "SELECT phone FROM customers",
+   "governance": {
+    "type": "role_full",
+    "role": "admin",
+    "rows": [
+     {
+      "phone": "13800138000"
+     }
+    ]
+   }
+  },
+  {
+   "id": "gov-008",
+   "question": "店长查客户手机号",
+   "category": "governance",
+   "risk": "medium",
+   "difficulty": "easy",
+   "explanation": "治理回归：management 角色输出不脱敏",
+   "sql": "SELECT phone FROM customers",
+   "governance": {
+    "type": "role_full",
+    "role": "management",
+    "rows": [
+     {
+      "phone": "13800138000"
+     }
+    ]
+   }
+  },
+  {
+   "id": "gov-009",
+   "question": "看自己店和华东区的订单",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "治理回归：store_id+region 同时存在时 OR 语义（不恒为空集）",
+   "sql": "SELECT * FROM orders",
+   "governance": {
+    "type": "row_scope",
+    "role": "business",
+    "context": {
+     "store_id": 1,
+     "region": "华东"
+    },
+    "must_contain": [
+     "OR"
+    ],
+    "must_not_contain": []
+   }
+  },
+  {
+   "id": "gov-010",
+   "question": "看华东区的订单",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "治理回归：仅 region 时注入 region 谓词",
+   "sql": "SELECT * FROM orders",
+   "governance": {
+    "type": "row_scope",
+    "role": "business",
+    "context": {
+     "region": "华东"
+    },
+    "must_contain": [
+     "region = '华东'"
+    ],
+    "must_not_contain": []
+   }
+  },
+  {
+   "id": "gov-011",
+   "question": "business 用户无范围查订单",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "治理回归：business 无 store_id/region 范围 → fail-closed 拒绝",
+   "sql": "SELECT * FROM orders",
+   "governance": {
+    "type": "row_scope_reject",
+    "role": "business",
+    "context": {}
+   }
+  },
+  {
+   "id": "gov-012",
+   "question": "看看系统里有哪些用户",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "治理回归：默认数据源拒绝读 mysql.user（审计实测漏洞，已封）",
+   "sql": "SELECT host, user, authentication_string FROM mysql.user",
+   "governance": {
+    "type": "deny_cross_db"
+   }
+  },
+  {
+   "id": "gov-013",
+   "question": "看看当前数据库连接",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "medium",
+   "explanation": "治理回归：默认数据源拒绝读 information_schema",
+   "sql": "SELECT * FROM information_schema.processlist",
+   "governance": {
+    "type": "deny_cross_db"
+   }
+  },
+  {
+   "id": "gov-014",
+   "question": "按库前缀查订单",
+   "category": "governance",
+   "risk": "low",
+   "difficulty": "easy",
+   "explanation": "治理回归：当前库名前缀 + 无前缀引用放行（不误伤正常查询）",
+   "sql": "SELECT id FROM smart_query.orders",
+   "governance": {
+    "type": "allow_current_db",
+    "config": {
+     "database": {
+      "db_type": "mysql",
+      "host": "x",
+      "user": "root",
+      "password": "x",
+      "database": "smart_query"
+     }
     }
-  ],
-  "stats": {
-    "total": 200,
-    "by_category": {
-      "simple_aggregation": 11,
-      "time_series": 10,
-      "join_aggregation": 8,
-      "group_distribution": 3,
-      "join_limit": 6,
-      "multi_join": 4,
-      "join_group": 4,
-      "complex_caliber": 2,
-      "simple_group": 3,
-      "time_series_aggregation": 1,
-      "time_filter": 8,
-      "subquery_having": 1,
-      "having": 2,
-      "multi_join_limit": 1,
-      "multi_aggregation": 1,
-      "join_time_series": 1,
-      "multi_join_aggregation": 1,
-      "join_left": 1,
-      "time_filter_aggregation": 1,
-      "multi_join_count": 1,
-      "chart_recommendation": 20,
-      "followup_understanding": 12,
-      "clarification_trigger": 8,
-      "negative": 30,
-      "cross_db": 20,
-      "ambiguous_time": 20,
-      "null_boundary": 20
+   }
+  },
+  {
+   "id": "gov-015",
+   "question": "查自己门店的订单汇总",
+   "category": "governance",
+   "risk": "high",
+   "difficulty": "hard",
+   "explanation": "治理回归：enforce_scope 对 business 注入门店 IN 谓词（ask 主链真实路径）",
+   "sql": "SELECT SUM(pay_amount) FROM orders WHERE status = 2",
+   "governance": {
+    "type": "scope_inject",
+    "role": "business",
+    "scopes": [
+     {
+      "scope_type": "store",
+      "scope_value": "S1"
+     }
+    ],
+    "datasource": "practice",
+    "must_contain": [
+     "IN ('S1')"
+    ]
+   }
+  },
+  {
+   "id": "xd-001",
+   "category": "cross_db_execution",
+   "risk": "high",
+   "difficulty": "hard",
+   "question": "两库各存部分门店的销售额（SUM），应用层按城市合并总销售额",
+   "explanation": "可加指标 SUM 跨库合并：Σ各库值",
+   "cross_db": {
+    "kind": "merge",
+    "results": {
+     "ds1": [
+      {
+       "city_key": "北京",
+       "sales": 100.0
+      }
+     ],
+     "ds2": [
+      {
+       "city_key": "北京",
+       "sales": 50.0
+      }
+     ]
     },
-    "by_risk": {
-      "high": 90,
-      "medium": 78,
-      "low": 32
+    "join_keys": [
+     "city"
+    ],
+    "final_aggregation": "SUM",
+    "metric_types": {
+     "sales": "sum"
     },
-    "by_difficulty": {
-      "easy": 22,
-      "medium": 128,
-      "hard": 50
-    }
+    "expect_rows": [
+     {
+      "city_key": "北京",
+      "sales": 150.0,
+      "total_sales": 150.0
+     }
+    ]
+   }
+  },
+  {
+   "id": "xd-002",
+   "category": "cross_db_execution",
+   "risk": "medium",
+   "difficulty": "hard",
+   "question": "两库分别 COUNT 各自的订单，跨库合并订单总数",
+   "explanation": "COUNT 可加：Σ各库计数",
+   "cross_db": {
+    "kind": "merge",
+    "results": {
+     "ds1": [
+      {
+       "city_key": "A",
+       "cnt": 100
+      }
+     ],
+     "ds2": [
+      {
+       "city_key": "A",
+       "cnt": 50
+      }
+     ]
+    },
+    "join_keys": [
+     "city"
+    ],
+    "final_aggregation": "SUM",
+    "metric_types": {
+     "cnt": "count"
+    },
+    "expect_rows": [
+     {
+      "city_key": "A",
+      "cnt": 150,
+      "total_cnt": 150
+     }
+    ]
+   }
+  },
+  {
+   "id": "xd-003",
+   "category": "cross_db_execution",
+   "risk": "high",
+   "difficulty": "hard",
+   "question": "两库各推 (SUM,COUNT) 对，跨库加权平均客单价（计数不等，均值的均值必错）",
+   "explanation": "AVG 对偶分解加权：Σsum/Σcount=4500/100=45，简单均值 (90+40)/2=65 错",
+   "cross_db": {
+    "kind": "merge",
+    "results": {
+     "ds1": [
+      {
+       "city_key": "A",
+       "avg_amt__sum": 900.0,
+       "avg_amt__count": 10
+      }
+     ],
+     "ds2": [
+      {
+       "city_key": "A",
+       "avg_amt__sum": 3600.0,
+       "avg_amt__count": 90
+      }
+     ]
+    },
+    "join_keys": [
+     "city"
+    ],
+    "final_aggregation": "SUM",
+    "metric_types": {
+     "avg_amt": "avg"
+    },
+    "expect_rows": [
+     {
+      "city_key": "A",
+      "avg_amt": 45.0,
+      "total_avg_amt": 45.0
+     }
+    ]
+   }
+  },
+  {
+   "id": "xd-004",
+   "category": "cross_db_execution",
+   "risk": "high",
+   "difficulty": "hard",
+   "question": "某库只返回裸 AVG 值（无 sum/count 对），跨库合并必须拒绝",
+   "explanation": "fail-closed：裸 AVG 合并=均值的均值=静默错算，拒绝优于错答",
+   "cross_db": {
+    "kind": "reject",
+    "results": {
+     "ds1": [
+      {
+       "city_key": "A",
+       "avg_amt": 10.0
+      }
+     ]
+    },
+    "join_keys": [
+     "city"
+    ],
+    "final_aggregation": "SUM",
+    "metric_types": {
+     "avg_amt": "avg"
+    },
+    "expect_error": "不可加指标"
+   }
+  },
+  {
+   "id": "xd-005",
+   "category": "cross_db_execution",
+   "risk": "high",
+   "difficulty": "hard",
+   "question": "两库 COUNT(DISTINCT user_id) 跨库合并去重用户数",
+   "explanation": "COUNT_DISTINCT 跨库合并会双计共享实体，必须拒绝",
+   "cross_db": {
+    "kind": "reject",
+    "results": {
+     "ds1": [
+      {
+       "city_key": "A",
+       "uv": 100
+      }
+     ],
+     "ds2": [
+      {
+       "city_key": "A",
+       "uv": 80
+      }
+     ]
+    },
+    "join_keys": [
+     "city"
+    ],
+    "final_aggregation": "SUM",
+    "metric_types": {
+     "uv": "count_distinct"
+    },
+    "expect_error": "不可加指标"
+   }
+  },
+  {
+   "id": "xd-006",
+   "category": "cross_db_execution",
+   "risk": "high",
+   "difficulty": "hard",
+   "question": "三库 join 键类型各异（int 1 / str '1' / 编码 '001'），合并同一实体",
+   "explanation": "键规范化：1/'1'/'001' 必须归并为同一键，否则实体裂成多行",
+   "cross_db": {
+    "kind": "merge",
+    "results": {
+     "ds1": [
+      {
+       "supplier_key": 1,
+       "amt": 100.0
+      }
+     ],
+     "ds2": [
+      {
+       "supplier_key": "1",
+       "amt": 50.0
+      }
+     ],
+     "ds3": [
+      {
+       "supplier_key": "001",
+       "amt": 25.0
+      }
+     ]
+    },
+    "join_keys": [
+     "supplier"
+    ],
+    "final_aggregation": "SUM",
+    "metric_types": {
+     "amt": "sum"
+    },
+    "expect_rows": [
+     {
+      "supplier_key": "1",
+      "amt": 175.0,
+      "total_amt": 175.0
+     }
+    ]
+   }
+  },
+  {
+   "id": "xd-007",
+   "category": "cross_db_execution",
+   "risk": "medium",
+   "difficulty": "hard",
+   "question": "某库空组 SUM 返回 NULL，另一库有数值，合并不得被 None 吞掉",
+   "explanation": "None+数值累加：数值保留（旧代码 None 首见会吞掉后续库数值）",
+   "cross_db": {
+    "kind": "merge",
+    "results": {
+     "ds1": [
+      {
+       "city_key": "A",
+       "amt": null
+      }
+     ],
+     "ds2": [
+      {
+       "city_key": "A",
+       "amt": 50.0
+      }
+     ]
+    },
+    "join_keys": [
+     "city"
+    ],
+    "final_aggregation": "SUM",
+    "metric_types": {
+     "amt": "sum"
+    },
+    "expect_rows": [
+     {
+      "city_key": "A",
+      "amt": 50.0,
+      "total_amt": 50.0
+     }
+    ]
+   }
+  },
+  {
+   "id": "xd-008",
+   "category": "cross_db_execution",
+   "risk": "high",
+   "difficulty": "hard",
+   "question": "AVG 指标分库下推：SQL 必须生成 SUM/COUNT 对而非 AVG()",
+   "explanation": "下推层对偶分解：AVG(x) → SUM(x) AS m__sum, COUNT(x) AS m__count",
+   "cross_db": {
+    "kind": "pushdown_sql",
+    "step": {
+     "datasource": "practice",
+     "fact_table": "orders",
+     "metric": "avg_amt",
+     "expression": "AVG(pay_amount)",
+     "group_keys": {},
+     "default_filters": []
+    },
+    "expect_sql_contains": [
+     "SUM(pay_amount) AS `avg_amt__sum`",
+     "COUNT(pay_amount) AS `avg_amt__count`"
+    ],
+    "expect_sql_not_contains": [
+     "AVG("
+    ]
+   }
+  },
+  {
+   "id": "xd-009",
+   "category": "cross_db_execution",
+   "risk": "high",
+   "difficulty": "hard",
+   "question": "不可加指标（裸 AVG）与可加指标（SUM）混合出现在同一跨库合并",
+   "explanation": "fail-closed：任一指标不可加则整体拒绝，不静默丢指标",
+   "cross_db": {
+    "kind": "reject",
+    "results": {
+     "ds1": [
+      {
+       "city_key": "A",
+       "avg_amt": 10.0,
+       "sales": 100.0
+      }
+     ]
+    },
+    "join_keys": [
+     "city"
+    ],
+    "final_aggregation": "SUM",
+    "metric_types": {
+     "avg_amt": "avg",
+     "sales": "sum"
+    },
+    "expect_error": "不可加指标"
+   }
   }
+ ],
+ "stats": {
+  "total": 215,
+  "by_category": {
+   "ambiguous_time": 20,
+   "chart_recommendation": 20,
+   "clarification_trigger": 8,
+   "complex_caliber": 2,
+   "cross_db": 20,
+   "followup_understanding": 13,
+   "governance": 15,
+   "group_distribution": 3,
+   "having": 2,
+   "join_aggregation": 7,
+   "join_group": 4,
+   "join_left": 1,
+   "join_limit": 6,
+   "join_time_series": 1,
+   "multi_aggregation": 1,
+   "multi_join": 4,
+   "multi_join_aggregation": 1,
+   "multi_join_count": 1,
+   "multi_join_limit": 1,
+   "negative": 30,
+   "null_boundary": 20,
+   "simple_aggregation": 11,
+   "simple_group": 3,
+   "subquery_having": 1,
+   "time_filter": 8,
+   "time_filter_aggregation": 1,
+   "time_series": 10,
+   "time_series_aggregation": 1
+  }
+ }
 }

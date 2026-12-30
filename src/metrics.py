@@ -76,11 +76,6 @@ CACHE_HIT_RATE = Gauge(
 )
 
 
-def record_sql_generation(status: str = "success"):
-    """记录 SQL 生成（status: success/error）。"""
-    SQL_GENERATION_TOTAL.labels(status=status).inc()
-
-
 def record_sql_execution(status: str = "success"):
     """记录 SQL 执行（status: success/error）。"""
     SQL_EXECUTION_TOTAL.labels(status=status).inc()

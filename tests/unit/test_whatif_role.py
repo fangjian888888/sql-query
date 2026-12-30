@@ -1,4 +1,4 @@
-"""/whatif 基线查询不再硬编码 admin：角色显式声明 + business 行级过滤 + 未知角色拒绝。"""
+"""角色由服务端会话派生：请求体自报的 role 被忽略；business 无授权范围时拒绝。"""
 from __future__ import annotations
 
 import pytest
@@ -21,14 +21,27 @@ def anon(tmp_path, monkeypatch):
     return client
 
 
+def _login_as(client, username, password):
+    r = client.post("/auth/login", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    client.headers["x-csrf-token"] = r.json()["csrf_token"]
+    return client
+
+
 def test_whatif_rejects_business_without_scope(anon):
-    r = anon.post("/whatif", json={"baseline_value": 100, "scenarios": [{"name": "a", "change_pct": 10}], "role": "business"})
+    from src import admin_auth
+    admin_auth.create_user("biz1", "password123", "business")
+    _login_as(anon, "biz1", "password123")
+    r = anon.post("/whatif", json={"question": "总销售额", "scenarios": [{"name": "a", "change_pct": 10}]})
     assert r.status_code == 403
 
 
-def test_whatif_rejects_unknown_role(anon):
-    r = anon.post("/whatif", json={"baseline_value": 100, "scenarios": [{"name": "a", "change_pct": 10}], "role": "root"})
-    assert r.status_code == 403
+def test_whatif_ignores_client_supplied_role(anon, monkeypatch):
+    """admin 会话发送 role='root' 也应被忽略（服务端身份为准），走正常基线查询。"""
+    monkeypatch.setattr("src.web_main.generate_sql_with_knowledge", lambda q, c: "SELECT 1 AS v")
+    monkeypatch.setattr("src.execution.execute_sql", lambda sql, c: [{"v": 100}])
+    r = anon.post("/whatif", json={"question": "总销售额", "scenarios": [{"name": "a", "change_pct": 10}], "role": "root"})
+    assert r.status_code == 200
 
 
 def test_whatif_admin_baseline_unchanged(anon, monkeypatch):

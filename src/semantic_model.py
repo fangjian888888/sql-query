@@ -69,7 +69,51 @@ def load_semantic_model(path: Path | str = _DEFAULT_MODEL) -> dict[str, Any]:
     for obj in model["objects"]:
         if isinstance(obj, dict) and not obj.get("name"):
             raise ValueError("semantic model object missing required 'name'")
+    # scope_columns（多用户权限下推）：指标可选声明其事实表的范围列，
+    # 格式 {store: "table.column", region: "table.column"}，至少一个键。
+    # 缺省（None）= 未声明 → business 查询对该事实 fail closed 拒绝；
+    # 畸形（非 dict / 键非法 / 值非 "table.column"）= 配置 bug → fail loudly。
+    for metric in model["metrics"]:
+        if not isinstance(metric, dict):
+            continue
+        sc = metric.get("scope_columns")
+        if sc is None:
+            continue
+        if not isinstance(sc, dict) or not sc:
+            raise ValueError(
+                f"metric '{metric.get('name')}' scope_columns must be a non-empty mapping or null"
+            )
+        for key, value in sc.items():
+            if key not in ("store", "region"):
+                raise ValueError(
+                    f"metric '{metric.get('name')}' scope_columns has illegal key '{key}'"
+                )
+            if not isinstance(value, str) or "." not in value or len(value.split(".")) != 2:
+                raise ValueError(
+                    f"metric '{metric.get('name')}' scope_columns.{key} must be 'table.column', got {value!r}"
+                )
     return model
+
+
+def fact_scope_columns(model: dict[str, Any], fact_table: str) -> dict[str, str] | None:
+    """返回某事实表的范围列声明（{store/region: 'table.column'}）。
+
+    同一事实表下多个指标的声明必须一致；无声明返回 None（fail closed）。
+    """
+    declared: dict[str, str] | None = None
+    for metric in model.get("metrics", []):
+        if not isinstance(metric, dict) or metric.get("fact_table") != fact_table:
+            continue
+        sc = metric.get("scope_columns")
+        if not sc:
+            continue
+        if declared is None:
+            declared = dict(sc)
+        elif declared != dict(sc):
+            raise ValueError(
+                f"conflicting scope_columns for fact table '{fact_table}'"
+            )
+    return declared
 
 
 def load_verified_queries(path: Path | str | None = None) -> list[dict[str, Any]]:

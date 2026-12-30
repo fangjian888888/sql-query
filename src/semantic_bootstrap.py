@@ -394,6 +394,9 @@ def bootstrap_semantic_draft(datasource: str, config: dict[str, Any], force: boo
 
     # 草稿写到独立文件（*_semantic_draft.yaml）：绝不覆盖生产模型。
     # 晋级流程：人工审核草稿 → 确认口径 → 复制为主模型文件 → 重载 → 体检 → 审批。
+    from src.web_deps import valid_datasource_name
+    if not valid_datasource_name(datasource):
+        return {"status": "error", "message": f"非法数据源名：{datasource!r}（只允许字母数字下划线连字符）"}
     draft_path = _KNOWLEDGE_DIR / f"{datasource}_semantic_draft.yaml"
     target = _KNOWLEDGE_DIR / f"{datasource}_semantic.yaml"
     if draft_path.exists() and not force:

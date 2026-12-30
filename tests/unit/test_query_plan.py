@@ -112,7 +112,8 @@ def test_unknown_datasource_does_not_fall_back_to_practice_catalog():
 
 
 def test_equal_length_relationship_paths_are_ambiguous():
-    model = {**MODEL, "relationships": [
+    # allowed_dimensions 需包含 region_dim，否则维度在路径检查前被 allowlist 跳过（与本测试意图无关）
+    model = {**MODEL, "metrics": [dict(MODEL["metrics"][0], allowed_dimensions=["store", "region_dim"])], "relationships": [
         *MODEL["relationships"],
         {"name": "orders_to_customers", "datasource": "practice", "from": "orders.customer_id", "to": "customers.customer_id", "type": "many_to_one", "join_sql": "orders JOIN customers"},
         {"name": "stores_to_region", "datasource": "practice", "from": "stores.region_id", "to": "regions.region_id", "type": "many_to_one", "join_sql": "stores JOIN regions"},

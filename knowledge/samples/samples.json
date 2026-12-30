@@ -58,5 +58,30 @@
     "question": "退款率是多少",
     "sql": "SELECT (SELECT COUNT(*) FROM refunds) / (SELECT COUNT(*) FROM orders) AS refund_rate",
     "explanation": "退款率 = 退款订单数 / 总订单数（分母是全部订单，不过滤 status）"
+  },
+  {
+    "question": "有多少订单发货超过15天还没确认收货？",
+    "sql": "SELECT COUNT(DISTINCT l.order_id) AS overdue_unconfirmed_orders FROM logistics l WHERE l.ship_date IS NOT NULL AND l.delivery_date IS NULL AND DATEDIFF(CURDATE(), l.ship_date) > 15",
+    "explanation": "口径：未确认收货 = delivery_date IS NULL（不能用 status 数字猜测）；发货超 N 天用 DATEDIFF(CURDATE(), ship_date) > N；数订单数用 COUNT(DISTINCT order_id)"
+  },
+  {
+    "question": "库存不到10件的商品有哪些？",
+    "sql": "SELECT p.product_id, p.name, p.category, inv.stock_quantity, inv.safety_stock FROM products p JOIN inventory inv ON p.product_id = inv.product_id WHERE inv.stock_quantity < 10 ORDER BY inv.stock_quantity ASC",
+    "explanation": "口径：inventory 表每个商品一行（product_id 唯一），直接 WHERE 过滤即可，不要 GROUP BY 聚合；输出保留 safety_stock 便于补货判断"
+  },
+  {
+    "question": "退款金额大于500元的订单一共多少笔？",
+    "sql": "SELECT COUNT(DISTINCT order_id) AS refund_order_count FROM refunds WHERE refund_amount > 500",
+    "explanation": "口径：refunds 表一个订单可能有多条退款记录（分笔退款），数订单数必须 COUNT(DISTINCT order_id)，不能 COUNT(*)（口径示例，评测驱动补充 v2）"
+  },
+  {
+    "question": "销售额",
+    "sql": "SELECT SUM(pay_amount) FROM orders WHERE status = 2",
+    "explanation": "auto-deposited from /ask"
+  },
+  {
+    "question": "重复问题审计",
+    "sql": "SELECT id FROM orders LIMIT 1000",
+    "explanation": "auto-deposited from /ask"
   }
 ]

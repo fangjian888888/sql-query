@@ -214,7 +214,7 @@ def _detect_metric(question: str) -> dict:
     return {"agg": "SUM(o.pay_amount)", "filter": "o.status = 2", "source": "orders o", "date_col": "o.order_date"}
 
 
-def forecast_from_question(question: str, config: dict, role: str = "admin", user_context: dict | None = None) -> dict:
+def forecast_from_question(question: str, config: dict, role: str = "admin", user_context: dict | None = None, user_id: int | None = None) -> dict:
     """从问题预测（P4 集成：如"预测下个月销售额"）。
 
     流程：指标识别 → 生成时序 SQL 查历史数据 → 提取时序数据 → 多模型预测。
@@ -232,14 +232,20 @@ def forecast_from_question(question: str, config: dict, role: str = "admin", use
     # 注：预测需要时序数据（多期），不是单聚合
     tpl = _detect_metric(question)
     where = f" WHERE {tpl['filter']}" if tpl["filter"] else ""
+    from src.sql_dialect import time_dim_expr
+    month_expr = time_dim_expr(config.get("database", {}).get("db_type", "mysql"), "month", tpl['date_col'])
     sql = f"""
-        SELECT DATE_FORMAT({tpl['date_col']}, '%Y-%m') AS month, {tpl['agg']} AS metric
+        SELECT {month_expr} AS month, {tpl['agg']} AS metric
         FROM {tpl['source']}{where}
         GROUP BY month ORDER BY month DESC LIMIT 12
     """
     try:
-        from src.permissions import apply_permission
-        sql = apply_permission(sql, role=role, user_context=user_context, dialect=config["database"].get("db_type", "mysql"))
+        if user_id is not None:
+            from src.permission_enforcer import enforce_scope
+            sql = enforce_scope(sql, user_id, config)
+        else:
+            from src.permissions import apply_permission
+            sql = apply_permission(sql, role=role, user_context=user_context, dialect=config["database"].get("db_type", "mysql"))
         results = execute_sql(sql, config)
     except Exception:  # noqa: BLE001
         results = []

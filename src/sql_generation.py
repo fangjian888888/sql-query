@@ -247,24 +247,6 @@ def parse_llm_json(response: str) -> Any:
     raise ValueError(f"LLM 响应中未找到可解析 JSON：{text[:120]!r}")
 
 
-def generate_sql(question: str, config: dict) -> str:
-    """提问 → SQL（旧入口，口径改用语义模型动态生成）。"""
-    table_structure = get_table_structure(config)
-    try:
-        business_rules = get_semantic_rules(config)
-    except Exception:  # noqa: BLE001 — 语义模型缺失时降级为空规则，不阻断
-        business_rules = ""
-    prompt = PROMPT_TEMPLATE.format(
-        table_structure=table_structure,
-        business_rules=business_rules,
-        question=question,
-        dialect="MySQL",
-    )
-    response = call_omlx(prompt, config)
-    sql = extract_sql(response)
-    return sql
-
-
 def generate_sql_with_knowledge(question: str, config: dict, as_of=None, datasource: str | None = None, context: dict | None = None, enable_thinking: bool = False) -> str:
     """提问 → SQL（阶段 3.4：知识驱动）。
 
@@ -282,6 +264,16 @@ def generate_sql_with_knowledge(question: str, config: dict, as_of=None, datasou
     # F1：数据源路由（用指定数据源替换 config["database"]）
     if datasource:
         config = {**config, "database": get_datasource(config, datasource), "datasource_name": datasource}
+
+    # VQR 精确命中 → 直接复用已验证 SQL，跳过全部检索与 LLM 生成。
+    # 放在知识检索之前：纯本地匹配，不受向量库/DB 故障影响。
+    try:
+        from src.verified_query_store import find_vqr
+        vqr_hit = find_vqr(question)
+        if vqr_hit and vqr_hit.get("sql"):
+            return vqr_hit["sql"]
+    except Exception:  # noqa: BLE001 — VQR 库故障不阻断主流程
+        pass
 
     # 检索知识（口径/术语精确匹配 + 样例向量相似度 + 表选择）
     try:

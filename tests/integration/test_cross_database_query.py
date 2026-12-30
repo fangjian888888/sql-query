@@ -32,6 +32,9 @@ def test_cross_database_query_routing(client, monkeypatch):
         final_aggregation="SUM",
     )
     monkeypatch.setattr(cross_query, "plan_cross_datasource_query", lambda q, c: mock_plan)
+    # 意图判定 mock：不依赖真实 oMLX（可用时可能判定不可回答提前返回）
+    monkeypatch.setattr("src.intent_understanding.understand_intent",
+                        lambda q, c: {"answerable": True, "intent_type": "query"})
 
     # Mock 跨库查询执行，返回合并结果
     mock_result = {
@@ -40,7 +43,7 @@ def test_cross_database_query_routing(client, monkeypatch):
         "results": {"practice": [{"sales_amount": 1000.0}], "supplier": [{"supplier_key": 1, "purchase_amount": 500.0}]},
         "merged": [{"supplier_key": None, "sales_amount": 1000.0}, {"supplier_key": 1, "purchase_amount": 500.0}],
     }
-    monkeypatch.setattr(cross_query, "execute_cross_query", lambda q, c, role=None, user_context=None: mock_result)
+    monkeypatch.setattr(cross_query, "execute_cross_query", lambda q, c, role=None, user_context=None, **kw: mock_result)
 
     response = client.post("/ask", json={"question": "各供应商的采购额和销售额", "role": "admin"})
     assert response.status_code == 200

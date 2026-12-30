@@ -14,12 +14,15 @@ L5 关键：技能不是静态的，而是"积累可复用经验、跨任务复�
 """
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 _DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 _SKILL_STORE_FILE = _DATA_DIR / "skill_store.json"  # legacy；新数据入 SQLite，首次访问自动迁移
 _SKILL_KIND = "skill"
+# use_count 的读-改-写全程持锁，避免并发检索丢计数
+_SKILL_LOCK = threading.Lock()
 
 
 def _store():
@@ -135,14 +138,15 @@ def retrieve_skills(question: str, top_k: int = 3) -> list[dict]:
     # 按 score 排序，取 top_k
     matched.sort(key=lambda x: -x[0])
     result = [skill for _, skill in matched[:top_k]]
-    # 更新使用次数（技能进化用）
+    # 更新使用次数（技能进化用）：RMW 全程持锁，并发检索不丢计数
     if result:
         used = {r["id"] for r in result}
-        skills = _store().load(_SKILL_KIND)
-        for skill in skills:
-            if skill["id"] in used:
-                skill["use_count"] = skill.get("use_count", 0) + 1
-        _store().save_all(_SKILL_KIND, skills)  # 事务原子替换，不再写裸 JSON 文件
+        with _SKILL_LOCK:
+            skills = _store().load(_SKILL_KIND)
+            for skill in skills:
+                if skill["id"] in used:
+                    skill["use_count"] = skill.get("use_count", 0) + 1
+            _store().save_all(_SKILL_KIND, skills)  # 事务原子替换，不再写裸 JSON 文件
     return result
 
 

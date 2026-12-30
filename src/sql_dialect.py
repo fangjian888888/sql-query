@@ -326,8 +326,10 @@ def connect(db_type: str, db: dict, cursor_class=None, tuple_cursor: bool = Fals
             host=db["host"], port=db["port"], user=db["user"],
             password=db["password"], dbname=db["database"],
             connect_timeout=int(db.get("connect_timeout", 5)),
+            # 本系统只读：default_transaction_read_only 无条件开启（旧逻辑挂在 revision 条件上）。
             options=f"-c statement_timeout={int(db.get('statement_timeout_ms', 30000))}"
-                    + (" -c search_path=public -c default_transaction_read_only=on" if db.get("revision") else ""),
+                    " -c default_transaction_read_only=on"
+                    + (" -c search_path=public" if db.get("revision") else ""),
             cursor_factory=cursor_class,
         )
 
@@ -342,6 +344,8 @@ def connect(db_type: str, db: dict, cursor_class=None, tuple_cursor: bool = Fals
         dsn = oracledb.makedsn(db["host"], int(db["port"]), service_name=db.get("database") or db.get("service_name", "ORCL"))
         return oracledb.connect(
             user=db["user"], password=db["password"], dsn=dsn,
+            # call_timeout（毫秒）：旧默认 0 = 永不超时，请求线程可无限挂起
+            call_timeout=int(db.get("statement_timeout_ms", 30000)),
         )
 
     if key == "dameng":
@@ -353,6 +357,7 @@ def connect(db_type: str, db: dict, cursor_class=None, tuple_cursor: bool = Fals
                 "官方渠道下载：https://eco.dameng.com/download/）"
             )
         # dmPython 接口与 DB-API 2.0 兼容
+        # shortcut: 达梦驱动无文档化的语句超时参数，暂无服务端超时；确认驱动版本后补
         return dmPython.connect(
             user=db["user"], password=db["password"],
             server=db["host"], port=int(db["port"]),

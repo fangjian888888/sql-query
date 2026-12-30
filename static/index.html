@@ -46,6 +46,22 @@
     }
     .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
     .pill.ok .dot { background: var(--green); }
+    .gear-wrap { position: relative; }
+    .gear-btn {
+      background: transparent; border: none; font-size: 20px; cursor: pointer;
+      color: var(--text); padding: 4px 8px; border-radius: 6px;
+    }
+    .gear-btn:hover:not(:disabled) { background: var(--panel-2); }
+    .gear-btn:disabled { opacity: .35; cursor: not-allowed; }
+    .gear-menu {
+      position: absolute; top: 110%; left: 0; z-index: 50; min-width: 160px;
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 0; box-shadow: 0 8px 24px rgba(0,0,0,.4);
+    }
+    .gear-menu a {
+      display: block; padding: 8px 14px; color: var(--text); text-decoration: none; font-size: 14px;
+    }
+    .gear-menu a:hover { background: var(--accent); color: #fff; }
     .pill.bad .dot { background: var(--red); }
     main { max-width: 960px; margin: 0 auto; padding: 24px; }
     .input-area { display: flex; gap: 10px; margin-bottom: 20px; }
@@ -59,8 +75,8 @@
     }
     .message {
       display: flex; gap: 10px; max-width: 85%;
-      padding: 10px 14px; border-radius: 12px;
-      font-size: 13px; line-height: 1.6;
+      padding: 8px 12px; border-radius: 12px;
+      font-size: 13px; line-height: 1.5;
     }
     .message.user {
       align-self: flex-end; background: var(--accent, #3b82f6); color: #fff;
@@ -82,6 +98,39 @@
     }
     .message .content { white-space: pre-wrap; word-break: break-word; }
     .message .time { font-size: 10px; opacity: 0.5; margin-top: 4px; }
+    /* C2.1：对话流富渲染（SQL 折叠块 / 结果预览表 / 打字动画 / 澄清卡片） */
+    .message { box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
+    /* C2.2：回复气泡高度控制——长文本截断 + meta 行合并 */
+    .message .content.clamp {
+      display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+      overflow: hidden; cursor: pointer;
+    }
+    .content-toggle { font-size: 11px; color: var(--accent, #4da3ff); cursor: pointer; margin-top: 2px; user-select: none; }
+    .msg-meta { margin-top: 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .msg-meta .msg-sql { margin-top: 0; }
+    .msg-meta .msg-badge { margin-top: 0; }
+    .msg-sql { margin-top: 8px; }
+    .msg-sql summary { cursor: pointer; font-size: 12px; color: var(--accent, #4da3ff); user-select: none; }
+    .msg-sql pre {
+      margin: 6px 0 0; padding: 10px 12px; max-height: 240px; overflow: auto;
+      background: rgba(0,0,0,0.35); border: 1px solid var(--border, #2a3542);
+      border-radius: 8px; font-size: 12px; line-height: 1.5;
+      white-space: pre-wrap; word-break: break-all; color: var(--ink, #e6edf3);
+    }
+    .msg-table { margin-top: 6px; border-collapse: collapse; width: 100%; font-size: 11px; }
+    .msg-table th, .msg-table td { border: 1px solid var(--border, #2a3542); padding: 3px 6px; text-align: left; }
+    .msg-table th { background: rgba(255,255,255,0.05); font-weight: 600; }
+    .msg-more { margin-top: 4px; font-size: 11px; color: var(--muted, #8b98a5); }
+    .msg-badge { margin-top: 6px; display: inline-block; padding: 2px 8px; border-radius: 10px; background: var(--panel-2, #1d252e); border: 1px solid var(--border, #2a3542); font-size: 11px; color: var(--muted, #8b98a5); }
+    .clarify-options { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+    .clarify-option-btn { padding: 5px 12px; border-radius: 14px; border: 1px solid var(--accent, #3b82f6); background: transparent; color: var(--accent, #4da3ff); cursor: pointer; font-size: 12px; }
+    .clarify-option-btn:hover { background: var(--accent, #3b82f6); color: #fff; }
+    .message.typing-bubble { align-self: flex-start; background: var(--panel-2, #1d252e); border: 1px solid var(--border, #2a3542); padding: 12px 18px; }
+    .typing-dots { display: flex; gap: 5px; }
+    .typing-dots span { width: 7px; height: 7px; border-radius: 50%; background: var(--muted, #8b98a5); animation: typing-blink 1.2s infinite; }
+    .typing-dots span:nth-child(2) { animation-delay: 0.2s; }
+    .typing-dots span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes typing-blink { 0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); } 40% { opacity: 1; transform: scale(1); } }
     .input-area input {
       flex: 1; padding: 12px 16px;
       background: var(--panel); border: 1px solid var(--border);
@@ -193,8 +242,36 @@
 </head>
 <body>
   <header>
-    <a href="/admin" style="color:inherit">登录 / 数据源管理</a>
-    <script>fetch('/auth/me').then(r=>r.json()).then(s=>{if(!s.authenticated||s.must_change_password)location.replace('/admin')})</script>
+    <div class="gear-wrap">
+      <button id="gear-btn" class="gear-btn" title="维护界面（仅管理员）" disabled>⚙️</button>
+      <div id="gear-menu" class="gear-menu" style="display:none">
+        <a href="/admin">🗄️ 数据管理</a>
+        <a href="/users">👥 人员维护</a>
+      </div>
+    </div>
+    <script>
+      // 未登录或需改密 → 登录页；已登录则按角色启用/禁用齿轮（仅管理员有效）。
+      fetch('/auth/me').then(r=>r.json()).then(s=>{
+        if(!s.authenticated || s.must_change_password){ location.replace('/login'); return; }
+        const btn = document.getElementById('gear-btn');
+        if(s.role === 'admin'){
+          btn.disabled = false;
+          btn.title = '维护界面';
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            document.getElementById('gear-menu').style.display =
+              document.getElementById('gear-menu').style.display === 'none' ? 'block' : 'none';
+          });
+          document.addEventListener('click', () => {
+            document.getElementById('gear-menu').style.display = 'none';
+          });
+        } else {
+          btn.disabled = true;
+          btn.title = '仅管理员可访问维护界面';
+          btn.addEventListener('click', () => alert('仅管理员可访问维护界面'));
+        }
+      }).catch(()=>location.replace('/login'));
+    </script>
     <h1>智能问数 · sql-query</h1>
     <div>
       <a href="/canvas" class="canvas-link">📊 Canvas 仪表盘</a>
@@ -219,11 +296,6 @@
     <div class="input-area">
       <input type="text" id="question" placeholder="输入你的问题，例如：总销售额是多少" autocomplete="off">
       <div class="controls">
-        <select id="role-select" title="角色（阶段 4.3 权限）">
-          <option value="admin">👤 管理员（看全部）</option>
-          <option value="business">🏪 业务人员（行级过滤）</option>
-          <option value="management">📊 管理层（看全部）</option>
-        </select>
         <div id="datasource-dropdown" class="datasource-dropdown" title="可用数据源（只读展示）">
           <div class="datasource-dropdown-header" onclick="toggleDatasourceDropdown()">
             <span>数据源</span>
@@ -342,36 +414,79 @@
       const stream = document.getElementById('conversation-stream');
       const header = document.getElementById('conversation-header');
       if (!stream || !header) return;
+      header.style.display = 'block';  // 会话切换器常驻：刷新后仍能回看历史会话
       if (!conversationMessages.length) {
         stream.style.display = 'none';
-        header.style.display = 'none';
         return;
       }
       stream.style.display = 'flex';
-      header.style.display = 'block';
       stream.innerHTML = conversationMessages.map(m => {
         const time = m.time ? new Date(m.time).toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}) : '';
-        // C1：澄清系统消息渲染选项按钮
+        // 打字动画（等待 LLM 响应）
+        if (m.role === 'typing') {
+          return `<div class="message typing-bubble"><div class="typing-dots"><span></span><span></span><span></span></div></div>`;
+        }
+        const roleName = m.role === 'user' ? '你' : m.role === 'assistant' ? '助手' : '系统';
+        // 高度控制：长文本 3 行截断，点击展开/收起
+        const needClamp = m.role === 'assistant' && m.content && m.content.length > 120;
+        const clampCls = needClamp ? ' clamp' : '';
+        const toggleHtml = needClamp ? '<div class="content-toggle">⋯ 展开全部</div>' : '';
+        // 澄清选项：优先结构化 m.clarify，兼容旧字符串格式（历史回放）
+        let bodyText = m.content.split('\n选项：')[0];
+        let options = [];
+        if (m.clarify && m.clarify.question) {
+          bodyText = m.clarify.question;
+          options = m.clarify.options || [];
+        } else if (m.role === 'system' && m.content.includes('选项：')) {
+          options = (m.content.split('选项：')[1] || '').split(',').map(s => s.trim()).filter(Boolean);
+        }
         let optionsHtml = '';
-        if (m.role === 'system' && m.content.includes('选项：')) {
-          const optionsPart = m.content.split('选项：')[1];
-          if (optionsPart) {
-            const options = optionsPart.split(',').map(s => s.trim()).filter(Boolean);
-            optionsHtml = '<div class="clarify-options" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' +
-              options.map(opt => `<button class="clarify-option-btn compact" data-opt="${escapeHtml(opt)}" style="padding:4px 10px;border-radius:6px;border:1px solid var(--accent,#3b82f6);background:transparent;color:var(--accent,#3b82f6);cursor:pointer;font-size:12px">${escapeHtml(opt)}</button>`).join('') +
-              '</div>';
+        if (m.role === 'system' && options.length) {
+          optionsHtml = '<div class="clarify-options">' +
+            options.map(opt => `<button class="clarify-option-btn" data-opt="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`).join('') +
+            '</div>';
+        }
+        // 助手富消息：meta 行（SQL 折叠 + 行数徽标）+ 结果预览表
+        let richHtml = '';
+        if (m.role === 'assistant' && m.extra) {
+          const ex = m.extra;
+          let metaHtml = '';
+          if (ex.sql) {
+            metaHtml += `<details class="msg-sql"><summary>🔍 查看 SQL</summary><pre>${escapeHtml(ex.sql)}</pre></details>`;
+          }
+          if (ex.row_count != null) metaHtml += `<span class="msg-badge">共 ${escapeHtml(String(ex.row_count))} 行</span>`;
+          if (metaHtml) richHtml += `<div class="msg-meta">${metaHtml}</div>`;
+          if (ex.results && ex.results.length) {
+            const cols = Object.keys(ex.results[0]).slice(0, 4);
+            const rows = ex.results.slice(0, 5);
+            richHtml += '<table class="msg-table"><thead><tr>' +
+              cols.map(c => `<th>${escapeHtml(c)}</th>`).join('') +
+              '</tr></thead><tbody>' +
+              rows.map(r => '<tr>' + cols.map(c => `<td>${escapeHtml(r[c] == null ? '' : String(r[c]))}</td>`).join('') + '</tr>').join('') +
+              '</tbody></table>';
+            if (ex.results.length > 5) richHtml += `<div class="msg-more">仅预览 5 行，共 ${ex.results.length} 行 · 完整结果见下方报表区</div>`;
           }
         }
         return `<div class="message ${m.role}">
           <div>
-            <div class="role">${m.role === 'user' ? '你' : m.role === 'assistant' ? '助手' : '系统'}</div>
-            <div class="content">${escapeHtml(m.content.split('\n选项：')[0])}</div>
+            <div class="role">${roleName}</div>
+            <div class="content${clampCls}">${escapeHtml(bodyText)}</div>
+            ${toggleHtml}
+            ${richHtml}
             ${optionsHtml}
             ${time ? `<div class="time">${time}</div>` : ''}
           </div>
         </div>`;
       }).join('');
       stream.scrollTop = stream.scrollHeight;  // 滚动到底部
+      // 长文本截断的展开/收起切换
+      stream.querySelectorAll('.content-toggle').forEach(tg => {
+        tg.addEventListener('click', () => {
+          const content = tg.previousElementSibling;
+          const folded = content.classList.toggle('clamp');
+          tg.textContent = folded ? '⋯ 展开全部' : '收起';
+        });
+      });
       // C1：绑定澄清选项按钮点击事件
       // Step 1.4 审计修复：组合「选项+原问题」提交（旧版只填选项文本→重复澄清循环）
       stream.querySelectorAll('.clarify-option-btn').forEach(btn => {
@@ -389,8 +504,16 @@
       });
     }
 
-    function addMessage(role, content) {
-      conversationMessages.push({ role, content, time: new Date().toISOString() });
+    function addMessage(role, content, extra, clarify) {
+      const msg = { role, content, time: new Date().toISOString() };
+      if (extra) msg.extra = extra;
+      if (clarify) msg.clarify = clarify;
+      conversationMessages.push(msg);
+      renderConversationStream();
+    }
+
+    function removeTyping() {
+      conversationMessages = conversationMessages.filter(m => m.role !== 'typing');
       renderConversationStream();
     }
 
@@ -406,6 +529,7 @@
             `<option value="${escapeHtml(c.conversation_id)}">${escapeHtml(c.conversation_id.slice(-8))}（${c.msg_count} 条）</option>`
           ).join('');
       } catch (e) { /* ignore */ }
+      renderConversationStream();  // 会话切换器常驻：刷新后也能回看历史会话
     }
 
     async function switchConversation(cid) {
@@ -421,7 +545,23 @@
         const resp = await fetch('/admin/conversations/' + encodeURIComponent(cid) + '/messages');
         if (!resp.ok) return;
         const data = await resp.json();
-        conversationMessages = (data.messages || []).map(m => ({ role: m.role, content: m.content, time: m.timestamp }));
+        // 回放解析：新格式 assistant/system 消息为结构化 JSON（富渲染）；旧纯文本消息 fallback 兼容
+        conversationMessages = (data.messages || []).map(m => {
+          const msg = { role: m.role, content: m.content, time: m.timestamp };
+          if (m.role === 'assistant' || m.role === 'system') {
+            try {
+              const j = JSON.parse(m.content);
+              if (j && j.sql) {
+                msg.content = j.highlights || '';
+                msg.extra = { sql: j.sql, results: j.results, row_count: j.row_count };
+              } else if (j && j.clarify) {
+                msg.content = j.clarify.question || '';
+                msg.clarify = j.clarify;
+              }
+            } catch (e) { /* 旧格式纯文本 */ }
+          }
+          return msg;
+        });
         renderConversationStream();
       } catch (e) { /* ignore */ }
     }
@@ -746,9 +886,10 @@
     function renderAgenticActions(data) {
       currentAskData = data;
       agenticOutput.innerHTML = `
-        <button class="agentic-btn" id="drill-btn">🔍 KPI 下钻（A4）</button>
-        <button class="agentic-btn" id="notify-btn">📢 触发通知（A5）</button>
-        <button class="agentic-btn" id="approve-btn">✅ 触发审批（A5）</button>
+        <div class="muted" style="font-size:12px;margin-bottom:8px">下钻：把当前指标自动拆解到下一层维度明细（如总销售额 → 订单明细）；通知/审批：把本次查询结果存为一条行动记录（当前为演示：固定发给销售团队）。</div>
+        <button class="agentic-btn" id="drill-btn" title="生成下一层维度的行级明细查询">🔍 KPI 下钻</button>
+        <button class="agentic-btn" id="notify-btn" title="把本次查询结果存为通知行动记录（演示）">📢 触发通知</button>
+        <button class="agentic-btn" id="approve-btn" title="把本次查询结果存为审批行动记录（演示）">✅ 触发审批</button>
         <div id="agentic-result" style="margin-top:12px"></div>
       `;
       document.getElementById('drill-btn').addEventListener('click', drillDown);
@@ -759,13 +900,28 @@
 
     function drillDown() {
       const resultDiv = document.getElementById('agentic-result');
-      resultDiv.innerHTML = '下钻中...';
+      resultDiv.innerHTML = '<div class="muted">下钻中…（需重新生成并执行 SQL，约 10～30 秒，请稍候）</div>';
       fetch('/drill', {
         method: 'POST',
         headers: { 'X-CSRF-Token': document.cookie.match(/(?:^|; *)sql_query_csrf=([^;]+)/)?.[1] || '', 'Content-Type': 'application/json' },
         body: JSON.stringify({ kpi_question: currentAskData.question, limit: 10 })
       }).then(r => r.json()).then(d => {
-        resultDiv.innerHTML = `<div class="agentic-result-box"><strong>下钻结果（${d.row_count} 行）：</strong><pre style="white-space:pre-wrap;font-size:12px">${JSON.stringify(d.results.slice(0, 5), null, 2)}</pre></div>`;
+        if (d.detail) { resultDiv.innerHTML = `<div class="agentic-result-box">⚠️ 下钻失败：${escapeHtml(d.detail)}</div>`; return; }
+        const rows = d.results || [];
+        const level = d.drill_level ? `按「${escapeHtml(d.drill_level.to)}」细分` : '明细行';
+        let body;
+        if (rows.length) {
+          const cols = Object.keys(rows[0]).slice(0, 4);
+          body = '<table class="msg-table"><thead><tr>' +
+            cols.map(c => `<th>${escapeHtml(c)}</th>`).join('') + '</tr></thead><tbody>' +
+            rows.slice(0, 10).map(r => '<tr>' + cols.map(c => `<td>${escapeHtml(r[c] == null ? '' : String(r[c]))}</td>`).join('') + '</tr>').join('') +
+            '</tbody></table>';
+        } else {
+          body = '<div class="muted">下钻查询返回 0 行（可换一个有数据的指标再试）</div>';
+        }
+        resultDiv.innerHTML = `<div class="agentic-result-box"><strong>下钻结果（${rows.length} 行 · ${level}）：</strong>${body}</div>`;
+      }).catch(err => {
+        resultDiv.innerHTML = `<div class="agentic-result-box">⚠️ 下钻请求失败：${escapeHtml(String(err))}</div>`;
       });
     }
 
@@ -783,7 +939,10 @@
           reason: 'Agentic 行动触发'
         })
       }).then(r => r.json()).then(d => {
-        resultDiv.innerHTML = `<div class="agentic-result-box">✅ 行动已触发：${d.action.id}（${actionType} → 销售团队）</div>`;
+        if (d.detail) { resultDiv.innerHTML = `<div class="agentic-result-box">⚠️ 触发失败：${escapeHtml(d.detail)}</div>`; return; }
+        resultDiv.innerHTML = `<div class="agentic-result-box">✅ 行动已触发：${escapeHtml((d.action || {}).id || '?')}（${escapeHtml(actionType)} → ${escapeHtml(d.action?.target || '销售团队')}）</div>`;
+      }).catch(err => {
+        resultDiv.innerHTML = `<div class="agentic-result-box">⚠️ 请求失败：${escapeHtml(String(err))}</div>`;
       });
     }
 
@@ -865,14 +1024,15 @@
       askBtn.disabled = true;
       setStatus('查询中...', '');
 
-      // C2：用户消息加入对话流
+      // C2：用户消息加入对话流，随后展示打字动画
       addMessage('user', question);
+      addMessage('typing', '');
 
       try {
         const resp = await fetch('/ask', {
           method: 'POST',
           headers: { 'X-CSRF-Token': document.cookie.match(/(?:^|; *)sql_query_csrf=([^;]+)/)?.[1] || '', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question: question, role: document.getElementById('role-select').value, conversation_id: currentConversationId })
+          body: JSON.stringify({ question: question, conversation_id: currentConversationId })
         });
         if (!resp.ok) {
           const err = await resp.text();
@@ -880,20 +1040,19 @@
         }
         const data = await resp.json();
 
-        // C2：助手消息加入对话流（SQL + 结果摘要）
+        // C2：助手消息加入对话流（富消息：回答 + SQL 折叠块 + 结果预览表）
         if (data.sql) {
-          const summary = data.row_count ? `${data.row_count} 行结果` : '无结果';
-          addMessage('assistant', `SQL: ${data.sql.slice(0, 200)}${data.sql.length > 200 ? '...' : ''}\n${summary}`);
+          addMessage('assistant', data.highlights || '', { sql: data.sql, results: data.results, row_count: data.row_count });
         } else {
           addMessage('assistant', data.highlights || '（无回答）');
         }
 
-        // C1：澄清信息 → 系统消息加入对话流（澄清问题 + 选项按钮）
+        // C1：澄清信息 → 结构化存储（渲染可点击选项按钮）
         if (data.clarification && data.clarification.triggered) {
           const c = data.clarification;
           // Step 1.4：存储澄清上下文（原问题+会话ID），选项按钮组合提交用
           _clarificationCtx = { question: question, conversationId: currentConversationId };
-          addMessage('system', `❓ ${c.question}\n选项：${(c.options || []).join(', ')}`);
+          addMessage('system', c.question || '', null, { question: c.question || '', options: c.options || [] });
         }
 
         // 意图理解层：answerable=false（sql=""）→ 显示友好提示（换说法），不显示 SQL/结果
@@ -949,7 +1108,10 @@
         errorBox.style.display = 'block';
         setStatus('错误', 'bad');
       } finally {
+        removeTyping();
         askBtn.disabled = false;
+        questionInput.value = '';  // 完成一轮对话后清空输入框，方便追问
+        questionInput.focus();
       }
     }
 

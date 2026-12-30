@@ -71,23 +71,17 @@ def apply_permission(sql: str, role: str = ROLE_ADMIN, user_context: dict | None
         else:
             raise PermissionError("Business row policy currently requires exactly one physical table")
 
+    # 同一 user_context 同时给 store_id + region 时语义应为 OR（看自己店或授权大区），
+    # 与 user_scopes.compile_scope 一致；旧实现 AND 成交集，两条件不重叠时恒为空集。
     predicate = conditions[0]
     for condition in conditions[1:]:
-        predicate = predicate.and_(condition)
+        predicate = predicate.or_(condition)
     existing = tree.args.get("where")
     if existing:
         tree.set("where", exp.Where(this=exp.and_(existing.this, predicate)))
     else:
         tree.set("where", exp.Where(this=predicate))
     return tree.sql(dialect=dialect)
-
-
-def get_role_permissions(role: str) -> dict:
-    if role not in VALID_ROLES:
-        return {"role": role, "scope": "none", "description": "未知角色"}
-    if role == ROLE_BUSINESS:
-        return {"role": role, "scope": "row_level", "description": "只看授权门店或大区的数据"}
-    return {"role": role, "scope": "all", "description": "看全部数据"}
 
 
 SENSITIVE_FIELD_RULES = {
@@ -105,6 +99,9 @@ def _output_source_map(sql: str, dialect: str = "mysql") -> dict[str, set[str]] 
     源列是 phone，必须按 phone 脱敏。解析失败返回 None（调用方退回按
     输出列名精确匹配的保守行为）。SELECT * 无法静态展开，对应输出列
     查不到映射时同样退回按列名匹配（展开后列名即物理名，安全）。
+
+    CTE/派生表内的别名重命名也要溯源（WITH m AS (SELECT phone AS n ...) SELECT n FROM m）：
+    只看最外层投影会把 n 当普通列名漏脱敏（审计发现的逃逸路径），逐层解析到物理列。
     """
     try:
         tree = parse_one(sql, read=dialect)
@@ -112,12 +109,48 @@ def _output_source_map(sql: str, dialect: str = "mysql") -> dict[str, set[str]] 
         return None
     if not isinstance(tree, exp.Select):
         return None
+
+    # 收集 CTE / 别名派生表的 {表别名 → {列别名 → 内层列名集合}}
+    alias_maps: dict[str, dict[str, set[str]]] = {}
+
+    def _collect(select: exp.Expression, table_alias: str) -> None:
+        m: dict[str, set[str]] = {}
+        for e in select.selects:
+            a = e.alias_or_name
+            if a and a != "*":
+                m[a] = {c.name for c in e.find_all(exp.Column)}
+        if m:
+            alias_maps[table_alias] = m
+
+    for cte in tree.find_all(exp.CTE):
+        if isinstance(cte.this, exp.Select):
+            _collect(cte.this, cte.alias_or_name)
+    for sub in tree.find_all(exp.Subquery):
+        if sub.alias_or_name and isinstance(sub.this, exp.Select):
+            _collect(sub.this, sub.alias_or_name)
+
+    def resolve(cols: set[str], depth: int = 0) -> set[str]:
+        """把列名集合逐层解析到物理列（列名若命中某 CTE 的别名则继续下钻）。"""
+        out: set[str] = set()
+        for c in cols:
+            hit = False
+            if depth < 6:  # 防循环引用
+                for m in alias_maps.values():
+                    if c in m:
+                        out |= resolve(m[c], depth + 1)
+                        hit = True
+                        break
+            if not hit:
+                out.add(c)
+        return out
+
     mapping: dict[str, set[str]] = {}
     for e in tree.selects:
         alias = e.alias_or_name
         if not alias or alias == "*":
             continue
-        mapping[alias] = {c.name for c in e.find_all(exp.Column)}
+        cols = {c.name for c in e.find_all(exp.Column)}
+        mapping[alias] = resolve(cols) if cols else set()
     return mapping
 
 
@@ -145,8 +178,8 @@ def apply_column_permission(results: list[dict], role: str, sql: str | None = No
                     if alias.lower() == column.lower():
                         sources = srcs
                         break
-        if sources is None:
-            sources = {column}  # SELECT * / 解析失败：退回按输出列名判定
+        if not sources:  # None 或空集：SELECT * / 字面量 / 解析不全 → 退回按输出列名判定
+            sources = {column}
         for src in sources:
             rule = rules_lower.get(str(src).lower())
             if rule is not None:

@@ -513,3 +513,173 @@ def test_locate_entity_robust_malformed_objects():
     }
     # 第三个 object 无 name 但 source_mapping 匹配 → 定位成功；前两个畸形被跳过
     assert _locate_entity("t", models) == {"practice": "t"}
+
+
+# ============================================================
+# 审计修复回归：同库多 step 累加 + join 键规范化
+# ============================================================
+
+def test_execute_plan_same_datasource_steps_accumulate(monkeypatch):
+    """同库多指标（两个 step 同 datasource）必须累加，不得整体覆盖。"""
+    from types import SimpleNamespace
+    executor = MultiDatasourceExecutor({"database": {"db_type": "mysql", "datasources": {}}})
+    steps = [SimpleNamespace(datasource="practice", metric="sales_amount"),
+             SimpleNamespace(datasource="practice", metric="margin")]
+    outputs = {id(steps[0]): [{"supplier_key": "S1", "sales_amount": 100.0}],
+               id(steps[1]): [{"supplier_key": "S1", "margin": 0.2}]}
+    monkeypatch.setattr(executor, "execute_aggregation", lambda step: outputs[id(step)])
+    results = executor.execute_plan(SimpleNamespace(steps=steps))
+    assert len(results["practice"]) == 2, f"两个 step 都应保留，got {results}"
+    merged = join_aggregations(results, ["supplier"], "SUM")
+    row = next(r for r in merged if r["supplier_key"] == "S1")
+    assert row["sales_amount"] == 100.0 and row["margin"] == 0.2
+
+
+def test_join_aggregations_normalizes_join_keys():
+    """int 1 / str '1' / '001' 必须归并成一行，否则同一实体裂成多行。"""
+    results = {
+        "practice": [{"supplier_key": 1, "sales_amount": 100.0}],
+        "supplier": [{"supplier_key": "001", "purchase_amount": 50.0}],
+        "other": [{"supplier_key": "1", "return_amount": 5.0}],
+    }
+    merged = join_aggregations(results, ["supplier"], "SUM")
+    assert len(merged) == 1, f"三个键应归并成一行，got {merged}"
+    assert merged[0]["sales_amount"] == 100.0
+    assert merged[0]["purchase_amount"] == 50.0
+    assert merged[0]["return_amount"] == 5.0
+
+
+# ============================================================
+# 时间约束注入与 fail-closed 过滤（跨库时间口径修复）
+# ============================================================
+
+def _mini_model(temporal: bool = True):
+    """最小语义模型：一个 metric + （可选）唯一 temporal 维度。"""
+    dims = [{"name": "supplier", "table": "suppliers", "column": "suppliers.supplier_name"}]
+    if temporal:
+        dims.append({"name": "order_date", "table": "orders", "column": "orders.order_date",
+                     "display_name": "下单日期", "temporal": True})
+    return {
+        "metrics": [{"name": "sales_amount", "fact_table": "orders", "expression": "SUM(pay_amount)"}],
+        "dimensions": dims,
+    }
+
+
+def _mk_plan(question: str):
+    from src.cross_query import CrossQueryPlan, DatasourceStep
+    plan = CrossQueryPlan(question=question, steps=[
+        DatasourceStep(datasource="practice", fact_table="orders", metric="sales_amount",
+                       expression="SUM(pay_amount)", group_keys={"supplier": "suppliers.supplier_name"}),
+        DatasourceStep(datasource="supplier", fact_table="orders", metric="sales_amount",
+                       expression="SUM(pay_amount)", group_keys={"supplier": "suppliers.supplier_name"}),
+    ], join_keys=["supplier"], final_aggregation="SUM")
+    return plan
+
+
+def test_temporal_filters_injected_into_all_steps():
+    """问题含时间限定 → 每个 step 都注入 (>=, <) 时间谓词。"""
+    from src.cross_query import _apply_temporal_filters
+    plan = _mk_plan("最近30天各大区供应商的销售额")
+    blockers = _apply_temporal_filters(plan, {"practice": _mini_model(), "supplier": _mini_model()})
+    assert blockers == []
+    for step in plan.steps:
+        assert len(step.user_filters) == 2
+        assert step.user_filters[0]["op"] == ">=" and step.user_filters[0]["column"] == "orders.order_date"
+        assert step.user_filters[1]["op"] == "<"
+
+
+def test_temporal_filters_fail_closed_without_temporal_dim():
+    """某库模型无 temporal 维度 + 问题含时间 → 整体拒绝（不许部分库全时段）。"""
+    from src.cross_query import _apply_temporal_filters
+    plan = _mk_plan("最近30天各大区供应商的销售额")
+    blockers = _apply_temporal_filters(plan, {"practice": _mini_model(), "supplier": _mini_model(temporal=False)})
+    assert blockers and "supplier" in blockers[0]
+
+
+def test_temporal_filters_refuse_ambiguous_time():
+    """歧义时间表述（裸月份）→ 拒绝执行并提示澄清，不静默全量。"""
+    from src.cross_query import _apply_temporal_filters
+    plan = _mk_plan("3月的供应商销售额")
+    blockers = _apply_temporal_filters(plan, {"practice": _mini_model(), "supplier": _mini_model()})
+    assert blockers and "歧义" in blockers[0]
+
+
+def test_no_temporal_expression_no_filters():
+    """问题无时间限定 → 不注入任何过滤。"""
+    from src.cross_query import _apply_temporal_filters
+    plan = _mk_plan("各大区供应商的销售额")
+    assert _apply_temporal_filters(plan, {"practice": _mini_model(), "supplier": _mini_model()}) == []
+    for step in plan.steps:
+        assert step.user_filters == []
+
+
+def _exec_env(monkeypatch, captured):
+    """execute_aggregation 测试环境：admin 身份 + 捕获 SQL 的假连接。"""
+    from src import admin_auth
+    monkeypatch.setattr(admin_auth, "get_user", lambda uid: {"role": "admin", "id": uid})
+    monkeypatch.setattr("src.sql_dialect.connect", lambda *a, **k: captured["conn"])
+    monkeypatch.setattr("src.sql_dialect.dict_cursor_class", lambda db_type: None)
+    return {"database": {"db_type": "mysql", "datasources": {
+        "practice": {"host": "localhost", "port": 3307, "user": "root", "password": "x", "database": "smart_query"}}}}
+
+
+def test_execute_aggregation_renders_user_filters(monkeypatch):
+    """合法 user_filters 渲染进 WHERE（数字/字符串字面量正确）。"""
+    from src.cross_query import DatasourceStep, MultiDatasourceExecutor
+    captured = {}
+
+    class _Cur:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, sql): captured["sql"] = sql
+        def fetchall(self): return [{"sales_amount": 1.0}]
+
+    class _Conn:
+        def cursor(self): return _Cur()
+        def close(self): pass
+
+    captured["conn"] = _Conn()
+    config = _exec_env(monkeypatch, captured)
+    executor = MultiDatasourceExecutor(config, user_id=1)
+    step = DatasourceStep(datasource="practice", fact_table="orders", metric="sales_amount",
+                          expression="SUM(pay_amount)", group_keys={}, default_filters=[],
+                          user_filters=[{"column": "orders.order_date", "op": ">=", "value": "2026-01-01"},
+                                        {"column": "orders.store_id", "op": "=", "value": 3}])
+    executor.execute_aggregation(step)
+    assert "(orders.order_date >= '2026-01-01')" in captured["sql"]
+    assert "(orders.store_id = 3)" in captured["sql"]
+
+
+def test_execute_aggregation_rejects_invalid_filter(monkeypatch):
+    """非法过滤条件（坏 op / 裸列 / 非标量值）→ 拒绝执行，绝不静默跳过。"""
+    import pytest
+    from src.cross_query import DatasourceStep, MultiDatasourceExecutor
+    captured = {}
+
+    class _Cur:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, sql): captured["sql"] = sql
+        def fetchall(self): return []
+
+    class _Conn:
+        def cursor(self): return _Cur()
+        def close(self): pass
+
+    captured["conn"] = _Conn()
+    config = _exec_env(monkeypatch, captured)
+    executor = MultiDatasourceExecutor(config, user_id=1)
+
+    bad_cases = [
+        {"column": "orders.order_date", "op": "LIKE", "value": "x"},     # op 越白名单
+        {"column": "order_date", "op": ">=", "value": "x"},              # 无表前缀
+        {"column": "orders.order_date", "op": ">=", "value": ["a"]},     # 非标量
+        {"column": "orders.order_date", "op": ">=", "value": True},      # bool
+        {"column": "UPPER(orders.city)", "op": "=", "value": "x"},       # 函数列
+    ]
+    for f in bad_cases:
+        step = DatasourceStep(datasource="practice", fact_table="orders", metric="sales_amount",
+                              expression="SUM(pay_amount)", group_keys={}, default_filters=[], user_filters=[f])
+        with pytest.raises(ValueError, match="非法"):
+            executor.execute_aggregation(step)
+    assert "sql" not in captured  # 一次都没执行

@@ -9,9 +9,18 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import datetime
+import threading
 from decimal import Decimal
 
 import pymysql
+
+# 最近一次 execute_sql 是否把聚合查询截断在行数上限（供响应层提示「部分合计」）。
+# 同线程同调用链内紧随其后读取，threading.local 足够。
+_last_aggregate_clamp = threading.local()
+
+
+def last_aggregate_clamp() -> bool:
+    return bool(getattr(_last_aggregate_clamp, "value", False))
 
 
 def execute_sql(sql: str, config: dict, max_rows: int | None = None) -> list[dict]:
@@ -21,10 +30,12 @@ def execute_sql(sql: str, config: dict, max_rows: int | None = None) -> list[dic
     P2-1：用数据库抽象层（get_connection），支持 MySQL/PostgreSQL。
     """
     from src.db import get_connection
-    from src.sql_policy import enforce_row_limit
+    from src.sql_policy import aggregate_clamped, enforce_row_limit
 
     try:
-        sql = enforce_row_limit(sql, config, max_rows=max_rows or int(config.get("sql_policy", {}).get("max_rows", 1000)))
+        effective_max = max_rows or int(config.get("sql_policy", {}).get("max_rows", 1000))
+        _last_aggregate_clamp.value = aggregate_clamped(sql, config, effective_max)
+        sql = enforce_row_limit(sql, config, max_rows=effective_max)
     except Exception:
         try:
             from src.metrics import record_policy_rejection
@@ -74,11 +85,14 @@ def _is_non_retryable(exc: BaseException) -> bool:
     try:
         import pymysql
 
-        if isinstance(
-            exc,
-            (pymysql.err.OperationalError, pymysql.err.InterfaceError, pymysql.err.NotSupportedError),
-        ):
+        if isinstance(exc, (pymysql.err.InterfaceError, pymysql.err.NotSupportedError)):
             return True
+        if isinstance(exc, pymysql.err.OperationalError):
+            # errno >= 2000 是客户端/连接类错误（CR_*：断连 2013、无法连接 2003、握手失败）——
+            # 重生成 SQL 无用；< 2000 是服务端语义错误（如 1054 Unknown column）——正是自纠错目标。
+            # 旧逻辑把整类 OperationalError 当连接问题，导致最常见的列名错从不重试。
+            code = exc.args[0] if exc.args else None
+            return not isinstance(code, int) or code >= 2000
     except ImportError:  # pragma: no cover - pymysql 是硬依赖，仅防御
         pass
     return isinstance(exc, (TimeoutError, ConnectionError))

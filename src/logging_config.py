@@ -73,15 +73,3 @@ def setup_logging(level: str = "INFO", service_name: str = "sql-query"):
     logger.info("Structured logging configured", extra={"extra_fields": {"level": level, "service": service_name}})
 
     return logger
-
-
-def get_logger(name: str = "sql-query") -> logging.Logger:
-    """获取 logger（P0 生产就绪）。
-
-    Args:
-        name: logger 名
-
-    Returns:
-        logger 实例
-    """
-    return logging.getLogger(name)
