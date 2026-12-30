@@ -83,5 +83,10 @@
     "question": "重复问题审计",
     "sql": "SELECT id FROM orders LIMIT 1000",
     "explanation": "auto-deposited from /ask"
+  },
+  {
+    "question": "总销售额",
+    "sql": "SELECT SUM(pay_amount) FROM orders WHERE status=2",
+    "explanation": "auto-deposited from /ask"
   }
 ]
