@@ -644,12 +644,47 @@ def submit_feedback(req: FeedbackRequest):
             tags=["from_feedback", req.feedback],
             status="candidate",
         )
-    
+
+    # 学习闭环反馈层（Spotter「使用中学习」）：like 转正同题沉淀（含本次 candidate），
+    # dislike reject 同题 VQR + 删样例 + 重建索引（防 few-shot 污染）。
+    # 反馈闭环失败不阻断（反馈已入审计库，主返回不受影响）。
+    loop_result = None
+    try:
+        from src.verified_query_store import list_vqrs, approve_vqr, reject_vqr, _normalize_question
+        reviewer = "feedback"
+        loop_result = {"vqr": "none", "sample_removed": False, "index_rebuilt": False}
+        target = _normalize_question(req.question)
+        same_q = [e for e in list_vqrs(limit=1000)
+                  if _normalize_question(e.get("question", "")) == target]
+        if req.feedback == "like":
+            for entry in same_q:
+                if entry.get("status") != "approved":
+                    approve_vqr(entry["id"], reviewer=reviewer, verification="user like")
+            loop_result["vqr"] = "approved" if same_q else "none"
+        elif req.feedback == "dislike" and same_q:
+            for entry in same_q:
+                if entry.get("status") == "approved":
+                    reject_vqr(entry["id"], reviewer=reviewer)
+            loop_result["vqr"] = "rejected" if same_q else "none"
+            # 删 samples.json 同题样例（防 few-shot 污染）+ 重建向量索引
+            samples = json.loads(SAMPLES_PATH.read_text(encoding="utf-8"))
+            kept = [s for s in samples if s.get("question") != req.question]
+            if len(kept) != len(samples):
+                SAMPLES_PATH.write_text(json.dumps(kept, ensure_ascii=False, indent=2), encoding="utf-8")
+                loop_result["sample_removed"] = True
+                from src.vector_store import refresh_vector_index
+                refresh_vector_index(load_config())
+                loop_result["index_rebuilt"] = True
+    except Exception as exc:  # noqa: BLE001 — 闭环失败不影响反馈记录
+        logger.warning("feedback loop failed", extra={"extra_fields": {"error": str(exc)}})
+        loop_result = {"error": str(exc)}
+
     return {
         "status": "ok",
         "message": "反馈已记录",
         "skill_learning": learn_result,
         "vqr_candidate": vqr_result,
+        "learning_loop": loop_result,
     }
 
 
@@ -781,6 +816,9 @@ def _save_conversation_context(conversation_id: str, context: list[dict]) -> Non
         pass
 
 
+SAMPLES_PATH = Path(__file__).resolve().parent.parent / "knowledge" / "samples" / "samples.json"
+
+
 def _auto_deposit_sample(question: str, sql: str, config: dict | None = None) -> None:
     """LLM 生成 SQL 执行成功后自动沉淀：samples.json 追加 + VQR approved + 重建向量索引。
 
@@ -795,7 +833,7 @@ def _auto_deposit_sample(question: str, sql: str, config: dict | None = None) ->
     except Exception:  # noqa: BLE001 — 校验失败不阻断（降级为直接沉淀）
         pass
     try:
-        samples_path = Path(__file__).resolve().parent.parent / "knowledge" / "samples" / "samples.json"
+        samples_path = SAMPLES_PATH
         samples = json.loads(samples_path.read_text(encoding="utf-8"))
         if not any(s.get("question") == question for s in samples):
             samples.append({"question": question, "sql": sql, "explanation": "auto-deposited from /ask"})
@@ -1411,7 +1449,6 @@ class DrillRequest(BaseModel):
     limit: int = 20  # 明细行数
     role: str = ROLE_ADMIN
     user_context: dict | None = None
-
 
 @app.post("/drill")
 def drill(req: DrillRequest, request: Request):
