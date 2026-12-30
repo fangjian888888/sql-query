@@ -164,7 +164,9 @@ def call_omlx(prompt: str, config: dict, timeout: int = 60, enable_thinking: boo
     data = resp.json()
     if "error" in data:
         raise RuntimeError(f"oMLX 错误: {data['error']}")
-    return data["choices"][0]["message"]["content"]
+    message = data["choices"][0]["message"]
+    # reasoning 模型偶发只返回 reasoning_content（无 content 字段）
+    return message.get("content") or message.get("reasoning_content", "")
 
 
 def extract_sql(response: str) -> str:
