@@ -28,6 +28,7 @@ def stubbed_llm_path(monkeypatch):
     )
     monkeypatch.setattr("src.verified_query_retrieval.retrieve_verified_query", lambda *a, **kw: None)
     monkeypatch.setattr("src.governed_answer.try_governed_sql", lambda *a, **kw: None)
+    monkeypatch.setattr("src.semantic_plan.try_semantic_plan_sql", lambda *a, **kw: None)
     monkeypatch.setattr("src.reasoning_trace.record_trace", MagicMock())
 
 
