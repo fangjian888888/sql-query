@@ -71,7 +71,8 @@
               "cross_db",
               "ambiguous_time",
               "null_boundary",
-              "governance"
+              "governance",
+              "cross_db_execution"
             ]
           },
           "risk": {
